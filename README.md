@@ -294,8 +294,8 @@ When enrolled:
   can report trust as "likely not yet trusted" or "unknown", never "trusted".
 - (v0.0.5 candidate, not in the published v0.0.4 binary, where Codex turns are
   not counted at all.) Codex turns are priced from the pinned OpenAI
-  list prices (standard tier, short context; `pricing-2026-11-static-v4`) for gpt-6.1-sol, gpt-6.1-terra, gpt-6-sol, gpt-6-astra, gpt-6-luna and gpt-5.3-codex; a
-  `pricing_overrides` entry takes precedence. Any other Codex model (for
+  list prices (standard tier, short context; `pricing-2026-11-static-v5`) for gpt-6.1-sol, gpt-6.1-terra, gpt-6-sol, gpt-6-astra, gpt-6-luna and gpt-5.3-codex; a
+  `pricing_overrides` entry takes precedence. `gpt-6.1-sol` cache writes are priced at 1.25x input ($2.50 per 1M) because the provider invoices them that way; the other listed OpenAI rows price a cache write as input, so a Codex turn on them is under-counted if OpenAI bills them a write premium too. Any other Codex model (for
   example `gpt-5.6-*`, whose list price is promotional until 2026-11-30, or a
   variant id such as `gpt-6.1-sol-pro`) is unpriced: its turns book the flat
   hold, unmeasured, and are never trued up. OpenAI bills prompts above 272K

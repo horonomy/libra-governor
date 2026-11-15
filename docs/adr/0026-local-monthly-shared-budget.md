@@ -153,6 +153,8 @@ pages, retrieved 2026-11-06):
   ephemeral_5m_input_tokens` / `ephemeral_1h_input_tokens`; tokens the split
   does not account for, and a cache write with no split at all, are priced as
   1-hour (never the cheaper tier); a split larger than the total is unpriceable.
+- OpenAI (`pricing-2026-11-static-v5`, HORO-2325): `gpt-6.1-sol` cache writes are priced at 1.25x input; a write on an
+  OpenAI row never takes the Anthropic 1-hour doubling. Other OpenAI rows price a write as input (no invoice evidence).
 - Fast mode (`usage.speed == "fast"`; Opus 5.5, Opus 5, Opus 4.8 only) is 2x
   every tier. `inference_geo: "us"` (`usage.inference_geo`; Claude 4.6 and
   later only) is 1.1x every tier. They stack. Fast mode or US geo on a model

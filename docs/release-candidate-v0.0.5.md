@@ -114,9 +114,9 @@ C2 to C5 acceptance criteria are mapped to named tests in the evidence file
 - Codex has no mid-turn hold renewal here: a turn longer than the 1 h hold
   expires and is settled late by orphan recovery on partial measurement.
 - Codex turns are priced from the pinned OpenAI list prices (standard tier,
-  short context; `pricing-2026-11-static-v4`, source
+  short context; `pricing-2026-11-static-v5`, source
   <https://developers.openai.com/api/docs/pricing>, retrieved 2026-11-05) for
-  gpt-6.1-sol, gpt-6.1-terra, gpt-6-sol, gpt-6-astra, gpt-6-luna and gpt-5.3-codex; a `pricing_overrides` entry takes precedence. Any other Codex model
+  gpt-6.1-sol, gpt-6.1-terra, gpt-6-sol, gpt-6-astra, gpt-6-luna and gpt-5.3-codex; a `pricing_overrides` entry takes precedence. `gpt-6.1-sol` cache writes are priced at 1.25x input ($2.50 per 1M) because the provider invoices them that way; the other listed OpenAI rows price a cache write as input, so a Codex turn on them is under-counted if OpenAI bills them a write premium too. Any other Codex model
   (including `gpt-5.6-*`) is unpriced: its turns book the flat hold,
   unmeasured, and are never trued up. Prompts above 272K input tokens are
   under-counted.
