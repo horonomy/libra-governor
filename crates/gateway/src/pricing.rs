@@ -38,10 +38,11 @@ use std::collections::BTreeMap;
 /// 2026-10-24; OpenAI official pricing page
 /// <https://developers.openai.com/api/docs/pricing>, retrieved 2026-11-05 (the
 /// page carries no update date; standard tier, short context). Figures are
-/// list prices; USD in this crate means
+/// list prices, except `gpt-6.1-sol` cache writes (v5, 1.25x input, from the
+/// provider's own invoices, see the OpenAI block of [`PINNED`]); USD in this crate means
 /// Libra-accounted list-price-equivalent USD at this version, never a
 /// provider bill or quota.
-pub const PRICING_VERSION: &str = "pricing-2026-11-static-v4";
+pub const PRICING_VERSION: &str = "pricing-2026-11-static-v5";
 
 /// Per-million-token USD prices for one model.
 ///
@@ -218,12 +219,25 @@ pub struct PricingTable {
     entries: BTreeMap<String, ModelPricing>,
 }
 
-/// An OpenAI row: cache creation is priced as ordinary input (OpenAI has no
-/// cache-write surcharge), so only input, cached input and output differ.
+/// An OpenAI row whose cache creation is priced as ordinary input. That is the
+/// published list price for every row below except `gpt-6.1-sol`, whose cache
+/// writes the provider bills at 1.25x input ([`openai_with_write`]); the other
+/// rows have no invoice evidence either way and stay at input.
 const fn openai(input: f64, cached_input: f64, output: f64) -> ModelPricing {
+    openai_with_write(input, input, cached_input, output)
+}
+
+/// An OpenAI row with an explicit cache-write price (the 30-minute write tier
+/// that Codex reports as `cache_write_input_tokens`).
+const fn openai_with_write(
+    input: f64,
+    cache_write: f64,
+    cached_input: f64,
+    output: f64,
+) -> ModelPricing {
     ModelPricing {
         input_usd_per_mtok: input,
-        cache_creation_input_usd_per_mtok: input,
+        cache_creation_input_usd_per_mtok: cache_write,
         cache_read_input_usd_per_mtok: cached_input,
         output_usd_per_mtok: output,
     }
@@ -417,17 +431,32 @@ const PINNED: &[(&str, ModelPricing)] = &[
     // context only (<= 272K input tokens), USD per 1M tokens. OpenAI bills
     // prompts above 272K input tokens at a higher rate and `ModelPricing` has
     // no tier for that, so a long-context turn is UNDER-counted here.
-    // OpenAI has no cache-write surcharge, so cache creation is priced as
-    // ordinary input. `gpt-5.6-*` is deliberately NOT pinned: its Sol row has
+    // `gpt-6.1-sol` cache writes are billed at 1.25x input ($2.50 per 1M): the
+    // organisation Cost export matched the project's Usage export to the
+    // seventh decimal on 2026-11-09, 2026-11-14 and 2026-11-15 only with
+    // uncached*2.00 + cached*0.10 + cache_write*2.50 + output*10.00 (at 2.00
+    // none of the three days matched), recorded in
+    // docs/design/openai-cache-write-rate-evidence.md. The other OpenAI rows
+    // have no such evidence and stay at input, so a Codex turn on them is
+    // UNDER-counted if OpenAI also bills them a write premium.
+    // `gpt-5.6-*` is deliberately NOT pinned: its Sol row has
     // promotional pricing until 2026-11-30, so its list price is not stable;
     // it stays unpriced (flat hold) unless the operator adds an override.
-    ("gpt-6.1-sol", openai(2.0, 0.10, 10.0)),
+    ("gpt-6.1-sol", openai_with_write(2.0, 2.5, 0.10, 10.0)),
     ("gpt-6.1-terra", openai(1.0, 0.05, 5.0)),
     ("gpt-6-sol", openai(2.0, 0.20, 10.0)),
     ("gpt-6-astra", openai(10.0, 1.0, 50.0)),
     ("gpt-6-luna", openai(0.10, 0.01, 0.50)),
     ("gpt-5.3-codex", openai(1.75, 0.175, 14.0)),
 ];
+
+fn one_hour_write_price(key: &str, price: &ModelPricing) -> f64 {
+    if key.starts_with("gpt-") {
+        price.cache_creation_input_usd_per_mtok
+    } else {
+        price.one_hour_cache_creation_usd_per_mtok()
+    }
+}
 
 /// Rows used instead of the [`PINNED`] entry of the same id when one request's
 /// prompt is at most [`LONG_PROMPT_TOKENS`] (official Haiku 5.5 "prompts up
@@ -506,6 +535,30 @@ impl PricingTable {
         self.resolve(model).map(|(_, pricing)| pricing)
     }
 
+    /// The per-million price of a 1-hour cache write for `model`, or `None`
+    /// when the model is unpriced. Anthropic rows bill 2x input for the 1-hour
+    /// tier; OpenAI (`gpt-*`) rows have no such tier, so a write that cannot be
+    /// attributed to the 5-minute price stays at the row's cache-write price
+    /// rather than the Anthropic-shaped doubling that
+    /// [`ModelPricing::one_hour_cache_creation_usd_per_mtok`] would apply to a
+    /// row whose cache write is dearer than input.
+    pub fn one_hour_cache_write_usd_per_mtok(&self, model: &str) -> Option<f64> {
+        self.resolve(model)
+            .map(|(key, price)| one_hour_write_price(key, &price))
+    }
+
+    /// The pre-flight reservation's input price for `model`: the dearest tier
+    /// it can land in, with the 1-hour write priced by [`Self::one_hour_cache_write_usd_per_mtok`].
+    pub fn worst_case_input_usd_per_mtok(&self, model: &str) -> Option<f64> {
+        self.resolve(model).map(|(key, price)| {
+            price
+                .input_usd_per_mtok
+                .max(price.cache_creation_input_usd_per_mtok)
+                .max(one_hour_write_price(key, &price))
+                .max(price.cache_read_input_usd_per_mtok)
+        })
+    }
+
     /// [`Self::lookup`] plus the table key the id resolved to.
     fn resolve(&self, model: &str) -> Option<(&str, ModelPricing)> {
         if let Some((key, exact)) = self.entries.get_key_value(model) {
@@ -579,7 +632,7 @@ impl PricingTable {
         let per_token = |usd_per_mtok: f64| (usd_per_mtok * PRICE_SCALE).round() as u128;
         let mut pico = u128::from(usage.input_tokens) * per_token(price.input_usd_per_mtok)
             + u128::from(write_5m) * per_token(price.cache_creation_input_usd_per_mtok)
-            + u128::from(write_1h) * per_token(price.one_hour_cache_creation_usd_per_mtok())
+            + u128::from(write_1h) * per_token(one_hour_write_price(key, &price))
             + u128::from(usage.cache_read_input_tokens)
                 * per_token(price.cache_read_input_usd_per_mtok)
             + u128::from(usage.output_tokens) * per_token(price.output_usd_per_mtok);
@@ -792,7 +845,7 @@ mod tests {
 
     #[test]
     fn pricing_version_names_this_snapshot() {
-        assert_eq!(PRICING_VERSION, "pricing-2026-11-static-v4");
+        assert_eq!(PRICING_VERSION, "pricing-2026-11-static-v5");
     }
 
     // ---- HORO-2366: a variant is never priced at the older entry ----
@@ -844,18 +897,19 @@ mod tests {
 
     #[test]
     fn openai_models_are_priced_at_the_cited_short_context_list_prices() {
-        // (model id, input, output, cached input) USD per 1M tokens, standard
-        // tier, <=272K input tokens.
+        // (model id, input, output, cached input, cache write) USD per 1M
+        // tokens, standard tier, <=272K input tokens. Cache write is input
+        // except for `gpt-6.1-sol`, which the provider bills at 1.25x input.
         let expected = [
-            ("gpt-6.1-sol", 2.00, 10.00, 0.10),
-            ("gpt-6.1-terra", 1.00, 5.00, 0.05),
-            ("gpt-6-sol", 2.00, 10.00, 0.20),
-            ("gpt-6-astra", 10.00, 50.00, 1.00),
-            ("gpt-6-luna", 0.10, 0.50, 0.01),
-            ("gpt-5.3-codex", 1.75, 14.00, 0.175),
+            ("gpt-6.1-sol", 2.00, 10.00, 0.10, 2.50),
+            ("gpt-6.1-terra", 1.00, 5.00, 0.05, 1.00),
+            ("gpt-6-sol", 2.00, 10.00, 0.20, 2.00),
+            ("gpt-6-astra", 10.00, 50.00, 1.00, 10.00),
+            ("gpt-6-luna", 0.10, 0.50, 0.01, 0.10),
+            ("gpt-5.3-codex", 1.75, 14.00, 0.175, 1.75),
         ];
         let table = PricingTable::pinned();
-        for (model, input, output, cached) in expected {
+        for (model, input, output, cached, cache_write) in expected {
             for id in [model.to_string(), format!("{model}-20261024")] {
                 let p = table.lookup(&id).unwrap_or_else(|| panic!("{id} unpriced"));
                 assert_eq!(
@@ -865,8 +919,7 @@ mod tests {
                         p.cache_read_input_usd_per_mtok,
                         p.output_usd_per_mtok
                     ),
-                    // OpenAI has no cache-write surcharge: cache creation is input.
-                    (input, input, cached, output),
+                    (input, cache_write, cached, output),
                     "{id}"
                 );
             }
@@ -919,19 +972,139 @@ mod tests {
     // ---- HORO-2443: tiers and modifiers ----
 
     #[test]
-    fn one_hour_write_is_twice_input_for_every_anthropic_row_and_input_for_openai() {
+    fn one_hour_write_is_twice_input_for_every_anthropic_row_and_the_write_price_for_openai() {
+        let table = PricingTable::pinned();
         for (model, pricing) in PINNED {
             let expected = if model.starts_with("claude-") {
                 pricing.input_usd_per_mtok * 2.0
             } else {
-                pricing.input_usd_per_mtok
+                // OpenAI has no 1-hour tier: a write never doubles, it stays at the row's write price.
+                pricing.cache_creation_input_usd_per_mtok
             };
             assert_eq!(
-                pricing.one_hour_cache_creation_usd_per_mtok(),
-                expected,
+                table.one_hour_cache_write_usd_per_mtok(model),
+                Some(expected),
                 "{model}"
             );
         }
+    }
+
+    // ---- HORO-2325: gpt-6.1-sol cache writes are billed at 1.25x input ----
+
+    /// The three C7-Codex turns of 2026-11-15 as the host reported them
+    /// (fresh input, cache write, cache read, output). Provider list cost at
+    /// the invoiced rates is 0.0330065 / 0.0330545 / 0.0330465 USD, so each
+    /// turn must be 4 cents; at v4 (write priced as input) each priced 3.
+    #[test]
+    fn gpt_6_1_sol_c7_codex_turns_price_their_cache_writes_at_the_invoiced_rate() {
+        let table = PricingTable::pinned();
+        for (fresh, write, read, out, exact_pico) in [
+            (132u64, 13_077u64, 0u64, 5u64, 33_006_500_000u128),
+            (156, 13_077, 0, 5, 33_054_500_000),
+            (152, 13_077, 0, 5, 33_046_500_000),
+        ] {
+            let usage = crate::usage::ObservedUsage {
+                input_tokens: fresh,
+                cache_creation_input_tokens: write,
+                cache_read_input_tokens: read,
+                output_tokens: out,
+                cache_creation_split: CacheWriteSplit::Split {
+                    five_minute: write,
+                    one_hour: 0,
+                },
+                ..Default::default()
+            };
+            let pico = table.request_cost_pico("gpt-6.1-sol", &usage).unwrap();
+            assert_eq!(pico, exact_pico);
+            assert_eq!(
+                pico.div_ceil(10_000_000_000),
+                4,
+                "v4 under-settled this at 3"
+            );
+        }
+    }
+
+    /// The provider's own daily buckets: priced at the pinned rates, the three
+    /// days the organisation Cost export covers reproduce it to the seventh
+    /// decimal (USD). Written as micro-USD x 10 to stay exact.
+    #[test]
+    fn gpt_6_1_sol_pinned_prices_reproduce_the_provider_cost_export() {
+        let table = PricingTable::pinned();
+        // (uncached input, cached input, cache write, output, Cost CSV in 1e-7 USD)
+        for (input, cached, write, out, cost_1e7) in [
+            (1_211u64, 65_008u64, 135_314u64, 1_616u64, 3_633_678u128),
+            (93, 744_009, 82_864, 13_018, 4_119_269),
+            (771, 28_100, 58_489, 829, 1_588_645),
+        ] {
+            let usage = crate::usage::ObservedUsage {
+                input_tokens: input,
+                cache_creation_input_tokens: write,
+                cache_read_input_tokens: cached,
+                output_tokens: out,
+                cache_creation_split: CacheWriteSplit::Split {
+                    five_minute: write,
+                    one_hour: 0,
+                },
+                ..Default::default()
+            };
+            let pico = table.request_cost_pico("gpt-6.1-sol", &usage).unwrap();
+            assert_eq!(pico / 100_000, cost_1e7);
+        }
+    }
+
+    /// The seven real C7-Claude Stop windows of 2026-11-15 (haiku-4-5, provider
+    /// reported tiers summed per window, ledger cents settled by 11f9501): the
+    /// OpenAI fix must not move any Anthropic window.
+    #[test]
+    fn the_seven_c7_claude_windows_still_price_to_the_cents_the_ledger_settled() {
+        let table = PricingTable::pinned();
+        // (fresh input, cache write, cache read, output, ledger cents)
+        for (input, write, read, out, cents) in [
+            (9u64, 21_940u64, 0u64, 52u64, 3u128),
+            (9, 3_424, 18_534, 43, 1),
+            (9, 3_425, 18_534, 31, 1),
+            (9, 33_405, 0, 211, 5),
+            (10, 18_487, 0, 47, 3),
+            (8, 530, 33_405, 121, 1),
+            (10, 703, 33_935, 47, 1),
+        ] {
+            let usage = crate::usage::ObservedUsage {
+                input_tokens: input,
+                cache_creation_input_tokens: write,
+                cache_read_input_tokens: read,
+                output_tokens: out,
+                cache_creation_split: CacheWriteSplit::Split {
+                    five_minute: write,
+                    one_hour: 0,
+                },
+                ..Default::default()
+            };
+            let pico = table
+                .request_cost_pico("claude-haiku-4-5-20251001", &usage)
+                .unwrap();
+            assert_eq!(pico.div_ceil(10_000_000_000), cents);
+        }
+    }
+
+    #[test]
+    fn an_openai_write_never_takes_the_anthropic_one_hour_doubling() {
+        let table = PricingTable::pinned();
+        assert_eq!(
+            table.one_hour_cache_write_usd_per_mtok("gpt-6.1-sol"),
+            Some(2.5)
+        );
+        assert_eq!(
+            table.worst_case_input_usd_per_mtok("gpt-6.1-sol"),
+            Some(2.5)
+        );
+        assert_eq!(
+            table.one_hour_cache_write_usd_per_mtok("claude-haiku-4-5"),
+            Some(2.0)
+        );
+        assert_eq!(
+            table.one_hour_cache_write_usd_per_mtok("gpt-unknown-9"),
+            None
+        );
     }
 
     #[test]
