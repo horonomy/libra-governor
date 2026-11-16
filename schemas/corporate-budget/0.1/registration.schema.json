@@ -1,0 +1,252 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://horonomy.github.io/contracts/corporate-budget/0.1/registration.schema.json",
+  "title": "libra.corporate-budget/0.1 registration",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "capability",
+    "contract_version",
+    "registration_id",
+    "connector_id",
+    "connector_version",
+    "enabled",
+    "transport",
+    "timeout_ms",
+    "binding",
+    "trust_mode",
+    "approval"
+  ],
+  "properties": {
+    "capability": {
+      "const": "corporate_budget_authority"
+    },
+    "contract_version": {
+      "const": "libra.corporate-budget/0.1"
+    },
+    "registration_id": {
+      "$ref": "#/$defs/id"
+    },
+    "connector_id": {
+      "$ref": "#/$defs/id"
+    },
+    "connector_version": {
+      "$ref": "#/$defs/id"
+    },
+    "enabled": {
+      "type": "boolean"
+    },
+    "transport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "executable",
+        "args",
+        "environment"
+      ],
+      "properties": {
+        "kind": {
+          "const": "oneshot_stdio"
+        },
+        "executable": {
+          "type": "string",
+          "pattern": "^/",
+          "maxLength": 4096
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "maxItems": 32
+        },
+        "environment": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "LANG": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "LC_ALL": {
+              "type": "string",
+              "maxLength": 64
+            }
+          }
+        }
+      }
+    },
+    "timeout_ms": {
+      "type": "integer",
+      "minimum": 100,
+      "maximum": 1500
+    },
+    "binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "authority_id",
+        "pool",
+        "unit",
+        "amount_basis",
+        "max_staleness_secs",
+        "lease_secs"
+      ],
+      "properties": {
+        "authority_id": {
+          "$ref": "#/$defs/id"
+        },
+        "pool": {
+          "$ref": "#/$defs/pool"
+        },
+        "unit": {
+          "$ref": "#/$defs/unit"
+        },
+        "amount_basis": {
+          "$ref": "#/$defs/id"
+        },
+        "max_staleness_secs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600
+        },
+        "lease_secs": {
+          "type": "integer",
+          "minimum": 3600,
+          "maximum": 2147483647
+        }
+      }
+    },
+    "trust_mode": {
+      "const": "budget_authority"
+    },
+    "approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "approved",
+        "revision",
+        "executable_sha256",
+        "manifest_sha256",
+        "launch_tuple_sha256",
+        "runtime_files",
+        "endpoint_owner",
+        "consent"
+      ],
+      "properties": {
+        "approved": {
+          "type": "boolean"
+        },
+        "revision": {
+          "$ref": "#/$defs/id"
+        },
+        "executable_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "manifest_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "launch_tuple_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "runtime_files": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path",
+              "sha256"
+            ],
+            "properties": {
+              "path": {
+                "type": "string",
+                "pattern": "^/",
+                "maxLength": 4096
+              },
+              "sha256": {
+                "$ref": "#/$defs/sha256"
+              }
+            }
+          }
+        },
+        "endpoint_owner": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "consent": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "consented_by",
+            "recorded_at_reference"
+          ],
+          "properties": {
+            "consented_by": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "recorded_at_reference": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "amount": {
+      "description": "Canonical unsigned decimal: 0 or [1-9][0-9]*, value <= i64::MAX (not enforced by pattern; the host rejects larger).",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,18})$"
+    },
+    "signedAmount": {
+      "description": "Canonical decimal that may be negative (an overrun).",
+      "type": "string",
+      "pattern": "^(0|-?[1-9][0-9]{0,18})$"
+    },
+    "unit": {
+      "enum": [
+        "usd_cents"
+      ]
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "maxLength": 64
+    },
+    "pool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "account_fingerprint",
+        "pool_alias"
+      ],
+      "properties": {
+        "account_fingerprint": {
+          "$ref": "#/$defs/id"
+        },
+        "pool_alias": {
+          "$ref": "#/$defs/id"
+        }
+      }
+    },
+    "sha256": {
+      "description": "Lower-case hex sha256, or empty before approval.",
+      "type": "string",
+      "pattern": "^([0-9a-f]{64})?$"
+    }
+  }
+}
