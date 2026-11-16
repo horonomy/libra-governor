@@ -311,17 +311,32 @@ fn legal_paths_for_reserve_and_mirror_ops() {
     ));
 
     // A mirror op may be acked or rejected from in_doubt, and rejected from pending.
-    for (rid, via_doubt, end) in [
-        ("m-ack", true, EnterpriseOpState::Acked),
-        ("m-rej", true, EnterpriseOpState::Rejected),
-        ("m-rej2", false, EnterpriseOpState::Rejected),
+    for (rid, kind, via_doubt, end) in [
+        (
+            "m-ack",
+            EnterpriseOpKind::Charge,
+            true,
+            EnterpriseOpState::Acked,
+        ),
+        (
+            "m-rej",
+            EnterpriseOpKind::Release,
+            true,
+            EnterpriseOpState::Rejected,
+        ),
+        (
+            "m-rej2",
+            EnterpriseOpKind::Settle,
+            false,
+            EnterpriseOpState::Rejected,
+        ),
     ] {
         store
             .ensure_enterprise_mirror_op(
                 NewMirrorOp {
                     request_id: rid,
                     installation_id: INSTALLATION,
-                    kind: EnterpriseOpKind::Charge,
+                    kind,
                     reservation_id: id,
                     amount: 1,
                     basis: None,
@@ -725,6 +740,16 @@ fn journal_settle(
     id: libra_governor_domain::SharedPoolReservationId,
     basis: Option<&str>,
 ) -> EnterpriseOp {
+    journal_settle_amount(store, request_id, id, basis, 0)
+}
+
+fn journal_settle_amount(
+    store: &mut LedgerStore,
+    request_id: &str,
+    id: libra_governor_domain::SharedPoolReservationId,
+    basis: Option<&str>,
+    amount: u64,
+) -> EnterpriseOp {
     store
         .ensure_enterprise_mirror_op(
             NewMirrorOp {
@@ -732,7 +757,7 @@ fn journal_settle(
                 installation_id: INSTALLATION,
                 kind: EnterpriseOpKind::Settle,
                 reservation_id: id,
-                amount: 0,
+                amount,
                 basis,
             },
             t(EXP + 30),
@@ -798,15 +823,22 @@ fn an_expired_hold_is_superseded_once_a_later_lane_record_is_acked() {
         (late[0].seq, late[0].basis, late[0].amount),
         (Some(2), None, 300)
     );
-    let op = journal_settle(&mut store, "h-real", hold, None);
+    let op = journal_settle_amount(&mut store, "h-real", hold, None, 300);
     assert_eq!(op.seq, Some(2));
-    // Journalling the same id again keeps its seq; a third settle gets 3.
+    // Journalling the same id again keeps its seq. Another id for the same
+    // amount is a retry (same op), not a new seq.
     assert_eq!(
-        journal_settle(&mut store, "h-real", hold, None).seq,
+        journal_settle_amount(&mut store, "h-real", hold, None, 300).seq,
         Some(2)
     );
     assert_eq!(
-        journal_settle(&mut store, "h-third", hold, None).seq,
+        journal_settle_amount(&mut store, "h-retry", hold, None, 300).request_id,
+        "h-real"
+    );
+    // Only an amend (acked, then a different amount) takes seq 3.
+    ack(&mut store, "h-real", t(EXP + 70));
+    assert_eq!(
+        journal_settle_amount(&mut store, "h-third", hold, None, 350).seq,
         Some(3)
     );
 }
@@ -944,4 +976,428 @@ fn rows_never_enrolled_are_not_expiry_candidates() {
     let _ = h;
     assert!(backlog(&store, t(EXP + 100)).is_empty());
     assert_eq!(orphans(&store), OrphanExpiries::default());
+}
+
+// ---- review fixes: window start, one op per key, charge tagging, listings --
+
+fn other_pool() -> PoolId {
+    PoolId("metered:other-budget/enterprise-ops".to_string())
+}
+
+/// Settles a hold in `pool` for session "s1" (never journalled) with a mark.
+fn settle_unmirrored_with_mark(
+    store: &mut LedgerStore,
+    pool: &PoolId,
+    key: &str,
+    reserved_at: i64,
+    settled_at: i64,
+    mark: SettleWatermark,
+) {
+    let MeteredReserveOutcome::Granted(h) = store
+        .reserve_shared_metered(MeteredReserveRequest {
+            base: SharedPoolReserveRequest {
+                pool_id: pool,
+                principal_id: &owner(),
+                session_id: "s1",
+                amount: 100,
+                unit: &QuotaUnit::UsdCents,
+                idempotency_key: key,
+                now: t(reserved_at),
+                ttl_secs: TTL,
+                attribution: Default::default(),
+            },
+            session_cap: None,
+            capacity_source: CapacitySource::LocalConfigured { cap: CAP },
+        })
+        .unwrap()
+    else {
+        panic!("expected Granted");
+    };
+    store
+        .settle_shared_with_watermark(
+            h.id,
+            Some(50),
+            t(settled_at),
+            Default::default(),
+            Some(&mark),
+        )
+        .unwrap();
+}
+
+fn carrier_acked(store: &mut LedgerStore) {
+    let carrier = later_hold(store, "s1", "req-c", true);
+    journal_settle(store, "c-settle", carrier, None);
+    ack(store, "c-settle", t(EXP + 40));
+}
+
+#[test]
+fn an_id_only_mark_on_an_unmirrored_middle_row_leaves_the_hold_an_orphan() {
+    let mut store = new_store();
+    expired_hold(&mut store, "s1", "req-h");
+    settle_unmirrored_with_mark(
+        &mut store,
+        &pool_id(),
+        "mid",
+        EXP + 6,
+        EXP + 8,
+        SettleWatermark {
+            at: None,
+            message_ids: vec!["m1".to_string()],
+        },
+    );
+    carrier_acked(&mut store);
+    assert!(expiry_items(&store).is_empty());
+    assert_eq!(orphans(&store).count, 1);
+}
+
+#[test]
+fn a_same_instant_middle_row_counts_toward_the_carriers_window() {
+    let mut store = new_store();
+    expired_hold(&mut store, "s1", "req-h");
+    // Settles at the very instant the carrier does (t(EXP + 20)); their order
+    // is unknowable, so the mark must be assumed to precede the carrier.
+    settle_unmirrored_with_mark(
+        &mut store,
+        &pool_id(),
+        "mid",
+        EXP + 6,
+        EXP + 20,
+        SettleWatermark {
+            at: Some(t(EXP + 7)),
+            message_ids: vec![],
+        },
+    );
+    carrier_acked(&mut store);
+    assert!(expiry_items(&store).is_empty());
+    assert_eq!(orphans(&store).count, 1);
+}
+
+#[test]
+fn a_middle_row_in_another_pool_prefix_does_not_move_the_window() {
+    let mut store = new_store();
+    store
+        .ensure_pool(&other_pool(), &QuotaUnit::UsdCents, CAP, t(0))
+        .unwrap();
+    expired_hold(&mut store, "s1", "req-h");
+    settle_unmirrored_with_mark(
+        &mut store,
+        &other_pool(),
+        "mid",
+        EXP + 6,
+        EXP + 8,
+        SettleWatermark {
+            at: Some(t(EXP + 7)),
+            message_ids: vec![],
+        },
+    );
+    carrier_acked(&mut store);
+    assert_eq!(expiry_items(&store).len(), 1);
+    assert_eq!(orphans(&store).count, 0);
+}
+
+fn release_hold(
+    store: &mut LedgerStore,
+    session: &str,
+    rid: &str,
+) -> libra_governor_domain::SharedPoolReservationId {
+    let (id, _) = enterprise_reserve(store, session, 200, rid, t(EXP + 10));
+    ack(store, rid, t(EXP + 11));
+    store.release_shared(id, t(EXP + 12)).unwrap();
+    id
+}
+
+fn mirror(
+    store: &mut LedgerStore,
+    rid: &str,
+    kind: EnterpriseOpKind,
+    id: libra_governor_domain::SharedPoolReservationId,
+    amount: u64,
+) -> Result<EnterpriseOp, EnterpriseOpError> {
+    store.ensure_enterprise_mirror_op(
+        NewMirrorOp {
+            request_id: rid,
+            installation_id: INSTALLATION,
+            kind,
+            reservation_id: id,
+            amount,
+            basis: None,
+        },
+        t(EXP + 30),
+    )
+}
+
+#[test]
+fn a_retried_release_with_a_fresh_request_id_is_the_same_single_op() {
+    let mut store = new_store();
+    let id = release_hold(&mut store, "s1", "req-1");
+    let first = mirror(&mut store, "rel-1", EnterpriseOpKind::Release, id, 200).unwrap();
+    let retry = mirror(&mut store, "rel-2", EnterpriseOpKind::Release, id, 200).unwrap();
+    assert_eq!(retry, first);
+    assert_eq!(store.enterprise_op("rel-2").unwrap(), None);
+    // Still the same once acked.
+    ack(&mut store, "rel-1", t(EXP + 40));
+    assert_eq!(
+        mirror(&mut store, "rel-3", EnterpriseOpKind::Release, id, 200)
+            .unwrap()
+            .request_id,
+        "rel-1"
+    );
+}
+
+#[test]
+fn settle_takes_a_new_seq_only_as_an_amend_of_an_acked_settle() {
+    let mut store = new_store();
+    let (id, _) = enterprise_reserve(&mut store, "s1", 500, "req-1", t(1));
+    ack(&mut store, "req-1", t(2));
+    store.settle_shared(id, Some(150), t(3)).unwrap();
+
+    let a = mirror(&mut store, "set-a", EnterpriseOpKind::Settle, id, 150).unwrap();
+    assert_eq!(a.seq, Some(1));
+    // Same amount, fresh id: the same op. A different amount while it is
+    // unfinished is refused, not queued behind it.
+    assert_eq!(
+        mirror(&mut store, "set-b", EnterpriseOpKind::Settle, id, 150).unwrap(),
+        a
+    );
+    assert!(matches!(
+        mirror(&mut store, "set-c", EnterpriseOpKind::Settle, id, 200),
+        Err(EnterpriseOpError::OpAmountConflict)
+    ));
+    // Replaying an id with another amount is an id conflict.
+    assert!(matches!(
+        mirror(&mut store, "set-a", EnterpriseOpKind::Settle, id, 151),
+        Err(EnterpriseOpError::RequestIdConflict)
+    ));
+
+    ack(&mut store, "set-a", t(4));
+    let amend = mirror(&mut store, "set-c", EnterpriseOpKind::Settle, id, 200).unwrap();
+    assert_eq!((amend.request_id.as_str(), amend.seq), ("set-c", Some(2)));
+    assert_eq!(
+        mirror(&mut store, "set-d", EnterpriseOpKind::Settle, id, 200).unwrap(),
+        amend
+    );
+
+    // The backlog lists the hold once, at the unfinished amend's seq.
+    let items: Vec<_> = backlog(&store, t(5))
+        .into_iter()
+        .filter(|i| i.reservation_id == id)
+        .collect();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].seq, Some(2));
+}
+
+#[test]
+fn a_retried_charge_with_a_fresh_request_id_is_the_same_op_even_when_rejected() {
+    let mut store = new_store();
+    store.set_enterprise_mode(INSTALLATION, true, t(0)).unwrap();
+    charge(&mut store, "c1", 100, t(1));
+    assert_eq!(store.tag_enterprise_charges(INSTALLATION, t(2)).unwrap(), 1);
+    let tagged = backlog(&store, t(3))[0].op.clone().unwrap();
+    let id = tagged.reservation_id.unwrap();
+
+    assert_eq!(
+        mirror(&mut store, "fresh-1", EnterpriseOpKind::Charge, id, 100).unwrap(),
+        tagged
+    );
+    assert_eq!(store.tag_enterprise_charges(INSTALLATION, t(4)).unwrap(), 0);
+
+    store
+        .transition_enterprise_op(
+            &tagged.request_id,
+            EnterpriseOpState::Rejected,
+            t(5),
+            OpDetail::default(),
+        )
+        .unwrap();
+    let again = mirror(&mut store, "fresh-2", EnterpriseOpKind::Charge, id, 100).unwrap();
+    assert_eq!(again.request_id, tagged.request_id);
+    assert_eq!(again.state, EnterpriseOpState::Rejected);
+    assert_eq!(store.enterprise_op("fresh-2").unwrap(), None);
+    assert!(backlog(&store, t(6)).is_empty());
+}
+
+#[test]
+fn a_charge_booked_with_an_earlier_created_at_than_the_boundary_is_still_tagged_once() {
+    let mut store = new_store();
+    charge(&mut store, "history", 10, t(500));
+    store
+        .set_enterprise_mode(INSTALLATION, true, t(100))
+        .unwrap();
+    assert_eq!(
+        store.tag_enterprise_charges(INSTALLATION, t(110)).unwrap(),
+        0
+    );
+    // A non-monotonic clock: booked after the scan, stamped before it.
+    charge(&mut store, "skewed", 20, t(5));
+    assert_eq!(
+        store.tag_enterprise_charges(INSTALLATION, t(120)).unwrap(),
+        1
+    );
+    assert_eq!(
+        store.tag_enterprise_charges(INSTALLATION, t(130)).unwrap(),
+        0
+    );
+    assert_eq!(charge_ids(&backlog(&store, t(131))), vec![20]);
+}
+
+#[test]
+fn a_pending_expiry_settle_is_resolved_when_the_hold_is_settled_late() {
+    let mut store = new_store();
+    let hold = expired_hold(&mut store, "s1", "req-h");
+    carrier_acked(&mut store);
+    let op = journal_settle(&mut store, "h-expiry", hold, Some(EXPIRY_BASIS));
+    assert_eq!(op.seq, Some(1));
+
+    store.settle_shared(hold, Some(300), t(EXP + 60)).unwrap();
+    assert!(expiry_items(&store).is_empty());
+    assert_eq!(store.resolve_superseded_expiry_ops(t(EXP + 61)).unwrap(), 1);
+    let resolved = store.enterprise_op("h-expiry").unwrap().unwrap();
+    assert_eq!(resolved.state, EnterpriseOpState::Resolved);
+    assert_eq!(store.resolve_superseded_expiry_ops(t(EXP + 62)).unwrap(), 0);
+
+    let late: Vec<_> = backlog(&store, t(EXP + 100))
+        .into_iter()
+        .filter(|i| i.reservation_id == hold)
+        .collect();
+    assert_eq!(late.len(), 1);
+    assert_eq!(
+        (late[0].seq, late[0].basis, late[0].amount),
+        (Some(2), None, 300)
+    );
+}
+
+#[test]
+fn unresolved_and_resolved_reserve_ops_can_be_rediscovered() {
+    let mut store = new_store();
+    enterprise_reserve(&mut store, "s1", 1_000, "req-1", t(1));
+    enterprise_reserve(&mut store, "s2", 500, "req-2", t(1));
+    ack(&mut store, "req-2", t(2));
+    store.recover_pending_enterprise_ops(t(3)).unwrap();
+
+    let due_now = store
+        .enterprise_unresolved_reserves(INSTALLATION, t(4))
+        .unwrap();
+    assert_eq!(due_now.len(), 1);
+    assert_eq!(due_now[0].request_id, "req-1");
+    assert_eq!(due_now[0].state, EnterpriseOpState::InDoubt);
+
+    store
+        .record_enterprise_op_failure("req-1", "unavailable", t(10))
+        .unwrap();
+    assert!(store
+        .enterprise_unresolved_reserves(INSTALLATION, t(11))
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        store
+            .enterprise_unresolved_reserves(INSTALLATION, t(15))
+            .unwrap()
+            .len(),
+        1
+    );
+
+    store
+        .transition_enterprise_op(
+            "req-1",
+            EnterpriseOpState::Resolved,
+            t(16),
+            OpDetail::default(),
+        )
+        .unwrap();
+    assert!(store
+        .enterprise_unresolved_reserves(INSTALLATION, t(20))
+        .unwrap()
+        .is_empty());
+    let resolved = store
+        .enterprise_reserve_ops_in_state(INSTALLATION, EnterpriseOpState::Resolved)
+        .unwrap();
+    assert_eq!(resolved.len(), 1);
+    assert_eq!(resolved[0].request_id, "req-1");
+}
+
+#[test]
+fn rejected_ops_stay_listed_and_are_never_retried() {
+    let mut store = new_store();
+    let hold = expired_hold(&mut store, "s1", "req-h");
+    carrier_acked(&mut store);
+    journal_settle(&mut store, "h-expiry", hold, Some(EXPIRY_BASIS));
+    store
+        .transition_enterprise_op(
+            "h-expiry",
+            EnterpriseOpState::Rejected,
+            t(EXP + 50),
+            OpDetail {
+                error_code: Some("conflict"),
+                authority_version: None,
+            },
+        )
+        .unwrap();
+    assert!(expiry_items(&store).is_empty());
+    let rejected = store.enterprise_rejected_ops(INSTALLATION).unwrap();
+    assert_eq!(rejected.len(), 1);
+    assert_eq!(rejected[0].request_id, "h-expiry");
+    assert_eq!(rejected[0].last_error_code.as_deref(), Some("conflict"));
+}
+
+#[test]
+fn a_carriers_latest_settle_decides_whether_it_is_acked() {
+    let mut store = new_store();
+    expired_hold(&mut store, "s1", "req-h");
+    let carrier = later_hold(&mut store, "s1", "req-c", true);
+    journal_settle_amount(&mut store, "c-settle", carrier, None, 120);
+    ack(&mut store, "c-settle", t(EXP + 40));
+    assert_eq!(expiry_items(&store).len(), 1);
+    // An amend (seq 2) is now the carrier's latest op and is not acked yet.
+    journal_settle_amount(&mut store, "c-amend", carrier, None, 130);
+    assert!(expiry_items(&store).is_empty());
+    assert_eq!(orphans(&store).count, 0);
+}
+
+#[test]
+fn a_large_backlog_of_one_kind_does_not_hide_the_others() {
+    let mut store = new_store();
+    let hold = expired_hold(&mut store, "s-exp", "req-h");
+    let carrier = later_hold(&mut store, "s-exp", "req-c", true);
+    journal_settle(&mut store, "c-settle", carrier, None);
+    ack(&mut store, "c-settle", t(EXP + 40));
+    for n in 0..12 {
+        let (id, _) = enterprise_reserve(
+            &mut store,
+            &format!("m{n}"),
+            10,
+            &format!("req-m{n}"),
+            t(EXP + 10),
+        );
+        ack(&mut store, &format!("req-m{n}"), t(EXP + 11));
+        store.settle_shared(id, Some(5), t(EXP + 12)).unwrap();
+    }
+    release_hold(&mut store, "s-rel", "req-rel");
+    store
+        .set_enterprise_mode(INSTALLATION, true, t(EXP + 13))
+        .unwrap();
+    charge(&mut store, "tail", 70, t(EXP + 14));
+    store
+        .tag_enterprise_charges(INSTALLATION, t(EXP + 15))
+        .unwrap();
+
+    let items = store
+        .enterprise_mirror_backlog(INSTALLATION, t(EXP + 100), 4)
+        .unwrap();
+    assert_eq!(items.len(), 4);
+    assert!(items.iter().any(|i| i.kind == EnterpriseOpKind::Release));
+    assert!(items.iter().any(|i| i.kind == EnterpriseOpKind::Charge));
+    assert!(items
+        .iter()
+        .any(|i| i.basis == Some(EXPIRY_BASIS) && i.reservation_id == hold));
+    assert!(items
+        .iter()
+        .any(|i| i.kind == EnterpriseOpKind::Settle && i.basis.is_none()));
+    // Unlimited still returns everything.
+    assert!(
+        store
+            .enterprise_mirror_backlog(INSTALLATION, t(EXP + 100), 100)
+            .unwrap()
+            .len()
+            > 12
+    );
 }
