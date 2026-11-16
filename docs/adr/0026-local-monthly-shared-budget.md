@@ -1329,6 +1329,8 @@ silent fix. "Over-count" is the safe direction for a cap; "under-count" is not.
   2026-11 fold); a jiff bump that changes those rules must update them
   deliberately.
 
+See also [ADR-0027](0027-enterprise-budget-authority.md), which adds a separate enterprise-provided shared budget authority without changing this local path.
+
 ## Not decided here
 
 Release GO/NO-GO, remote upload, enabling gateway `governor_held` (S11, built dark in S11b to S11f, opt-in via `enforcement = "gateway"`, not enabled in v0.0.4 or by default; enabling and the label wording are an open Level 2 founder packet), enabling a Codex budget gate (designed, not built; same), any provider-bill

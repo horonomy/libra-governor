@@ -20,9 +20,10 @@ which is outside these criteria.
 | R5a | Each of C2 to C5 meets its ticket acceptance criteria. | The acceptance matrix `ACCEPTANCE-C2-C5.md` maps every criterion to a named passing test or to an explicit "not verifiable here" statement. |
 | R6 | The release packet is accurate. | `docs/release-candidate-v0.0.5.md` is refreshed with the final SHA, release notes, rollback and known limitations. Labels stay honest: source-verified, not verified against a real provider. |
 | R7 | Every merged PR has an independent review record on its exact head, and no Critical or High finding is open. | `OWNER-MERGE-REVIEW` comment per PR; Medium and Low findings are ticketed. |
-| R8 | Jira is reconciled. | Fix Version and Goal exist (or the absence is documented with the supported-interface attempt), each epic child has a disposition and an evidence comment. |
+| R8 | Jira is reconciled. | Fix Version (HORO id 10356) and Goal (CBLPCRLM-72, linked to epic HORO-2325) exist (created 2026-11-16 and read back); each epic child has a disposition and an evidence comment. The Fix Version stays unreleased until the founder's SHA-specific GO. |
 | R9 | Dependencies are accounted for. | Each open dependency PR and advisory is listed as required or not required, with the reason. Only required ones block. |
 | R10 | Compatibility is documented. | Protocol v25: the daemon and the CLI must come from the same release; a v24 daemon rejects a request that carries `provider`. |
+| R11 | Enterprise-provided shared company budget works end to end (HORO-2570, ADR-0027). | `ACCEPTANCE-ENTERPRISE.md` maps each of the ten HORO-2570 acceptance criteria to a named passing test or document at the final SHA, and records: (a) the fail-closed table tests (authority outage, timeout, malformed reply, wrong pool, unauthorized, stale, unavailable, digest drift) all deny; (b) the local-path byte-identical goldens (wire bytes and ledger effects with no `enterprise` block) pass; (c) `metered_pool_no_production_feed` and `egress_static_guard` pass unloosened, and the sample authority passes the contract conformance suite (docs/corporate-budget/contract.md section 7: request fence, settle seq amend/replay/conflict, settle-after-release, hinted charge after month end); (d) the golden-journey log (two independent installations, one USD 500 pool) with its SHA; (e) the connector upgrade and rollback transcript with the unchanged Core binary sha256; (f) Admit p50/p95 latency on the release Mac, recorded as evidence and not as a pass threshold; (g) release text uses only the label `admission-bounded-cooperative-authority-reserved`, claims no hard cap, and carries the not-covered list. A SKIP is not a PASS. Real-customer validation is listed separately and is not claimed. Every HORO-2570 PR joins the R1 and R7 scope set. |
 
 ## Candidate integration check (R3, R4, R5)
 
@@ -61,6 +62,7 @@ authoritative description of the procedure.
 ## Scope notes
 
 - Option 1 (founder, 2026-10-31): C0 to C5 are in v0.0.5; the Codex integration stays disabled by default.
+- Scope change (owner, 2026-11-16): enterprise-provided shared budgets (R11, HORO-2570) are a mandatory release gate. `READY_FOR_RELEASE` is false for the revised scope and publication is on hold until R11 and every other criterion pass on a new final candidate SHA. The earlier candidate 15c94e8 and its sealed evidence stay as the recorded baseline; they are not the candidate for the revised scope. Codex stays outside the enterprise pool in v0.0.5 (R5).
 - Not delivered in v0.0.5 and not claimed: the S11 gateway chain (HORO-2273 to 2279; S11a needs real-provider capture), HORO-2286 and HORO-2191.
 
 ## Out of scope for these criteria
