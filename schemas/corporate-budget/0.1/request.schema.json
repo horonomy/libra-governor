@@ -258,7 +258,8 @@
           "type": "boolean"
         },
         "event_window_hint": {
-          "$ref": "#/$defs/timestamp"
+          "description": "Authority window id (envelope.window.id) as last seen when the spend was observed.",
+          "$ref": "#/$defs/id"
         }
       }
     },
