@@ -1,0 +1,8 @@
+{
+  "contract_version": "libra.corporate-budget/0.1",
+  "ok": false,
+  "error": {
+    "code": "unavailable",
+    "retry": "later"
+  }
+}

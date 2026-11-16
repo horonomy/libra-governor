@@ -1,0 +1,46 @@
+{
+  "capability": "corporate_budget_authority",
+  "contract_version": "libra.corporate-budget/0.1",
+  "registration_id": "acme-ai-budget",
+  "connector_id": "com.acme.libra-budget-connector",
+  "connector_version": "1.2.0",
+  "enabled": true,
+  "transport": {
+    "kind": "oneshot_stdio",
+    "executable": "/opt/acme/libra-connector/bin/connector",
+    "args": [
+      "--config",
+      "/opt/acme/libra-connector/connector.toml"
+    ],
+    "environment": {
+      "LANG": "C.UTF-8",
+      "LC_ALL": "C.UTF-8"
+    }
+  },
+  "timeout_ms": 1500,
+  "binding": {
+    "authority_id": "acme-budget-api",
+    "pool": {
+      "account_fingerprint": "acme-eng",
+      "pool_alias": "ai-coding-usd"
+    },
+    "unit": "usd_cents",
+    "amount_basis": "libra-list-price-equivalent-usd",
+    "max_staleness_secs": 300,
+    "lease_secs": 7200
+  },
+  "trust_mode": "budget_authority",
+  "approval": {
+    "approved": false,
+    "revision": "1",
+    "executable_sha256": "",
+    "manifest_sha256": "",
+    "launch_tuple_sha256": "",
+    "runtime_files": [],
+    "endpoint_owner": "Acme FinOps",
+    "consent": {
+      "consented_by": "operator",
+      "recorded_at_reference": "pending"
+    }
+  }
+}
