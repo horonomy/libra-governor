@@ -17,7 +17,7 @@ use libra_governor_domain::{SharedPoolReservation, SharedPoolReservationId};
 use rusqlite::{OptionalExtension, TransactionBehavior};
 use time::{Duration, OffsetDateTime};
 
-use crate::shared_pool::{checked_i64, invalid, parse_time, rfc3339};
+use crate::shared_pool::{checked_i64, invalid, parse_time, rfc3339, WATERMARK_SLACK};
 use crate::transaction::begin;
 use crate::{
     LedgerError, LedgerStore, MeteredReserveOutcome, MeteredReserveRequest,
@@ -176,6 +176,12 @@ pub enum EnterpriseOpError {
     /// The request id is already journalled for a different op.
     #[error("request id already journalled for a different op")]
     RequestIdConflict,
+    /// The hold already has an op of this kind (a uniqueness index fired).
+    #[error("the hold already has an op of this kind")]
+    DuplicateOp,
+    /// A non-final op of this kind exists for the hold with another amount.
+    #[error("a pending op for this hold carries a different amount")]
+    OpAmountConflict,
     /// A `reserve` row is only created together with its local hold.
     #[error("a reserve op is journalled only by the atomic reserve")]
     ReserveIsNotMirrored,
@@ -413,66 +419,60 @@ fn insert_op_tx(
     );
     match inserted {
         Ok(n) => Ok(n),
+        // Only the two uniqueness violations are conflicts; a CHECK or any
+        // other failure stays the raw SQLite error.
         Err(rusqlite::Error::SqliteFailure(e, _))
-            if e.code == rusqlite::ErrorCode::ConstraintViolation =>
+            if e.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY =>
         {
             Err(EnterpriseOpError::RequestIdConflict)
+        }
+        Err(rusqlite::Error::SqliteFailure(e, _))
+            if e.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE =>
+        {
+            Err(EnterpriseOpError::DuplicateOp)
         }
         Err(e) => Err(e.into()),
     }
 }
 
-/// Tags every not-yet-tagged post-hoc charge row created in
-/// `[scanned_through, now]` with a `charge` op, while enterprise mode is in
-/// force. Returns the number of rows tagged.
+/// Tags every post-hoc charge row that has no `charge` op and is not in the
+/// baseline, while enterprise mode is in force. No clock is involved, so a
+/// row whose `created_at` is earlier than anything already scanned is still
+/// tagged. Returns the number of rows tagged.
 fn tag_charges_tx(
     conn: &rusqlite::Connection,
     installation_id: &str,
     now: OffsetDateTime,
 ) -> Result<usize, EnterpriseOpError> {
-    let cursor: Option<(bool, String)> = conn
+    let enabled: Option<bool> = conn
         .query_row(
-            "SELECT enabled, scanned_through FROM enterprise_charge_scan WHERE installation_id = ?1",
+            "SELECT enabled FROM enterprise_charge_scan WHERE installation_id = ?1",
             [installation_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.get(0),
         )
         .optional()?;
-    let Some((true, scanned_through)) = cursor else {
+    if enabled != Some(true) {
         return Ok(0);
-    };
-    let from = parse_time(&scanned_through)?;
-    // RFC 3339 text omits a zero fraction, so a lexical `>=` is only exact
-    // across whole seconds. Pre-filter one whole second below the cursor and
-    // compare the parsed instants below.
-    let lower = rfc3339(
-        from.replace_nanosecond(0)
-            .map_err(|_| invalid())?
-            .checked_sub(Duration::seconds(1))
-            .ok_or_else(invalid)?,
-    )?;
-
-    let candidates: Vec<(String, i64, String)> = {
+    }
+    let candidates: Vec<(String, i64)> = {
         let mut stmt = conn.prepare(
-            "SELECT r.id, COALESCE(r.settled_amount, 0), r.created_at
+            "SELECT r.id, COALESCE(r.settled_amount, 0)
              FROM shared_pool_reservations r
-             WHERE r.is_charge = 1 AND r.state = 'settled' AND r.created_at >= ?1
+             WHERE r.is_charge = 1 AND r.state = 'settled'
                AND NOT EXISTS (SELECT 1 FROM enterprise_budget_ops m
                                WHERE m.reservation_id = r.id AND m.op = 'charge')
+               AND NOT EXISTS (SELECT 1 FROM enterprise_charge_baseline b
+                               WHERE b.reservation_id = r.id)
              ORDER BY r.created_at, r.id",
         )?;
-        let rows = stmt.query_map([&lower], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
         rows.collect::<rusqlite::Result<_>>()?
     };
-
     let mut tagged = 0;
-    for (id, amount, created_at) in candidates {
-        let created = parse_time(&created_at)?;
-        if created < from || created > now {
-            continue;
-        }
-        let reservation_id = parse_reservation_id(&id)?;
+    for (id, amount) in candidates {
         // The contract keys a charge by a random UUID recorded here; the
-        // `NOT EXISTS` above (not the id) is what keeps tagging idempotent.
+        // `NOT EXISTS` above (and the one-charge-per-hold index) keep
+        // tagging idempotent.
         let request_id = uuid::Uuid::new_v4().to_string();
         tagged += insert_op_tx(
             conn,
@@ -480,7 +480,7 @@ fn tag_charges_tx(
                 request_id: &request_id,
                 installation_id,
                 kind: EnterpriseOpKind::Charge,
-                reservation_id,
+                reservation_id: parse_reservation_id(&id)?,
                 amount: u64::try_from(amount).map_err(|_| invalid())?,
                 basis: None,
             },
@@ -490,18 +490,12 @@ fn tag_charges_tx(
             true,
         )?;
     }
-    if now > from {
-        conn.execute(
-            "UPDATE enterprise_charge_scan SET scanned_through = ?1, updated_at = ?1
-             WHERE installation_id = ?2",
-            rusqlite::params![rfc3339(now)?, installation_id],
-        )?;
-    }
     Ok(tagged)
 }
 
 struct ExpiredHold {
     id: SharedPoolReservationId,
+    pool_id: String,
     principal: String,
     session: String,
     agent: Option<String>,
@@ -524,7 +518,8 @@ fn carrier_op_state(
     let state: Option<String> = conn
         .query_row(
             "SELECT state FROM enterprise_budget_ops
-             WHERE reservation_id = ?1 AND op = ?2 AND installation_id = ?3 AND basis IS NULL",
+             WHERE reservation_id = ?1 AND op = ?2 AND installation_id = ?3 AND basis IS NULL
+             ORDER BY COALESCE(seq, 0) DESC, created_at DESC LIMIT 1",
             rusqlite::params![reservation_id, op, installation_id],
             |row| row.get(0),
         )
@@ -543,6 +538,52 @@ fn next_seq(
         |row| row.get(0),
     )?;
     u32::try_from(next).map_err(|_| invalid())
+}
+
+/// The newest op of one kind and basis for a hold (highest seq).
+fn latest_op_tx(
+    conn: &rusqlite::Connection,
+    reservation_id: SharedPoolReservationId,
+    kind: EnterpriseOpKind,
+    basis: Option<&str>,
+) -> Result<Option<EnterpriseOp>, LedgerError> {
+    let raw = conn
+        .query_row(
+            &format!(
+                "SELECT {OP_COLUMNS} FROM enterprise_budget_ops
+                 WHERE reservation_id = ?1 AND op = ?2 AND basis IS ?3
+                 ORDER BY COALESCE(seq, 0) DESC, created_at DESC LIMIT 1"
+            ),
+            rusqlite::params![reservation_id.0.to_string(), kind.as_str(), basis],
+            read_raw_op,
+        )
+        .optional()?;
+    raw.map(op_from_raw).transpose()
+}
+
+/// At most `limit` items, taken round-robin across the four kinds (real
+/// settle, release, expiry settle, charge) so a large backlog of one kind
+/// cannot starve the others. Order within a kind is preserved.
+fn take_fairly(items: Vec<MirrorBacklogItem>, limit: usize) -> Vec<MirrorBacklogItem> {
+    let mut buckets: [std::collections::VecDeque<MirrorBacklogItem>; 4] = Default::default();
+    for item in items {
+        let bucket = match (item.kind, item.basis) {
+            (_, Some(_)) => 2,
+            (EnterpriseOpKind::Settle, None) => 0,
+            (EnterpriseOpKind::Release, None) => 1,
+            _ => 3,
+        };
+        buckets[bucket].push_back(item);
+    }
+    let mut out = Vec::new();
+    while out.len() < limit && buckets.iter().any(|b| !b.is_empty()) {
+        for bucket in &mut buckets {
+            if out.len() < limit {
+                out.extend(bucket.pop_front());
+            }
+        }
+    }
+    out
 }
 
 fn due(op: &Option<EnterpriseOp>, now: OffsetDateTime) -> bool {
@@ -757,9 +798,19 @@ impl LedgerStore {
         })
     }
 
-    /// Journals a mirror op `pending`, or returns the one already there.
-    /// Reusing a request id for a different op is
-    /// [`EnterpriseOpError::RequestIdConflict`].
+    /// Journals a mirror op `pending`, or returns the op already journalled.
+    ///
+    /// - The same `request_id` is a replay: the existing op comes back, unless
+    ///   its kind, hold, installation, basis or amount differ
+    ///   ([`EnterpriseOpError::RequestIdConflict`]).
+    /// - A hold has at most one `release`, one `charge`, and one settle per
+    ///   basis and amount: a retry with a **fresh** request id returns the
+    ///   existing op (whatever its state, a rejected one stays rejected)
+    ///   instead of creating a second one.
+    /// - A settle takes a new `seq` only as an **amend**: the latest settle
+    ///   of that basis is `acked` with a different amount. A different amount
+    ///   while that settle is still unfinished is
+    ///   [`EnterpriseOpError::OpAmountConflict`].
     pub fn ensure_enterprise_mirror_op(
         &mut self,
         new: NewMirrorOp<'_>,
@@ -769,30 +820,49 @@ impl LedgerStore {
             return Err(EnterpriseOpError::ReserveIsNotMirrored);
         }
         let tx = begin(&mut self.conn, TransactionBehavior::Immediate)?;
-        if get_op_tx(&tx, new.request_id)?.is_none() {
-            let seq = if new.kind == EnterpriseOpKind::Settle {
-                // The per-hold settle counter: next free sequence, allocated
-                // in the same transaction that journals the op.
-                Some(tx.query_row(
-                    "SELECT COALESCE(MAX(seq), 0) + 1 FROM enterprise_budget_ops
-                     WHERE reservation_id = ?1",
-                    [new.reservation_id.0.to_string()],
-                    |row| row.get::<_, i64>(0),
-                )?)
-            } else {
-                None
-            };
-            insert_op_tx(&tx, &new, seq, EnterpriseOpState::Pending, now, false)?;
+        if let Some(op) = get_op_tx(&tx, new.request_id)? {
+            tx.commit().map_err(LedgerError::from)?;
+            if op.kind != new.kind
+                || op.reservation_id != Some(new.reservation_id)
+                || op.installation_id != new.installation_id
+                || op.basis.as_deref() != new.basis
+                || op.amount != new.amount
+            {
+                return Err(EnterpriseOpError::RequestIdConflict);
+            }
+            return Ok(op);
         }
+        if let Some(existing) = latest_op_tx(&tx, new.reservation_id, new.kind, new.basis)? {
+            match (new.kind, existing.state) {
+                (EnterpriseOpKind::Settle, EnterpriseOpState::Acked)
+                    if existing.amount != new.amount => {}
+                (EnterpriseOpKind::Settle, state)
+                    if !state.is_final() && existing.amount != new.amount =>
+                {
+                    tx.commit().map_err(LedgerError::from)?;
+                    return Err(EnterpriseOpError::OpAmountConflict);
+                }
+                _ => {
+                    tx.commit().map_err(LedgerError::from)?;
+                    return Ok(existing);
+                }
+            }
+        }
+        let seq = if new.kind == EnterpriseOpKind::Settle {
+            // The per-hold settle counter: next free sequence, allocated in
+            // the same transaction that journals the op.
+            Some(tx.query_row(
+                "SELECT COALESCE(MAX(seq), 0) + 1 FROM enterprise_budget_ops
+                 WHERE reservation_id = ?1",
+                [new.reservation_id.0.to_string()],
+                |row| row.get::<_, i64>(0),
+            )?)
+        } else {
+            None
+        };
+        insert_op_tx(&tx, &new, seq, EnterpriseOpState::Pending, now, false)?;
         let op = get_op_tx(&tx, new.request_id)?.expect("op row exists in this transaction");
         tx.commit().map_err(LedgerError::from)?;
-        if op.kind != new.kind
-            || op.reservation_id != Some(new.reservation_id)
-            || op.installation_id != new.installation_id
-            || op.basis.as_deref() != new.basis
-        {
-            return Err(EnterpriseOpError::RequestIdConflict);
-        }
         Ok(op)
     }
 
@@ -831,7 +901,10 @@ impl LedgerStore {
                    ON ro.reservation_id = r.id AND ro.op = 'reserve' AND ro.state = 'acked'
                   AND ro.installation_id = ?1
                  LEFT JOIN enterprise_budget_ops m
-                   ON m.reservation_id = r.id AND m.op = ?2 AND m.basis IS NULL
+                   ON m.request_id = (
+                        SELECT m2.request_id FROM enterprise_budget_ops m2
+                        WHERE m2.reservation_id = r.id AND m2.op = ?2 AND m2.basis IS NULL
+                        ORDER BY COALESCE(m2.seq, 0) DESC, m2.created_at DESC LIMIT 1)
                  WHERE r.is_charge = 0 AND r.state = ?3
                    AND (m.request_id IS NULL OR m.state IN ('pending', 'in_doubt'))
                  ORDER BY r.created_at, r.id",
@@ -942,8 +1015,7 @@ impl LedgerStore {
                 basis: None,
             });
         }
-        items.truncate(limit);
-        Ok(items)
+        Ok(take_fairly(items, limit))
     }
 
     /// Orphan expiries: expired-unsettled holds whose reserve the authority
@@ -977,13 +1049,16 @@ impl LedgerStore {
         let mut stmt = self.conn.prepare(
             "SELECT r.id, r.principal_id, r.session_id, r.agent_id,
                     COALESCE(r.executor_kind, 'unattributed'), r.created_at, r.expires_at,
-                    r.amount, ro.request_id, m.request_id
+                    r.amount, ro.request_id, m.request_id, r.pool_id
              FROM shared_pool_reservations r
              JOIN enterprise_budget_ops ro
                ON ro.reservation_id = r.id AND ro.op = 'reserve' AND ro.state = 'acked'
               AND ro.installation_id = ?1
              LEFT JOIN enterprise_budget_ops m
-               ON m.reservation_id = r.id AND m.op = 'settle' AND m.basis = ?2
+               ON m.request_id = (
+                    SELECT m2.request_id FROM enterprise_budget_ops m2
+                    WHERE m2.reservation_id = r.id AND m2.op = 'settle' AND m2.basis = ?2
+                    ORDER BY COALESCE(m2.seq, 0) DESC, m2.created_at DESC LIMIT 1)
              WHERE r.is_charge = 0 AND r.state = 'expired'
                AND (m.request_id IS NULL OR m.state IN ('pending', 'in_doubt'))
              ORDER BY r.created_at, r.id",
@@ -1001,14 +1076,16 @@ impl LedgerStore {
                     row.get::<_, i64>(7)?,
                     row.get::<_, String>(8)?,
                     row.get::<_, Option<String>>(9)?,
+                    row.get::<_, String>(10)?,
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         rows.into_iter()
             .map(
-                |(id, principal, session, agent, kind, created, expires, amount, rid, m)| {
+                |(id, principal, session, agent, kind, created, expires, amount, rid, m, pool)| {
                     Ok(ExpiredHold {
                         id: parse_reservation_id(&id)?,
+                        pool_id: pool,
                         principal,
                         session,
                         agent,
@@ -1024,12 +1101,21 @@ impl LedgerStore {
             .collect()
     }
 
-    /// Superseded when a later final record in the hold's own lane
-    /// (principal, session, agent, executor kind) counted the hold's usage:
-    /// it started after the hold, carries measured usage, its measured
-    /// window starts at or before the hold's start, and its own mirror op is
-    /// acked. Waiting while such a record's op is not acked yet; orphan when
-    /// none exists (a rejected or unmirrored record is not a carrier).
+    /// Superseded when a later final record in the hold's own lane counted
+    /// the hold's usage: it started after the hold, carries measured usage,
+    /// its measured window starts at or before the hold's start, and its own
+    /// mirror op is acked. Waiting while such a record's op is not acked yet;
+    /// orphan when none exists (a rejected or unmirrored record is not a
+    /// carrier).
+    ///
+    /// The lane and its watermarks are read exactly as
+    /// [`Self::shared_lane_watermark`] reads them (same pool prefix, all
+    /// settled rows including gateway and charge rows, a mark far ahead of
+    /// its own row ignored). A row that settled at or before the carrier, or
+    /// at the same instant (their order is unknowable), counts toward its
+    /// window. If any such row after the hold started carries an id-only mark
+    /// the window start cannot be computed, so the carrier is not trusted:
+    /// the hold stays an orphan, the over-counting direction.
     fn classify_expiry(
         &self,
         hold: &ExpiredHold,
@@ -1042,14 +1128,22 @@ impl LedgerStore {
             settled: OffsetDateTime,
             usage_known: Option<bool>,
             watermark: Option<OffsetDateTime>,
+            id_only_mark: bool,
         }
+        // The pool prefix the daemon passes to the watermark read: everything
+        // up to and including the last '/' of the hold's pool id.
+        let pool_prefix = match hold.pool_id.rfind('/') {
+            Some(i) => &hold.pool_id[..=i],
+            None => hold.pool_id.as_str(),
+        };
         let mut stmt = self.conn.prepare(
-            "SELECT id, is_charge, created_at, settled_at, usage_known, watermark_ts
+            "SELECT id, is_charge, created_at, settled_at, usage_known, watermark_ts,
+                    watermark_message_ids
              FROM shared_pool_reservations
              WHERE principal_id = ?1 AND session_id = ?2 AND agent_id IS ?3
                AND COALESCE(executor_kind, 'unattributed') = ?4
-               AND state = 'settled' AND COALESCE(charge_source, '') <> 'gateway'
-               AND id <> ?5",
+               AND substr(pool_id, 1, length(?5)) = ?5
+               AND state = 'settled'",
         )?;
         let raw = stmt
             .query_map(
@@ -1058,7 +1152,7 @@ impl LedgerStore {
                     hold.session,
                     hold.agent,
                     hold.executor_kind,
-                    hold.id.0.to_string()
+                    pool_prefix
                 ],
                 |row| {
                     Ok((
@@ -1068,32 +1162,31 @@ impl LedgerStore {
                         row.get::<_, Option<String>>(3)?,
                         row.get::<_, Option<bool>>(4)?,
                         row.get::<_, Option<String>>(5)?,
+                        row.get::<_, Option<String>>(6)?,
                     ))
                 },
             )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut lane = Vec::with_capacity(raw.len());
-        for (id, is_charge, created, settled, usage_known, watermark) in raw {
+        for (id, is_charge, created, settled, usage_known, mark_ts, mark_ids) in raw {
             let created = parse_time(&created)?;
             let settled = settled
                 .as_deref()
                 .map(parse_time)
                 .transpose()?
                 .unwrap_or(created);
-            // Same defence as `shared_lane_watermark`: a mark far ahead of
-            // its own row's settle time is poisoned and ignored.
-            let watermark = watermark
-                .as_deref()
-                .map(parse_time)
-                .transpose()?
-                .filter(|at| *at <= settled + crate::shared_pool::WATERMARK_SLACK);
+            let mark_ts = mark_ts.as_deref().map(parse_time).transpose()?;
+            // A mark far ahead of its own row's settle time is poisoned and
+            // ignored whole, as `shared_lane_watermark` does.
+            let poisoned = mark_ts.is_some_and(|at| at > settled + WATERMARK_SLACK);
             lane.push(LaneRow {
                 id,
                 is_charge,
                 created,
                 settled,
                 usage_known,
-                watermark,
+                watermark: mark_ts.filter(|_| !poisoned),
+                id_only_mark: !poisoned && mark_ts.is_none() && mark_ids.is_some(),
             });
         }
 
@@ -1102,13 +1195,17 @@ impl LedgerStore {
             if carrier.created <= hold.created_at || carrier.usage_known != Some(true) {
                 continue;
             }
-            // The carrier measured from the lane's newest earlier watermark;
-            // it re-measured the hold only if that was not past the hold's start.
-            let window_start = lane
+            let before: Vec<&LaneRow> = lane
                 .iter()
-                .filter(|r| r.id != carrier.id && r.settled < carrier.settled)
-                .filter_map(|r| r.watermark)
-                .max();
+                .filter(|r| r.id != carrier.id && r.settled <= carrier.settled)
+                .collect();
+            if before
+                .iter()
+                .any(|r| r.id_only_mark && r.settled >= hold.created_at)
+            {
+                continue;
+            }
+            let window_start = before.iter().filter_map(|r| r.watermark).max();
             if window_start.is_some_and(|start| start > hold.created_at) {
                 continue;
             }
@@ -1138,10 +1235,86 @@ impl LedgerStore {
         })
     }
 
-    /// Tags post-hoc charge rows created since the last scan with a `charge`
-    /// op. Does nothing unless enterprise mode is in force for this
-    /// installation (see [`Self::set_enterprise_mode`]). Idempotent. Returns
-    /// the number of rows tagged.
+    /// Resolves expiry settles stranded by a late local settle: an op with
+    /// the `local_expiry` basis that is still pending or in doubt while its
+    /// hold is no longer `expired` (the real settle took over and is sent
+    /// with the next `seq`). Returns how many ops were resolved.
+    pub fn resolve_superseded_expiry_ops(
+        &mut self,
+        now: OffsetDateTime,
+    ) -> Result<usize, EnterpriseOpError> {
+        let tx = begin(&mut self.conn, TransactionBehavior::Immediate)?;
+        let n = tx.execute(
+            "UPDATE enterprise_budget_ops
+             SET state = 'resolved', last_error_code = 'superseded_by_settle',
+                 next_attempt_at = NULL, updated_at = ?1
+             WHERE op = 'settle' AND basis = ?2 AND state IN ('pending', 'in_doubt')
+               AND EXISTS (SELECT 1 FROM shared_pool_reservations r
+                           WHERE r.id = enterprise_budget_ops.reservation_id
+                             AND r.state <> 'expired')",
+            rusqlite::params![rfc3339(now)?, EXPIRY_BASIS],
+        )?;
+        tx.commit().map_err(LedgerError::from)?;
+        Ok(n)
+    }
+
+    fn ops_where(
+        &self,
+        installation_id: &str,
+        filter: &str,
+        extra: &[&dyn rusqlite::ToSql],
+    ) -> Result<Vec<EnterpriseOp>, LedgerError> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {OP_COLUMNS} FROM enterprise_budget_ops
+             WHERE installation_id = ?1 AND {filter} ORDER BY created_at, request_id"
+        ))?;
+        let mut params: Vec<&dyn rusqlite::ToSql> = vec![&installation_id];
+        params.extend_from_slice(extra);
+        let raws = stmt
+            .query_map(params.as_slice(), read_raw_op)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        raws.into_iter().map(op_from_raw).collect()
+    }
+
+    /// `reserve` ops in one state (for the daemon's lookup-then-release pass).
+    pub fn enterprise_reserve_ops_in_state(
+        &self,
+        installation_id: &str,
+        state: EnterpriseOpState,
+    ) -> Result<Vec<EnterpriseOp>, LedgerError> {
+        self.ops_where(
+            installation_id,
+            "op = 'reserve' AND state = ?2",
+            &[&state.as_str()],
+        )
+    }
+
+    /// `in_doubt` reserve ops that are due: what the daemon's `get` then
+    /// `release` pass must resolve, and what it rediscovers after a crash.
+    pub fn enterprise_unresolved_reserves(
+        &self,
+        installation_id: &str,
+        now: OffsetDateTime,
+    ) -> Result<Vec<EnterpriseOp>, LedgerError> {
+        let mut ops =
+            self.enterprise_reserve_ops_in_state(installation_id, EnterpriseOpState::InDoubt)?;
+        ops.retain(|op| op.next_attempt_at.is_none_or(|at| at <= now));
+        Ok(ops)
+    }
+
+    /// Every `rejected` op (a conflict the authority refused; never retried).
+    /// Stays listed so status and doctor can count unsynced conflicts.
+    pub fn enterprise_rejected_ops(
+        &self,
+        installation_id: &str,
+    ) -> Result<Vec<EnterpriseOp>, LedgerError> {
+        self.ops_where(installation_id, "state = 'rejected'", &[])
+    }
+
+    /// Tags post-hoc charge rows that have no `charge` op yet with one. Does
+    /// nothing unless enterprise mode is in force for this installation (see
+    /// [`Self::set_enterprise_mode`]). Idempotent and independent of any
+    /// clock. Returns the number of rows tagged.
     pub fn tag_enterprise_charges(
         &mut self,
         installation_id: &str,
@@ -1155,11 +1328,11 @@ impl LedgerStore {
 
     /// Records that enterprise mode is now in force (`true`) or not
     /// (`false`) for this installation. Enabling when already enabled is a
-    /// no-op, so a daemon restart never moves the scan boundary. Enabling
-    /// from off starts a new boundary at `now`: charge rows booked while it
-    /// was off are never tagged. Disabling first tags every charge booked
-    /// while it was on, so none is dropped. Returns the rows tagged by that
-    /// final scan.
+    /// no-op, so a daemon restart never moves the boundary. Enabling from off
+    /// baselines every charge row that exists untagged at that moment: they
+    /// are never tagged, so history and rows booked while it was off are
+    /// never mirrored. Disabling first tags every charge booked while it was
+    /// on, so none is dropped. Returns the rows tagged by that final scan.
     pub fn set_enterprise_mode(
         &mut self,
         installation_id: &str,
@@ -1180,11 +1353,18 @@ impl LedgerStore {
             (true, Some(true)) | (false, None | Some(false)) => {}
             (true, _) => {
                 tx.execute(
-                    "INSERT INTO enterprise_charge_scan
-                         (installation_id, enabled, scanned_through, updated_at)
-                     VALUES (?1, 1, ?2, ?2)
+                    "INSERT OR IGNORE INTO enterprise_charge_baseline (reservation_id)
+                     SELECT r.id FROM shared_pool_reservations r
+                     WHERE r.is_charge = 1
+                       AND NOT EXISTS (SELECT 1 FROM enterprise_budget_ops m
+                                       WHERE m.reservation_id = r.id AND m.op = 'charge')",
+                    [],
+                )?;
+                tx.execute(
+                    "INSERT INTO enterprise_charge_scan (installation_id, enabled, updated_at)
+                     VALUES (?1, 1, ?2)
                      ON CONFLICT (installation_id)
-                     DO UPDATE SET enabled = 1, scanned_through = ?2, updated_at = ?2",
+                     DO UPDATE SET enabled = 1, updated_at = ?2",
                     rusqlite::params![installation_id, now_text],
                 )?;
             }
