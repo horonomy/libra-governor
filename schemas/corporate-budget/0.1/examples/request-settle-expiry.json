@@ -1,0 +1,16 @@
+{
+  "contract_version": "libra.corporate-budget/0.1",
+  "op": "settle",
+  "installation_id": "7b0f2c1e-3a54-4d1b-9a8e-0c6d2f4e5a10",
+  "pool": {
+    "account_fingerprint": "acme-eng",
+    "pool_alias": "ai-coding-usd"
+  },
+  "unit": "usd_cents",
+  "request_id": "7b0f2c1e-3a54-4d1b-9a8e-0c6d2f4e5a10:1d2c3b4a-0000-4000-8000-000000000001",
+  "seq": 1,
+  "actual": "0",
+  "usage_known": false,
+  "basis": "local_expiry",
+  "pricing_version": "p-2026-11"
+}

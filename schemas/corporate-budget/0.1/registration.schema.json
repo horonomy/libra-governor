@@ -67,12 +67,10 @@
           "additionalProperties": false,
           "properties": {
             "LANG": {
-              "type": "string",
-              "maxLength": 64
+              "const": "C.UTF-8"
             },
             "LC_ALL": {
-              "type": "string",
-              "maxLength": 64
+              "const": "C.UTF-8"
             }
           }
         }
@@ -115,7 +113,7 @@
         "lease_secs": {
           "type": "integer",
           "minimum": 3600,
-          "maximum": 2147483647
+          "maximum": 2678400
         }
       }
     },
@@ -196,6 +194,43 @@
               "minLength": 1,
               "maxLength": 256
             }
+          }
+        }
+      }
+    }
+  },
+  "if": {
+    "properties": {
+      "approval": {
+        "properties": {
+          "approved": {
+            "const": true
+          }
+        },
+        "required": [
+          "approved"
+        ]
+      }
+    },
+    "required": [
+      "approval"
+    ]
+  },
+  "then": {
+    "properties": {
+      "approval": {
+        "properties": {
+          "executable_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "manifest_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "launch_tuple_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
           }
         }
       }

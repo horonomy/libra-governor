@@ -96,15 +96,19 @@
           "$ref": "#/$defs/unit"
         },
         "request_id": {
-          "$ref": "#/$defs/id"
+          "description": "Reserve id: <installation_id>:<uuid>. Reused by settle, release and get for the same hold.",
+          "type": "string",
+          "pattern": "^[0-9a-f-]{36}:[0-9a-f-]{36}$"
         },
         "amount": {
-          "$ref": "#/$defs/amount"
+          "description": "Positive canonical decimal (a hold is never zero).",
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,18}$"
         },
         "lease_secs": {
           "type": "integer",
           "minimum": 3600,
-          "maximum": 2147483647
+          "maximum": 2678400
         },
         "lane_ref": {
           "description": "HMAC-SHA256 of the lane, hex.",
@@ -123,6 +127,7 @@
         "pool",
         "unit",
         "request_id",
+        "seq",
         "actual",
         "usage_known",
         "basis",
@@ -147,7 +152,14 @@
           "$ref": "#/$defs/unit"
         },
         "request_id": {
-          "$ref": "#/$defs/id"
+          "description": "Reserve id: <installation_id>:<uuid>. Reused by settle, release and get for the same hold.",
+          "type": "string",
+          "pattern": "^[0-9a-f-]{36}:[0-9a-f-]{36}$"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
         },
         "actual": {
           "$ref": "#/$defs/amount"
@@ -193,7 +205,9 @@
           "$ref": "#/$defs/unit"
         },
         "request_id": {
-          "$ref": "#/$defs/id"
+          "description": "Reserve id: <installation_id>:<uuid>. Reused by settle, release and get for the same hold.",
+          "type": "string",
+          "pattern": "^[0-9a-f-]{36}:[0-9a-f-]{36}$"
         }
       }
     },
@@ -230,7 +244,9 @@
           "$ref": "#/$defs/unit"
         },
         "request_id": {
-          "$ref": "#/$defs/id"
+          "description": "Random UUID, never derived from a ledger row id.",
+          "type": "string",
+          "pattern": "^[0-9a-f-]{36}$"
         },
         "amount": {
           "$ref": "#/$defs/amount"
@@ -276,7 +292,9 @@
           "$ref": "#/$defs/unit"
         },
         "request_id": {
-          "$ref": "#/$defs/id"
+          "description": "Reserve id: <installation_id>:<uuid>. Reused by settle, release and get for the same hold.",
+          "type": "string",
+          "pattern": "^[0-9a-f-]{36}:[0-9a-f-]{36}$"
         }
       }
     }

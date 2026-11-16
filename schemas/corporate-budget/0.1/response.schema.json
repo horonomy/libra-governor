@@ -116,9 +116,13 @@
         "ok",
         "op",
         "envelope",
-        "result"
+        "result",
+        "request_id"
       ],
       "properties": {
+        "request_id": {
+          "$ref": "#/$defs/id"
+        },
         "contract_version": {
           "const": "libra.corporate-budget/0.1"
         },
@@ -147,10 +151,11 @@
                   "const": "granted"
                 },
                 "hold_ref": {
+                  "description": "Informational only; Libra never keys anything on it.",
                   "$ref": "#/$defs/id"
                 },
                 "amount": {
-                  "$ref": "#/$defs/amount"
+                  "$ref": "#/$defs/positive"
                 },
                 "lease_expires_at": {
                   "$ref": "#/$defs/timestamp"
@@ -173,7 +178,8 @@
                     "insufficient",
                     "not_authorized",
                     "pool_closed",
-                    "amount_too_large"
+                    "amount_too_large",
+                    "request_fenced"
                   ]
                 }
               }
@@ -190,9 +196,13 @@
         "ok",
         "op",
         "envelope",
-        "result"
+        "result",
+        "request_id"
       ],
       "properties": {
+        "request_id": {
+          "$ref": "#/$defs/id"
+        },
         "contract_version": {
           "const": "libra.corporate-budget/0.1"
         },
@@ -235,9 +245,13 @@
         "ok",
         "op",
         "envelope",
-        "result"
+        "result",
+        "request_id"
       ],
       "properties": {
+        "request_id": {
+          "$ref": "#/$defs/id"
+        },
         "contract_version": {
           "const": "libra.corporate-budget/0.1"
         },
@@ -276,9 +290,13 @@
         "ok",
         "op",
         "envelope",
-        "result"
+        "result",
+        "request_id"
       ],
       "properties": {
+        "request_id": {
+          "$ref": "#/$defs/id"
+        },
         "contract_version": {
           "const": "libra.corporate-budget/0.1"
         },
@@ -296,7 +314,8 @@
           "additionalProperties": false,
           "required": [
             "state",
-            "version"
+            "version",
+            "window_id"
           ],
           "properties": {
             "state": {
@@ -304,6 +323,9 @@
             },
             "version": {
               "$ref": "#/$defs/amount"
+            },
+            "window_id": {
+              "$ref": "#/$defs/id"
             }
           }
         }
@@ -317,9 +339,13 @@
         "ok",
         "op",
         "envelope",
-        "result"
+        "result",
+        "request_id"
       ],
       "properties": {
+        "request_id": {
+          "$ref": "#/$defs/id"
+        },
         "contract_version": {
           "const": "libra.corporate-budget/0.1"
         },
@@ -355,7 +381,43 @@
             "final": {
               "$ref": "#/$defs/amount"
             }
-          }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "state": {
+                    "const": "granted"
+                  }
+                },
+                "required": [
+                  "state"
+                ]
+              },
+              "then": {
+                "required": [
+                  "amount"
+                ]
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "state": {
+                    "const": "settled"
+                  }
+                },
+                "required": [
+                  "state"
+                ]
+              },
+              "then": {
+                "required": [
+                  "final"
+                ]
+              }
+            }
+          ]
         }
       }
     },
@@ -520,6 +582,7 @@
         "principal",
         "unit",
         "window",
+        "balance",
         "as_of"
       ],
       "properties": {
@@ -551,7 +614,7 @@
             },
             "display": {
               "type": "string",
-              "maxLength": 256
+              "maxLength": 64
             }
           }
         },
@@ -573,18 +636,67 @@
       }
     },
     "envelopeNoBalance": {
-      "allOf": [
-        {
-          "$ref": "#/$defs/envelope"
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "authority_id",
+        "pool",
+        "scope",
+        "principal",
+        "unit",
+        "window",
+        "as_of"
+      ],
+      "properties": {
+        "authority_id": {
+          "$ref": "#/$defs/id"
         },
-        {
-          "not": {
-            "required": [
-              "balance"
-            ]
+        "pool": {
+          "$ref": "#/$defs/pool"
+        },
+        "scope": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id",
+            "display"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "org",
+                "team",
+                "project",
+                "user"
+              ]
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "display": {
+              "type": "string",
+              "maxLength": 64
+            }
           }
+        },
+        "principal": {
+          "$ref": "#/$defs/id"
+        },
+        "unit": {
+          "$ref": "#/$defs/unit"
+        },
+        "window": {
+          "$ref": "#/$defs/window"
+        },
+        "as_of": {
+          "$ref": "#/$defs/timestamp"
         }
-      ]
+      }
+    },
+    "positive": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,18}$"
     }
   }
 }

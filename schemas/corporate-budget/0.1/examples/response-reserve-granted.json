@@ -2,6 +2,7 @@
   "contract_version": "libra.corporate-budget/0.1",
   "ok": true,
   "op": "reserve",
+  "request_id": "7b0f2c1e-3a54-4d1b-9a8e-0c6d2f4e5a10:1d2c3b4a-0000-4000-8000-000000000001",
   "envelope": {
     "authority_id": "acme-budget-api",
     "pool": {
