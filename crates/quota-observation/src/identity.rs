@@ -28,14 +28,9 @@
 
 use std::path::Path;
 
-use serde_json::Value;
-use sha2::{Digest, Sha256};
+use oneshot_runner::digest::{self, canonical_digest, DigestError, MAX_DIGESTED_FILE_BYTES};
 
 use crate::registration::Registration;
-
-/// Caps how much of any one file this module will hash, so a malicious
-/// or misconfigured registration cannot force an unbounded read.
-const MAX_DIGESTED_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum IdentityError {
@@ -61,35 +56,17 @@ pub enum IdentityError {
     },
 }
 
-fn digest_string(bytes: &[u8]) -> String {
-    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    format!("sha256:{hex}")
+impl From<DigestError> for IdentityError {
+    fn from(error: DigestError) -> Self {
+        match error {
+            DigestError::Io(path, message) => IdentityError::Io(path, message),
+            DigestError::FileTooLarge(path) => IdentityError::FileTooLarge(path),
+        }
+    }
 }
 
 pub(crate) fn digest_file(path: &Path) -> Result<String, IdentityError> {
-    let metadata = std::fs::metadata(path)
-        .map_err(|error| IdentityError::Io(path.to_owned(), error.to_string()))?;
-    if metadata.len() > MAX_DIGESTED_FILE_BYTES {
-        return Err(IdentityError::FileTooLarge(path.to_owned()));
-    }
-    let bytes = std::fs::read(path)
-        .map_err(|error| IdentityError::Io(path.to_owned(), error.to_string()))?;
-    Ok(digest_string(&Sha256::digest(&bytes)))
-}
-
-/// Canonicalizes a JSON value (recursively sorted object keys) and
-/// returns `"sha256:<hex>"` over its serialized bytes. `serde_json`'s
-/// default `Map` is a `BTreeMap`, already key-sorted, unless some crate
-/// in the final build enables the `preserve_order` feature — Cargo
-/// feature unification means that is a workspace-wide decision this
-/// crate does not control, so this call is not optional defensiveness:
-/// it is what keeps this digest identical regardless of what any other
-/// workspace member turns on, matching `host_runtime::identity`'s own
-/// pattern.
-fn canonical_digest(mut value: Value) -> String {
-    value.sort_all_objects();
-    let bytes = serde_json::to_vec(&value).expect("Value::to_vec never fails for a Value");
-    digest_string(&Sha256::digest(&bytes))
+    Ok(digest::digest_file(path)?)
 }
 
 /// The manifest digest: canonical JSON of the registration with the

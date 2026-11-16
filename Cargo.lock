@@ -869,10 +869,9 @@ dependencies = [
 name = "libra-governor-quota-observation"
 version = "0.0.5"
 dependencies = [
- "rustix",
+ "oneshot-runner",
  "serde",
  "serde_json",
- "sha2",
  "tempfile",
  "thiserror",
  "time",
@@ -1043,6 +1042,18 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+
+[[package]]
+name = "oneshot-runner"
+version = "0.0.5"
+dependencies = [
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+]
 
 [[package]]
 name = "outref"
