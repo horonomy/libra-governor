@@ -31,9 +31,9 @@ pub enum InvokeError {
 /// own structural/semantic invariants, (2) re-measures and verifies its
 /// code identity against the bound approval digests
 /// ([`identity::verify_identity`]), and only then (3) runs the one-shot
-/// stdio transport. `run_one_shot` is imported privately here and never re-exported,
-/// so there is no way to reach it through this crate without going
-/// through steps (1) and (2) first — the
+/// stdio transport. `run_one_shot` is imported privately here and never
+/// re-exported, so there is no way to reach it through this crate without
+/// going through steps (1) and (2) first — the
 /// re-measure-before-every-invocation guarantee is enforced by this
 /// function being the only path in, not by caller discipline.
 ///

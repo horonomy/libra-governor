@@ -6,7 +6,6 @@
 //! wire contract: callers own validation and identity re-measurement and must
 //! perform them before every call to [`run_one_shot`].
 //!
-//!
 //! Spawns the exact approved executable with fixed argv and a fixed
 //! two-variable environment, writes one request frame to stdin, closes
 //! stdin, reads one response frame from stdout until EOF, and waits for
