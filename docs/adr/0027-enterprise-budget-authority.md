@@ -82,8 +82,13 @@ reused for a new turn only while its reserve is acknowledged and its locally
 tracked lease has not elapsed; a lapsed lease never authorizes a new turn. An
 in-doubt reserve is never replayed after the turn was denied; it is recovered
 by `get` then `release`, and the authority fences the id so a late reserve
-cannot become an orphan grant. An expired local hold is mirrored as a
-zero-amount `settle` (seq 1) that a later measured settle (seq 2) amends. **No hard-cap claim is made.** In hooks mode a turn can
+cannot become an orphan grant. An expired local hold is classified: a
+superseded one (a later final record in the lane re-measured it) is mirrored as
+a zero-amount `settle(seq=1, basis="local_expiry")`; an orphan one sends
+nothing and the authority's provisional full-hold charge stays, over-counted
+at the hold amount until amended (safe direction, never a free release). The
+lease is tracked on a monotonic clock; a restart or backward clock step counts
+it as elapsed. **No hard-cap claim is made.** In hooks mode a turn can
 overshoot its hold (ADR-0026 label); the authority records the overrun and
 `remaining` may go negative. Release text uses only this label.
 
