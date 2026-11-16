@@ -71,12 +71,19 @@ balance, and Libra asks it before admitting spend.
 
 ### Guarantee label
 
-`admission-bounded-cooperative-authority-reserved`
+`admission-bounded-cooperative-authority-reserved` (proposed for the owner's
+release review, not final).
 
-Meaning: no Libra-gated turn on any installation of the pool starts unless the
-authority granted a hold for it; holds, settlements and charges reach the
-authority at least once and are applied exactly once; an outage fails
-admission closed. **No hard-cap claim is made.** In hooks mode a turn can
+Meaning, **given a conforming authority** (contract section 7): no Libra-gated
+turn on any installation of the pool starts unless the authority granted a
+hold for it; holds, settlements and charges reach the authority at least once
+and are applied exactly once; an outage fails admission closed. A hold is
+reused for a new turn only while its reserve is acknowledged and its locally
+tracked lease has not elapsed; a lapsed lease never authorizes a new turn. An
+in-doubt reserve is never replayed after the turn was denied; it is recovered
+by `get` then `release`, and the authority fences the id so a late reserve
+cannot become an orphan grant. An expired local hold is mirrored as a
+zero-amount `settle` (seq 1) that a later measured settle (seq 2) amends. **No hard-cap claim is made.** In hooks mode a turn can
 overshoot its hold (ADR-0026 label); the authority records the overrun and
 `remaining` may go negative. Release text uses only this label.
 
@@ -92,13 +99,24 @@ overshoot its hold (ADR-0026 label); the authority records the overrun and
   loosened.
 - **Local path unchanged.** With no `enterprise` block, wire bytes, ledger
   effects and public output are identical to today; a golden proves it.
+- **Shared runner.** The corporate crate uses the shared `oneshot-runner`
+  crate extracted by slice P2 and never references `quota_observation`;
+  slice P4 adds parity tests and duplicates no spawn-lock or process-group
+  logic.
 - **Egress.** Core gains no HTTP client (the egress static guard stays green).
   The connector owns its own network egress and its own credential; Libra
   passes it none (only `LANG`/`LC_ALL`). The inventory row records this.
 - **Same-user trust boundary.** Config, ledger and connector can be altered by
   a running process of the same OS user. Approval digests catch connector
   drift, not a live same-user attacker. Response authenticity rests on the
-  approved connector, not on a signature.
+  approved connector, not on a signature. Deleting the `enterprise` block
+  is a same-user action: doctor reports an Error when the ledger shows
+  enterprise mode was enabled, and rows booked while the block is absent are
+  not mirrored (disclosed). Cloning or restoring a state dir duplicates the
+  installation id; the operator rule is to re-register, which rotates it.
+  Under the block no new turn can start without daemon and authority
+  admission; the hook's "daemon unreachable, allow and log" only continues an
+  already-admitted turn.
 
 ## Not covered
 
@@ -126,13 +144,18 @@ These are explicitly **not** provided in v0.0.5 and must not be claimed:
   atomic `reserve`, not by Libra.
 - Each new hold spawns the connector inside the serial daemon accept loop.
   Bounds: connector `timeout_ms <= 1500`, a shared 30 s circuit breaker, and at
-  most one connector call per request. Under an authority brown-out a queued
-  request can still hit the 5 s client timeout, which fails closed (safe,
-  poor UX). Latency is measured in the release evidence.
+  most one connector call per request. The 5 s client-timeout bound holds for
+  one request on an idle serial daemon; requests queue behind a slow connector
+  call, so under an authority brown-out a queued request can hit the 5 s
+  timeout, which fails closed (safe, poor UX). Latency is measured in the release evidence.
 - Libra settles list-price-equivalent USD, not billed USD; a company budgeting
   on invoices will see drift. This is disclosed and is a real-customer item.
 - The v0.0.5 candidate SHA resets and release criterion R11 is added. `SKIP` is
   not `PASS`.
+- Every Admit outcome, including every error and denial code, denies the
+  prompt (contract section 5); there is no fail-open path under the block.
+- A `conflict` on a settle or charge is an operator-visible alarm (doctor
+  Error, `unsynced_conflict`), never silently dropped.
 - Two constraints are visible in enterprise mode (authority and installation
   ceiling); a distinct `local_ceiling` deny detail and label keep them apart.
 
