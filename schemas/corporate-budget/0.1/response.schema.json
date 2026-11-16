@@ -225,7 +225,10 @@
           ],
           "properties": {
             "state": {
-              "const": "settled"
+              "enum": [
+                "settled",
+                "already_final"
+              ]
             },
             "final": {
               "$ref": "#/$defs/amount"
