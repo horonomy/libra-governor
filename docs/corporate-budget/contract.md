@@ -124,12 +124,20 @@ different content is error `conflict`.
 | `describe` | none | `capabilities{reserve,settle,release,charge,get}`, `accepted_bases[]`, `max_hold` | If any capability is false the registration cannot be the admission source. A gauge-only service belongs in quota observation. The envelope has no `balance` |
 | `balance` | none | `{}` | Read only. Refresh; never a grant |
 | `reserve` | `request_id`, `amount`, `lease_secs`, `lane_ref` | `{decision:"granted", hold_ref, amount, lease_expires_at}` or `{decision:"denied", code}`, `code` in `insufficient`, `not_authorized`, `pool_closed`, `amount_too_large`, `request_fenced` | Atomic: grant only if `remaining >= amount`. Replay returns the original decision. A fenced id is denied `request_fenced` (section 7). `hold_ref` is informational only; Libra keys nothing on it. `lane_ref` is an HMAC-SHA256 of the lane under an installation-local random key (0600), never a raw or bare-hashed session id |
-| `settle` | `request_id` (reserve's), `seq` (integer >= 1), `actual`, `usage_known`, `basis`, `pricing_version` | `{state:"settled"\|"already_final", final, version}` | A settle with a higher `seq` **amends** an earlier settle of the same hold; same `seq` and same `actual` is a replayed no-op; same `seq` with a different `actual` is `conflict`; a lower `seq` than already applied is `already_final`. `actual > amount` is accepted as an overrun, never clamped. Accepted after lease lapse (replaces the provisional lapse charge). On a hold already released, `already_final`, no change |
+| `settle` | `request_id` (reserve's), `seq` (integer >= 1), `actual`, `usage_known`, `basis`, `pricing_version` | `{state:"settled"\|"already_final", final, version}` | A settle with a higher `seq` **amends** an earlier settle of the same hold; same `seq` with the same `actual`, `usage_known`, `basis` and `pricing_version` is a replayed no-op; same `seq` with any of those different is `conflict`; a lower `seq` than already applied is `already_final`. `basis = "local_expiry"` is reserved: every authority MUST accept it, and it is exempt from `accepted_bases`. `actual > amount` is accepted as an overrun, never clamped. Accepted after lease lapse (replaces the provisional lapse charge). On a hold already released, `already_final`, no change |
 | `release` | `request_id` (reserve's) | `{state:"released"\|"already_final"\|"unknown_request"}` | Idempotent. `unknown_request` counts as success and **fences** the id (section 7). On a settled hold: `already_final`, no change. On a lapsed hold (provisional charge, never settled) it refunds the provisional charge; Libra sends this only for a hold it proved never started |
 | `charge` | `request_id` (random UUID), `amount`, `usage_known`, `basis`, `event_window_hint?` | `{state:"charged", version, window_id}` | Post-hoc spend with no hold. **Never refused for lack of capacity**; may fail only for identity, binding or `conflict`. See window attribution below |
 | `get` | `request_id` (reserve's) | `{state, amount?, final?}`, `state` in `unknown`, `granted`, `denied`, `settled`, `released`, `lapsed`; `amount` required for `granted`, `final` for `settled` | In-doubt recovery. Read only. `unknown` **fences** the id (section 7) |
 
 `usage_known` says whether the amount came from measured usage or an estimate.
+
+### Settle sequence numbers
+
+Libra persists a per-hold `settle_seq` counter in the journal and allocates the
+next integer (1, 2, 3, ...) for each settle of that hold. On **every** settle
+result, including `already_final`, Libra compares `result.final` with its own
+`actual` and, on a mismatch, raises the same operator alarm as `conflict` (a
+settle-after-release answered `already_final` is not success).
 
 ### Window attribution of a charge
 
@@ -165,6 +173,11 @@ the result:
 | `envelope.as_of` | Authority clock, RFC 3339 | Display only. Freshness uses the **local** receipt time. More than 5 minutes ahead of local time prints a skew warning and gates nothing |
 | `reserve` `granted` result | `request_id` echo (top level), `amount` | `result.amount` must equal the requested amount. **Partial grants are not accepted**: a mismatch is `invalid` and enters in-doubt recovery. `lease_expires_at` is display only |
 
+**Current window.** For Status, the statusline and the renewal freshness check,
+the current window is the `window.id` of the most recent `reserve` or `balance`
+response by local receipt time. `settle`, `charge` and `get` envelopes never
+change the current window and never drive that check.
+
 Authority-controlled display strings (`scope.display`, `scope.id`,
 `principal`, window and connector text) are sanitized before Libra prints
 them: control characters and ANSI escapes are stripped and the text is cut to
@@ -193,7 +206,9 @@ dropped and never blindly retried.
 Every row denies the prompt; the turn never starts. "Recovery" means the op is
 `in_doubt` and resolved only by `get` then `release` (section 9). **A reserve
 whose outcome is unknown is never replayed after the turn was denied
-locally.** The local hold is always released in the same request.
+locally.** The local hold is always released in the same request. When the
+circuit is open, Admit denies **before journaling**: no `pending` op is ever
+created for a request that was never sent.
 
 | Outcome | Deny reason | Journal op | Circuit | Notes |
 |---|---|---|---|---|
@@ -204,7 +219,7 @@ locally.** The local hold is always released in the same request.
 | Denial `request_fenced` | `authority_denied` | `rejected` (final) | closed | Doctor Error; next Admit uses a fresh id |
 | Error `unavailable` (`later`) | `authority_unavailable` | `in_doubt` | opens | |
 | Error `internal` (`later`) | `authority_unavailable` | `in_doubt` | opens | |
-| Error `unauthenticated` | `authority_unavailable` | `in_doubt` | opens | Doctor Error until the operator fixes the connector credential |
+| Error `unauthenticated` | `authority_unavailable` | `in_doubt` | opens | Doctor Error until the operator fixes the connector credential. While it persists, recovery (`get`, `release`) stalls and an orphan grant stays a permanent provisional charge |
 | Error `not_authorized` | `authority_denied` | `rejected` (final) | closed | |
 | Error `wrong_pool` (`never`) | `authority_unavailable` | `in_doubt`, recovery only | opens | Doctor Error. Not retried |
 | Error `conflict` | `authority_unavailable` | `in_doubt` | closed | Doctor Error alarm; recovery via `get` |
@@ -225,8 +240,10 @@ heartbeat, the explicit `Reconcile` request and daemon start.
 ## 6. Lease and lapse
 
 Libra sends durations (`lease_secs`), never absolute deadlines, and tracks the
-lease locally as `send_time + lease_secs` (conservative); the authority's
-`lease_expires_at` is display only.
+lease locally as `send_time + lease_secs` (conservative) on a **monotonic**
+clock; the authority's `lease_expires_at` is display only. A daemon restart, an
+unreadable persisted instant, or a backward wall-clock step counts the lease as
+**elapsed** (fresh-reserve path).
 
 When `lease_secs` passes with no `settle` or `release`, the authority lapses
 the hold into a **provisional charge at its full amount**. This is
@@ -256,9 +273,10 @@ A conforming authority (behind its connector) MUST:
 2. Be idempotent on `(installation_id, op_class, request_id)` for `reserve`,
    `settle`, `release` and `charge`: original result on replay, `conflict` on
    different content.
-3. Apply `settle` by `seq` (higher amends, same seq and amount is a no-op, same
-   seq with a different amount is `conflict`), record an overrun without
-   clamping, and accept `settle` after lapse.
+3. Apply `settle` by `seq` (higher amends; same seq with the same `actual`,
+   `usage_known`, `basis` and `pricing_version` is a no-op; same seq with any
+   difference is `conflict`), accept the reserved basis `local_expiry`, record
+   an overrun without clamping, and accept `settle` after lapse.
 4. Implement the lapse rule of section 6.
 5. Never refuse `charge` for capacity, and attribute it to its window as in
    section 3.
@@ -267,18 +285,23 @@ A conforming authority (behind its connector) MUST:
 7. **Fence request ids.** After the authority answers `get` with `unknown` or
    `release` with `unknown_request`, that `request_id` is fenced: a later
    `reserve` with it is refused `denied` / `request_fenced` (or auto-released),
-   so an in-flight or late reserve can never become an orphan grant.
-8. Make `get` and `release` safe for in-doubt recovery.
+   so an in-flight or late reserve can never become an orphan grant. The
+   fence is retained for at least `lease_secs + 3600 s`. A later `get` of a
+   fenced id returns `unknown` again.
+8. Make `get` and `release` safe for in-doubt recovery. `get` is read-only
+   except that an `unknown` answer fences the id.
 9. Return envelopes whose `authority_id`, `pool`, `unit` and balance identity
    match the binding, a monotonic `balance.version` per window, and
    `request_id` echoes.
 10. Authenticate callers and bind them to a pool and principal itself.
 11. Report `describe.capabilities` truthfully.
 
-A conformance suite must include a test for each item, including: a late
-`reserve` after `get`-unknown is `request_fenced`; settle `seq` amend, replay
-and conflict; settle-after-release and release-after-settle; and a `charge`
-with a window hint after month end.
+A conformance suite must include a test for each item, including: fence (a
+late `reserve` after `get`-unknown or `release`-unknown_request is
+`request_fenced`, and a later `get` is `unknown` again); settle `seq` amend,
+replay and conflict (including a differing `usage_known`, `basis` or
+`pricing_version`); the `local_expiry` basis; settle-after-release and
+release-after-settle; and a hinted `charge` after month end.
 
 ## 8. Libra failure behaviour
 
@@ -346,13 +369,24 @@ The reconciler mirrors final local rows from the journal:
 - a charge row sends `charge` with a random UUID recorded in the journal and
   `event_window_hint` when known;
 - a hold released after a grant sends `release`;
-- a local hold that **expires unsettled** sends
-  `settle(seq=1, actual=0, usage_known=false, basis="local_expiry")`. This
-  replaces the provisional lapse charge. The spend itself reaches the authority
-  through the separate `charge` or a later settle, so nothing is counted twice
-  and the provisional lapse charge never coexists with a separate charge;
-- a late real settle after expiry sends `settle(seq=2, actual=<measured>)`,
-  which amends the expiry settle.
+- a local hold that **expires unsettled** is classified by the reconciler:
+  - **Superseded expiry**: the local ledger shows a later final record in the
+    same lane after the hold's start (a later settled hold, `SettleTail` or
+    charge row that re-measured those records, as ADR-0026 describes). Only
+    then does Libra mirror
+    `settle(seq=1, actual=0, usage_known=false, basis="local_expiry")`; the
+    spend is carried by that later settle or charge, so nothing is counted
+    twice and the provisional lapse charge is replaced.
+  - **Orphan expiry**: no later final activity in the lane (crashed or
+    abandoned turn, nothing re-measured). Libra sends **nothing**; the
+    authority's provisional full-hold charge stays as the conservative record,
+    counted once at the hold amount. If a later record re-measures it, the op
+    becomes superseded on a later pass and the `settle(seq=1, 0)` plus later
+    carrier applies; if a real settle arrives after expiry it is sent as the
+    next `seq` and amends.
+
+  Trade-off (disclosed): an orphan expiry stays over-counted at the hold amount
+  until amended. That is the safe direction; it never becomes a free release.
 
 Rows booked while the `enterprise` block was not in force are never mirrored.
 Ops survive restarts; nothing is dropped.
@@ -384,6 +418,9 @@ Libra cannot:
   connector (digests catch connector drift, not a running attacker), deleting
   the `enterprise` block, or cloning a state dir.
 - Verify cryptographically that responses come from the authority.
+- Make an orphan expiry exact: it stays over-counted at the hold amount until
+  amended (safe direction). A superseded expiry relies on Libra's own
+  re-measurement by the later carrier record, the same as ADR-0026.
 - Claim that the authority's own accounting is correct, or that a
   non-conforming authority is safe.
 
