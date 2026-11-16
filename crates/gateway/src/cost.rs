@@ -152,12 +152,15 @@ pub fn worst_case_usd_reservation(
     let Some(max_tokens) = max_tokens.filter(|m| *m > 0) else {
         return Err(EnforcementGap::UnboundedRequest);
     };
-    let Some(model_pricing) = pricing.lookup(model) else {
+    let (Some(model_pricing), Some(worst_input)) = (
+        pricing.lookup(model),
+        pricing.worst_case_input_usd_per_mtok(model),
+    ) else {
         return Err(EnforcementGap::UnpricedModel {
             model: model.to_string(),
         });
     };
-    let usd = (input_upper as f64) * model_pricing.worst_case_input_usd_per_mtok() / 1_000_000.0
+    let usd = (input_upper as f64) * worst_input / 1_000_000.0
         + (max_tokens as f64) * model_pricing.output_usd_per_mtok / 1_000_000.0;
     // Settlement can book the 1.1x US-geo and the 2x fast-mode multipliers; the
     // reservation must cover them or the hard cap stops being a bound.

@@ -286,6 +286,37 @@ fn price_codex_turn_refuses_an_unknown_model_even_for_zero_usage() {
     );
 }
 
+/// HORO-2325 (C7-Codex, 2026-11-15): three real `codex exec` turns on `gpt-6.1-sol`
+/// each wrote 13,077 cache tokens (input 13,209, cached 0, output 5). The
+/// provider billed 0.0330 USD per turn (cache writes at 1.25x input); Libra
+/// settled 3 cents because v4 priced a write as plain input. Rounded up once
+/// per turn at the invoiced rates it is 4.
+#[test]
+fn price_codex_turn_prices_gpt_6_1_sol_cache_writes_at_the_invoiced_rate() {
+    let table = libra_governor_gateway::pricing::PricingTable::pinned();
+    let c7_turn = TurnUsage {
+        input_tokens: 132,
+        cache_creation_input_tokens: 13_077,
+        cache_read_input_tokens: 0,
+        output_tokens: 5,
+        records: 1,
+    };
+    assert_eq!(price_codex_turn(&c7_turn, "gpt-6.1-sol", &table), Some(4));
+}
+
+#[test]
+fn a_measured_c7_codex_turn_on_the_pinned_gpt_6_1_sol_row_settles_four_cents_not_three() {
+    let mut fx = fx_with_hold(HOLD, false, true);
+    fx.admit("turn-c7");
+    // [input incl. cache writes, cached, cache write, output, reasoning]
+    let path = fx.rollout(
+        "c7.jsonl",
+        &turn_lines("turn-c7", [13_209, 0, 13_077, 5, 0]),
+    );
+    let out = fx.settle("turn-c7", Some("gpt-6.1-sol"), Some(&path));
+    assert_eq!(settled(&out), (4, true, None));
+}
+
 // ---------------------------------------------------------------------
 // Measured settlement
 // ---------------------------------------------------------------------
@@ -385,12 +416,13 @@ fn default_without_gpt_overrides_books_the_flat_hold_unmeasured_and_names_the_mo
 
 /// C9: fresh 1,000,000, cache-write 500,000, cache-read 1,000,000, output
 /// 200,001 (reasoning 50,000 is inside the output). At the pinned
-/// `gpt-6.1-sol` list price (2.00 in / 2.00 cache-write / 0.10 cached / 10.00
-/// out per Mtok) that is 5,100,010 micro-dollars = 510.001 cents -> 511.
+/// `gpt-6.1-sol` price (2.00 in / 2.50 cache-write / 0.10 cached / 10.00 out
+/// per Mtok; the cache-write rate is the provider's invoiced 1.25x, HORO-2325)
+/// that is 5,350,010 micro-dollars = 535.001 cents -> 536.
 const TURN_PINNED: [i64; 5] = [2_500_000, 1_000_000, 500_000, 200_001, 50_000];
-const PINNED_CENTS: u64 = 511;
-/// The same turn at an override twice the pinned price: 10,200,020
-/// micro-dollars = 1020.002 cents -> 1021.
+const PINNED_CENTS: u64 = 536;
+/// The same turn at an override of 4.00 in / 4.00 cache-write / 0.20 cached /
+/// 20.00 out: 10,200,020 micro-dollars = 1020.002 cents -> 1021.
 const OVERRIDDEN_CENTS: u64 = 1021;
 
 fn gpt_6_1_sol_override() -> String {
