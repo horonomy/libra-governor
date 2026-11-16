@@ -1,0 +1,15 @@
+{
+  "contract_version": "libra.corporate-budget/0.1",
+  "op": "charge",
+  "installation_id": "7b0f2c1e-3a54-4d1b-9a8e-0c6d2f4e5a10",
+  "pool": {
+    "account_fingerprint": "acme-eng",
+    "pool_alias": "ai-coding-usd"
+  },
+  "unit": "usd_cents",
+  "request_id": "3f6c1a52-9d0e-4b7a-8c11-5e2d7a9b0c44",
+  "amount": "250",
+  "usage_known": true,
+  "basis": "libra-list-price-equivalent-usd",
+  "event_window_hint": "2026-10"
+}

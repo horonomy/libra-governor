@@ -1,0 +1,40 @@
+{
+  "contract_version": "libra.corporate-budget/0.1",
+  "ok": true,
+  "op": "reserve",
+  "request_id": "7b0f2c1e-3a54-4d1b-9a8e-0c6d2f4e5a10:1d2c3b4a-0000-4000-8000-000000000001",
+  "envelope": {
+    "authority_id": "acme-budget-api",
+    "pool": {
+      "account_fingerprint": "acme-eng",
+      "pool_alias": "ai-coding-usd"
+    },
+    "scope": {
+      "kind": "team",
+      "id": "eng",
+      "display": "Engineering"
+    },
+    "principal": "inst-7b0f",
+    "unit": "usd_cents",
+    "window": {
+      "id": "2026-11",
+      "kind": "calendar_month",
+      "start": "2026-11-01T00:00:00-05:00",
+      "end": "2026-12-01T00:00:00-05:00",
+      "time_zone": "America/New_York"
+    },
+    "balance": {
+      "limit": "50000",
+      "spent_settled": "12345",
+      "held_active": "4000",
+      "spent_other": "0",
+      "remaining": "33655",
+      "version": "812"
+    },
+    "as_of": "2026-11-16T15:04:05Z"
+  },
+  "result": {
+    "decision": "denied",
+    "code": "request_fenced"
+  }
+}
