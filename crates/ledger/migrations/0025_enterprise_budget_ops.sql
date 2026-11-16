@@ -46,15 +46,27 @@ CREATE INDEX IF NOT EXISTS idx_enterprise_budget_ops_reservation
 CREATE UNIQUE INDEX IF NOT EXISTS idx_enterprise_budget_ops_settle_seq
     ON enterprise_budget_ops (reservation_id, seq) WHERE seq IS NOT NULL;
 
--- Per-installation cursor for tagging post-hoc charge rows. `enabled = 1`
--- means enterprise mode is in force; `scanned_through` is the instant up to
--- which charge rows were already considered. Charge rows created while it
--- was off are never tagged, and rows created while it was on are tagged
--- before it can be switched off, so a disable/re-enable cycle neither
--- back-charges history nor drops an unmirrored charge.
+-- At most one op per hold for these kinds (a retry with a fresh request id
+-- must never create a second charge to the authority). Settles are keyed by
+-- (reservation_id, seq) above, so a settle amend takes a new seq.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_enterprise_budget_ops_one_charge
+    ON enterprise_budget_ops (reservation_id) WHERE op = 'charge';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_enterprise_budget_ops_one_release
+    ON enterprise_budget_ops (reservation_id) WHERE op = 'release';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_enterprise_budget_ops_one_reserve
+    ON enterprise_budget_ops (reservation_id) WHERE op = 'reserve';
+
+-- Whether enterprise mode is in force per installation. Charge rows are
+-- tagged by "no charge op yet and not in the baseline", never by a clock:
+-- the baseline lists every charge row that already existed, untagged, when
+-- enterprise mode was switched on, so history and rows booked while it was
+-- off are never mirrored, and a row booked while on is tagged whatever its
+-- `created_at` says.
 CREATE TABLE IF NOT EXISTS enterprise_charge_scan (
     installation_id TEXT PRIMARY KEY,
     enabled         INTEGER NOT NULL CHECK (enabled IN (0, 1)),
-    scanned_through TEXT NOT NULL,
     updated_at      TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS enterprise_charge_baseline (
+    reservation_id TEXT PRIMARY KEY
 );

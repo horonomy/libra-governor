@@ -534,7 +534,11 @@ mod tests {
         for object in &before_schema {
             assert!(after_schema.contains(object), "changed: {object:?}");
         }
-        for table in ["enterprise_budget_ops", "enterprise_charge_scan"] {
+        for table in [
+            "enterprise_budget_ops",
+            "enterprise_charge_scan",
+            "enterprise_charge_baseline",
+        ] {
             let rows: i64 = conn
                 .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
                 .unwrap();
