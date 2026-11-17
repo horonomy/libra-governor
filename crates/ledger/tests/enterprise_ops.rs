@@ -1401,3 +1401,41 @@ fn a_large_backlog_of_one_kind_does_not_hide_the_others() {
             > 12
     );
 }
+
+#[test]
+fn a_flat_hold_between_moves_the_carriers_window_past_the_expired_hold() {
+    let mut store = new_store();
+    expired_hold(&mut store, "s1", "req-h1");
+    // H2 is admitted after H1 expired and settles flat: no mark, unmeasured,
+    // so it is no carrier, but the lane window of the next record now starts
+    // at its settle time and never counted H1's records.
+    let (h2, _) = enterprise_reserve(&mut store, "s1", 300, "req-h2", t(EXP + 10));
+    ack(&mut store, "req-h2", t(EXP + 11));
+    store.settle_shared(h2, None, t(EXP + 20)).unwrap();
+    let (c, _) = enterprise_reserve(&mut store, "s1", 400, "req-c", t(EXP + 30));
+    ack(&mut store, "req-c", t(EXP + 31));
+    store.settle_shared(c, Some(90), t(EXP + 40)).unwrap();
+    journal_settle(&mut store, "c-settle", c, None);
+    ack(&mut store, "c-settle", t(EXP + 45));
+
+    assert!(expiry_items(&store).is_empty());
+    assert_eq!(orphans(&store).count, 1);
+}
+
+#[test]
+fn a_carrier_whose_window_starts_before_the_hold_still_supersedes_it() {
+    let mut store = new_store();
+    // An earlier settled turn hold, settled before the expired hold began,
+    // starts the carrier's window at or before the hold's start.
+    let MeteredReserveOutcome::Granted(h0) = store
+        .reserve_shared_metered(request("s1", 100, "h0", t(0)))
+        .unwrap()
+    else {
+        panic!("expected Granted");
+    };
+    store.settle_shared(h0.id, Some(40), t(0)).unwrap();
+    expired_hold(&mut store, "s1", "req-h1");
+    carrier_acked(&mut store);
+    assert_eq!(expiry_items(&store).len(), 1);
+    assert_eq!(orphans(&store).count, 0);
+}
