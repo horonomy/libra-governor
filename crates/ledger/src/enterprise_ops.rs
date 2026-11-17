@@ -1129,6 +1129,9 @@ impl LedgerStore {
             usage_known: Option<bool>,
             watermark: Option<OffsetDateTime>,
             id_only_mark: bool,
+            /// A turn hold (not a charge row, not a gateway row): the rows
+            /// the daemon's `lane_window` falls back to by settle time.
+            plain_hold: bool,
         }
         // The pool prefix the daemon passes to the watermark read: everything
         // up to and including the last '/' of the hold's pool id.
@@ -1138,7 +1141,7 @@ impl LedgerStore {
         };
         let mut stmt = self.conn.prepare(
             "SELECT id, is_charge, created_at, settled_at, usage_known, watermark_ts,
-                    watermark_message_ids
+                    watermark_message_ids, COALESCE(charge_source, '') = 'gateway'
              FROM shared_pool_reservations
              WHERE principal_id = ?1 AND session_id = ?2 AND agent_id IS ?3
                AND COALESCE(executor_kind, 'unattributed') = ?4
@@ -1163,12 +1166,13 @@ impl LedgerStore {
                         row.get::<_, Option<bool>>(4)?,
                         row.get::<_, Option<String>>(5)?,
                         row.get::<_, Option<String>>(6)?,
+                        row.get::<_, bool>(7)?,
                     ))
                 },
             )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut lane = Vec::with_capacity(raw.len());
-        for (id, is_charge, created, settled, usage_known, mark_ts, mark_ids) in raw {
+        for (id, is_charge, created, settled, usage_known, mark_ts, mark_ids, gateway) in raw {
             let created = parse_time(&created)?;
             let settled = settled
                 .as_deref()
@@ -1187,6 +1191,7 @@ impl LedgerStore {
                 usage_known,
                 watermark: mark_ts.filter(|_| !poisoned),
                 id_only_mark: !poisoned && mark_ts.is_none() && mark_ids.is_some(),
+                plain_hold: !is_charge && !gateway,
             });
         }
 
@@ -1205,7 +1210,16 @@ impl LedgerStore {
             {
                 continue;
             }
-            let window_start = before.iter().filter_map(|r| r.watermark).max();
+            // The daemon's `lane_window`: the newest timestamp mark, else the
+            // settle time of the latest settled turn hold, else (no such row)
+            // the lane's oldest hold, which is never after this hold.
+            let window_start = before.iter().filter_map(|r| r.watermark).max().or_else(|| {
+                before
+                    .iter()
+                    .filter(|r| r.plain_hold)
+                    .map(|r| r.settled)
+                    .max()
+            });
             if window_start.is_some_and(|start| start > hold.created_at) {
                 continue;
             }
@@ -1314,7 +1328,8 @@ impl LedgerStore {
     /// Tags post-hoc charge rows that have no `charge` op yet with one. Does
     /// nothing unless enterprise mode is in force for this installation (see
     /// [`Self::set_enterprise_mode`]). Idempotent and independent of any
-    /// clock. Returns the number of rows tagged.
+    /// clock. Returns the number of rows tagged. Tag and mirror everything
+    /// before rotating the `installation_id` (see [`Self::set_enterprise_mode`]).
     pub fn tag_enterprise_charges(
         &mut self,
         installation_id: &str,
@@ -1333,6 +1348,14 @@ impl LedgerStore {
     /// are never tagged, so history and rows booked while it was off are
     /// never mirrored. Disabling first tags every charge booked while it was
     /// on, so none is dropped. Returns the rows tagged by that final scan.
+    ///
+    /// The flag is durable, so a daemon killed after the `enterprise` block
+    /// was removed still reads `enabled`. The daemon must therefore call
+    /// `set_enterprise_mode(.., false, ..)` (which makes that final tag) on
+    /// every start where the block is absent, not only on a live transition.
+    /// It must likewise drain (tag, then mirror every backlog item) before
+    /// any `installation_id` rotation: ops and the enabled flag are keyed by
+    /// the id, so work left under the old id would never be tagged or sent.
     pub fn set_enterprise_mode(
         &mut self,
         installation_id: &str,
