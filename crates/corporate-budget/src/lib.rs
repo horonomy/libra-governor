@@ -15,4 +15,6 @@
 //!
 //! The process client (`client.rs`) is a later slice (HORO-2570 P4).
 
+pub mod identity;
+pub mod registration;
 pub mod wire;
