@@ -52,6 +52,10 @@ def _re(rx):
     return lambda v: isinstance(v, str) and rx.match(v) is not None
 
 
+def _amt(rx):
+    return lambda v: _re(rx)(v) and int(v) <= I64_MAX
+
+
 def _bool(v):
     return isinstance(v, bool)
 
@@ -60,17 +64,29 @@ def _bool(v):
 OPS = {
     "describe": ({}, {}),
     "balance": ({}, {}),
-    "reserve": ({"request_id": _re(HOLD_ID), "amount": _re(POSITIVE),
+    "reserve": ({"request_id": _re(HOLD_ID), "amount": _amt(POSITIVE),
                  "lease_secs": _int(3600, 2678400),
                  "lane_ref": _re(re.compile("^[0-9a-f]{64}$"))}, {}),
     "settle": ({"request_id": _re(HOLD_ID), "seq": _int(1, 2147483647),
-                "actual": _re(AMOUNT), "usage_known": _bool, "basis": _str,
+                "actual": _amt(AMOUNT), "usage_known": _bool, "basis": _str,
                 "pricing_version": _str}, {}),
     "release": ({"request_id": _re(HOLD_ID)}, {}),
-    "charge": ({"request_id": _re(CHARGE_ID), "amount": _re(AMOUNT),
+    "charge": ({"request_id": _re(CHARGE_ID), "amount": _amt(AMOUNT),
                 "usage_known": _bool, "basis": _str}, {"event_window_hint": _str}),
     "get": ({"request_id": _re(HOLD_ID)}, {}),
 }
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect: it would forward the bearer token to another host."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+# No env proxies either: a proxy would see the token and break loopback-only.
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
+I64_MAX = 9223372036854775807
 
 
 class Refusal(Exception):
@@ -139,13 +155,15 @@ def call_service(cfg, token, req):
         headers={"Content-Type": "application/json", "Authorization": "Bearer " + token},
         method="POST")
     try:
-        with urllib.request.urlopen(http, timeout=cfg.get("timeout_secs", 1.0)) as resp:
+        with OPENER.open(http, timeout=cfg.get("timeout_secs", 1.0)) as resp:
             data = resp.read(MAX_RESPONSE_BYTES + 1)
     except urllib.error.HTTPError as err:
         try:
             code = json.loads(err.read(4096)).get("error")
         except ValueError:
             code = None
+        if 300 <= err.code < 400:
+            raise Refusal("unavailable")
         raise Refusal(code if code in CODES else HTTP_CODES.get(err.code, "internal"))
     except (urllib.error.URLError, OSError):
         raise Refusal("unavailable")  # refused, reset, or timed out: outcome unknown
@@ -168,11 +186,76 @@ def check_envelope(cfg, envelope, op):
         raise Refusal("internal")
 
 
+def _dec(v, signed=False):
+    rx = SIGNED if signed else AMOUNT
+    return isinstance(v, str) and rx.match(v) is not None and abs(int(v)) <= I64_MAX
+
+
+def _shape(obj, spec):
+    """spec maps field -> checker; required fields listed in the first set."""
+    required, fields = spec
+    return (isinstance(obj, dict) and set(obj) <= set(fields) and required <= set(obj)
+            and all(fields[k](v) for k, v in obj.items()))
+
+
+def _in(*values):
+    return lambda v: v in values
+
+
+SIGNED = re.compile(r"^(0|-?[1-9][0-9]{0,18})$")
+BALANCE = ({"limit", "spent_settled", "held_active", "spent_other", "remaining", "version"},
+           {"limit": _dec, "spent_settled": _dec, "held_active": _dec, "spent_other": _dec,
+            "remaining": lambda v: _dec(v, True), "version": _dec})
+RESULTS = {
+    "describe": ({"capabilities", "accepted_bases", "max_hold"},
+                 {"capabilities": lambda v: isinstance(v, dict)
+                  and set(v) == {"reserve", "settle", "release", "charge", "get"}
+                  and all(isinstance(x, bool) for x in v.values()),
+                  "accepted_bases": lambda v: isinstance(v, list) and len(v) <= 32
+                  and all(_str(x) for x in v),
+                  "max_hold": _dec}),
+    "balance": (set(), {}),
+    "settle": ({"state", "final", "version"},
+               {"state": _in("settled", "already_final"), "final": _dec, "version": _dec}),
+    "release": ({"state"}, {"state": _in("released", "already_final", "unknown_request")}),
+    "charge": ({"state", "version", "window_id"},
+               {"state": _in("charged"), "version": _dec, "window_id": _str}),
+    "get": ({"state"}, {"state": _in("unknown", "granted", "denied", "settled", "released", "lapsed"),
+                        "amount": _dec, "final": _dec}),
+}
+RESERVE_GRANTED = ({"decision", "hold_ref", "amount", "lease_expires_at"},
+                   {"decision": _in("granted"), "hold_ref": _str,
+                    "amount": lambda v: _dec(v) and v != "0", "lease_expires_at": _str})
+RESERVE_DENIED = ({"decision", "code"},
+                  {"decision": _in("denied"),
+                   "code": _in("insufficient", "not_authorized", "pool_closed",
+                               "amount_too_large", "request_fenced")})
+
+
+def check_result(req, envelope, result):
+    """Closed-shape check of what the authority returned; never pass it through blind."""
+    op = req["op"]
+    if op == "reserve":
+        ok = _shape(result, RESERVE_GRANTED) or _shape(result, RESERVE_DENIED)
+        if ok and result["decision"] == "granted" and result["amount"] != req["amount"]:
+            ok = False
+    else:
+        ok = _shape(result, RESULTS[op])
+        if ok and op == "get":
+            ok = (result["state"] != "granted" or "amount" in result) and \
+                 (result["state"] != "settled" or "final" in result)
+    if op != "describe":
+        ok = ok and _shape(envelope.get("balance"), BALANCE)
+    if not ok:
+        raise Refusal("invalid")
+
+
 def run(raw, cfg):
     req = validate_request(raw, cfg)
     token = read_token(cfg["token_file"])
     envelope, result = call_service(cfg, token, req)
     check_envelope(cfg, envelope, req["op"])
+    check_result(req, envelope, result)
     frame = {"contract_version": CONTRACT, "ok": True, "op": req["op"]}
     if "request_id" in req:
         frame["request_id"] = req["request_id"]
