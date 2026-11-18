@@ -285,7 +285,7 @@ class Authority:
             raise ApiError("invalid")
         if req.get("pool") != self.pool:
             raise ApiError("wrong_pool")
-        if op in ("reserve", "settle", "release", "get") and not isinstance(req.get("request_id"), str):
+        if op in ("reserve", "settle", "release", "charge", "get") and not isinstance(req.get("request_id"), str):
             raise ApiError("invalid")
         self._lapse()
         result = getattr(self, "op_" + op)(req)
@@ -401,7 +401,7 @@ def main():
         with open(args.token_file, encoding="utf-8") as fh:
             token = fh.read().strip()
     svc = FakeBudgetService(args.state_file, token=token, limit_cents=args.limit_cents)
-    svc.authority.fault = args.fault
+    svc.authority.admin("/admin/fault", {"mode": args.fault})
     print(json.dumps({"event": "listening", "host": "127.0.0.1", "port": svc.port}), flush=True)
     try:
         svc.httpd.serve_forever()
