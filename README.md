@@ -189,6 +189,10 @@ zone and there is deliberately no UTC default. `--turn-hold-usd` (default
 `10`) is what each prompt reserves up front; it must fit inside the cap.
 Run `libra-governor install` first so the hooks are wired.
 
+For a company-wide pool owned by your own budget service instead of a local cap,
+see the enterprise operator guide ([`docs/corporate-budget/operator-guide.md`](docs/corporate-budget/operator-guide.md));
+it is specified there and not yet fully built.
+
 **What it is.** An admission-bounded (cooperative) limit on Libra-accounted,
 list-price-equivalent USD, shared by every Claude Code session and subagent
 (and, in the v0.0.5 candidate only and if you opted in, Codex main-lane turns;
