@@ -68,9 +68,20 @@ python3 fake_budget_service.py --state-file ./budget-state.json --token-file ./t
 # {"event": "listening", "host": "127.0.0.1", "port": 8765}
 ```
 
-The listening line reports the chosen port; put it in `connector.json`. Stop and
-restart the service with the same `--state-file` and holds, settlements and
-fences are retained.
+The listening line reports the chosen port; put it in `connector.json`. Restart
+the service with the same `--state-file` and holds, settlements and fences are
+retained (tested: balance, a granted hold, a settle replay, and a fence).
+
+**Test-only trust model.** The `/admin/*` endpoints are always unauthenticated,
+and without `--token-file` the `/v1/*` ops are unauthenticated too. Both rely
+solely on the loopback bind (`127.0.0.1`, not configurable). Never expose this
+service beyond a developer machine.
+
+The connector never follows HTTP redirects and ignores proxy environment
+variables, so the bearer token only ever goes to the configured loopback URL.
+It also checks the authority's `result` and balance against the contract's
+closed shapes (amounts canonical, at most `i64::MAX`) and returns an `invalid`
+error frame instead of passing a malformed result through.
 
 ## Verify
 
@@ -92,7 +103,10 @@ The suite fails (never skips) if `python3` is missing. It covers every op
 against the schemas, idempotent replay, 64-way concurrent reserves that never
 exceed the pool, settle under/over/amend/conflict, release and fencing, lapse,
 charge window hints, unknown outcome recovered by `get`, service restart, and
-connector upgrade/rollback.
+a connector "upgrade" and rollback that is only a byte-different copy of
+`connector.py` (a trailing comment) returning identical results against the same
+authority state; it proves the connector holds no state, not a real version
+migration, and the digest drift and reapproval steps are not exercised here.
 
 ### Fault injection
 
