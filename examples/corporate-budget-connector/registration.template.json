@@ -1,0 +1,47 @@
+{
+  "capability": "corporate_budget_authority",
+  "contract_version": "libra.corporate-budget/0.1",
+  "registration_id": "sample-corporate-budget",
+  "connector_id": "org.example.sample-budget-connector",
+  "connector_version": "0.1.0",
+  "enabled": true,
+  "transport": {
+    "kind": "oneshot_stdio",
+    "executable": "/absolute/path/to/python3",
+    "args": [
+      "/absolute/path/to/install/connector.py",
+      "--config",
+      "/absolute/path/to/install/connector.json"
+    ],
+    "environment": {
+      "LANG": "C.UTF-8",
+      "LC_ALL": "C.UTF-8"
+    }
+  },
+  "timeout_ms": 1500,
+  "binding": {
+    "authority_id": "acme-budget-api",
+    "pool": {
+      "account_fingerprint": "acme-eng",
+      "pool_alias": "ai-coding-usd"
+    },
+    "unit": "usd_cents",
+    "amount_basis": "libra-list-price-equivalent-usd",
+    "max_staleness_secs": 300,
+    "lease_secs": 7200
+  },
+  "trust_mode": "budget_authority",
+  "approval": {
+    "approved": false,
+    "revision": "0",
+    "executable_sha256": "",
+    "manifest_sha256": "",
+    "launch_tuple_sha256": "",
+    "runtime_files": [],
+    "endpoint_owner": "owner@example.invalid",
+    "consent": {
+      "consented_by": "operator",
+      "recorded_at_reference": "pending"
+    }
+  }
+}
