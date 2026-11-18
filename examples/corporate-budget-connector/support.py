@@ -24,8 +24,22 @@ def load_schema(name):
         return json.load(fh)
 
 
+SUPPORTED = {"$ref", "type", "const", "enum", "pattern", "minLength", "maxLength", "minimum",
+             "maximum", "maxItems", "items", "properties", "required", "additionalProperties",
+             "allOf", "if", "then", "oneOf", "format"}
+ANNOTATIONS = {"$schema", "$id", "title", "description", "$defs"}
+FORMATS = {
+    "date-time": re.compile(r"^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})$"),
+    "uuid": re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"),
+}
+
+
 def validate(value, schema, root, path="$"):
-    """Return a list of violations; supports the keywords the contract schemas use."""
+    """Return a list of violations. Raises on any schema keyword it does not implement,
+    so a schema change can never be silently skipped."""
+    unsupported = set(schema) - SUPPORTED - ANNOTATIONS
+    if unsupported:
+        raise NotImplementedError("unsupported schema keywords %s at %s" % (sorted(unsupported), path))
     if "$ref" in schema:
         node = root
         for part in schema["$ref"].lstrip("#/").split("/"):
@@ -44,6 +58,11 @@ def validate(value, schema, root, path="$"):
     if "enum" in schema and value not in schema["enum"]:
         errs.append("%s: %r not in enum" % (path, value))
     if isinstance(value, str):
+        if "format" in schema:
+            if schema["format"] not in FORMATS:
+                raise NotImplementedError("unsupported format " + schema["format"])
+            if not FORMATS[schema["format"]].match(value):
+                errs.append("%s: %r is not %s" % (path, value, schema["format"]))
         if "pattern" in schema and not re.search(schema["pattern"], value):
             errs.append("%s: %r fails pattern" % (path, value))
         if len(value) > schema.get("maxLength", 1 << 30) or len(value) < schema.get("minLength", 0):
@@ -98,7 +117,7 @@ class Harness:
         self.config = os.path.join(self.tmp, "connector.json")
         with open(self.config, "w", encoding="utf-8") as fh:
             json.dump({"service_url": "http://127.0.0.1:%d" % self.service.port,
-                       "token_file": self.token_file, "timeout_secs": 3.0,
+                       "token_file": self.token_file, "timeout_secs": 10.0,
                        "binding": {"authority_id": "acme-budget-api", "pool": POOL}}, fh)
 
     def stop_service(self):
@@ -116,7 +135,7 @@ class Harness:
 
     def raw(self, data, config=None, connector=None):
         """Run the connector exactly as Libra would; return (exit code, stdout text)."""
-        proc = subprocess.run(
+        proc = self.last = subprocess.run(
             [sys.executable, connector or self.connector, "--config", config or self.config],
             input=data, capture_output=True, cwd="/", timeout=30,
             env={"LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"})

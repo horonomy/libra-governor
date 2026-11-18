@@ -3,6 +3,7 @@
 Run: python3 -m unittest discover -s examples/corporate-budget-connector -v
 """
 import calendar
+import http.server
 import json
 import os
 import shutil
@@ -12,6 +13,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 import urllib.request
 
 import support
@@ -51,6 +53,16 @@ class Environment(unittest.TestCase):
         self.addCleanup(h.close)
         bad = h.frame("reserve", request_id="x", amount="0", lease_secs=1, lane_ref="z")
         self.assertTrue(schema_errors(bad, "request.schema.json"))
+
+
+class OracleSelfCheck(unittest.TestCase):
+    def test_validator_checks_date_time_and_rejects_unknown_keywords(self):
+        root = {"type": "string", "format": "date-time"}
+        self.assertEqual(support.validate("2026-11-18T10:00:00Z", root, root), [])
+        self.assertTrue(support.validate("yesterday", root, root))
+        bad = {"type": "string", "contains": {}}
+        with self.assertRaises(NotImplementedError):
+            support.validate("x", bad, bad)
 
 
 class Conformance(Base):
@@ -382,6 +394,135 @@ class FaultModes(Base):
         self.assertErr(h.call(h.frame("balance")), "unauthenticated", "never")
 
 
+class RedirectingServer:
+    """Loopback 'service' that 302s to a sink; the sink records every request it gets."""
+
+    def __init__(self):
+        sink_hits = self.sink_hits = []
+
+        class Sink(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                sink_hits.append(self.headers.get("Authorization"))
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+        self.sink = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Sink)
+        target = "http://127.0.0.1:%d/v1/balance" % self.sink.server_address[1]
+
+        class Redirector(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                self.send_response(302)
+                self.send_header("Location", target)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        self.redirector = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Redirector)
+        self.port = self.redirector.server_address[1]
+        self.servers = [self.sink, self.redirector]
+        self.threads = [threading.Thread(target=x.serve_forever, kwargs={"poll_interval": 0.02},
+                                         daemon=True) for x in self.servers]
+        for t in self.threads:
+            t.start()
+
+    def close(self):
+        for x in self.servers:
+            x.shutdown()
+            x.server_close()
+
+
+class Hardening(Base):
+    def redirect_config(self):
+        rs = RedirectingServer()
+        self.addCleanup(rs.close)
+        with open(self.h.config, encoding="utf-8") as fh:
+            cfg = json.load(fh)
+        cfg["service_url"] = "http://127.0.0.1:%d" % rs.port
+        path = os.path.join(self.h.tmp, "redirect.json")
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(cfg, fh)
+        return rs, path
+
+    def test_redirect_is_not_followed_and_token_never_reaches_the_target(self):
+        rs, cfg = self.redirect_config()
+        self.assertErr(self.h.call(self.h.frame("balance"), config=cfg), "unavailable", "later")
+        self.assertEqual(rs.sink_hits, [])
+
+    def test_env_proxy_is_ignored(self):
+        # A proxy that would capture the request must never be contacted.
+        rs = RedirectingServer()
+        self.addCleanup(rs.close)
+        env = {"LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
+               "http_proxy": "http://127.0.0.1:%d" % rs.port,
+               "HTTP_PROXY": "http://127.0.0.1:%d" % rs.port}
+        import subprocess as sp
+        proc = sp.run([sys.executable, support.CONNECTOR, "--config", self.h.config],
+                      input=json.dumps(self.h.frame("balance")).encode(),
+                      capture_output=True, cwd="/", env=env, timeout=30)
+        self.assertTrue(json.loads(proc.stdout)["ok"])
+        self.assertEqual(rs.sink_hits, [])
+
+    def test_token_never_appears_in_stdout_or_stderr(self):
+        h = self.h
+        _, redirect_cfg = self.redirect_config()
+        outputs = []
+
+        def capture(frame, **kw):
+            h.call(frame, **kw)
+            outputs.append((h.last.stdout, h.last.stderr))
+
+        capture(h.frame("balance"))                       # success
+        capture(h.frame("balance"), config=redirect_cfg)  # redirect
+        h.admin("/admin/fault", {"mode": "unauthenticated"})
+        capture(h.frame("balance"))                       # authority rejection
+        h.admin("/admin/fault", {"mode": "none"})
+        os.chmod(h.token_file, 0o644)
+        capture(h.frame("balance"))                       # owner-only failure
+        os.chmod(h.token_file, 0o600)
+        h.stop_service()
+        capture(h.frame("balance"))                       # unavailable
+        self.assertEqual(len(outputs), 5)
+        for out, err in outputs:
+            self.assertNotIn(support.FICTIONAL_TOKEN.encode(), out)
+            self.assertNotIn(support.FICTIONAL_TOKEN.encode(), err)
+
+    def test_out_of_range_amount_is_invalid_at_the_connector(self):
+        r = self.h.call(self.h.frame("charge", request_id="55555555-5555-4555-8555-555555555555",
+                                     amount="9999999999999999999", usage_known=True, basis=BASIS))
+        self.assertErr(r, "invalid", "never")
+        self.assertEqual(self.h.admin("/admin/state")["charges"], 0)
+
+    def test_authority_result_that_breaks_the_closed_shape_is_not_passed_through(self):
+        h = self.h
+        big = "9223372036854775807"  # i64::MAX is a valid amount; two of them overflow the balance
+        ok = h.call(h.frame("charge", request_id="66666666-6666-4666-8666-666666666666",
+                            amount=big, usage_known=True, basis=BASIS))
+        self.assertTrue(ok["ok"])
+        bad = h.call(h.frame("charge", request_id="77777777-7777-4777-8777-777777777777",
+                             amount=big, usage_known=True, basis=BASIS))
+        self.assertErr(bad, "invalid", "never")
+
+    def test_service_rejects_missing_request_id_instead_of_crashing(self):
+        for op in ("charge", "reserve", "settle", "release", "get"):
+            body = {"installation_id": INSTALLATION, "pool": POOL, "unit": "usd_cents"}
+            req = urllib.request.Request(
+                "http://127.0.0.1:%d/v1/%s" % (self.h.service.port, op),
+                data=json.dumps(body).encode(), method="POST",
+                headers={"Authorization": "Bearer " + support.FICTIONAL_TOKEN})
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(req, timeout=5)
+            self.assertEqual(ctx.exception.code, 400, op)
+            ctx.exception.close()
+
+
 class StandaloneService(unittest.TestCase):
     def test_service_runs_as_a_process_on_loopback(self):
         tmp = tempfile.mkdtemp(prefix="corp-budget-")
@@ -390,6 +531,7 @@ class StandaloneService(unittest.TestCase):
             [sys.executable, os.path.join(support.HERE, "fake_budget_service.py"),
              "--state-file", os.path.join(tmp, "s.json")],
             stdout=subprocess.PIPE, cwd="/")
+        self.addCleanup(proc.stdout.close)
         self.addCleanup(proc.wait)
         self.addCleanup(proc.terminate)
         listening = json.loads(proc.stdout.readline())
@@ -414,6 +556,15 @@ class Persistence(Base):
         self.assertEqual(h.call(h.frame("get", request_id=held))["result"],
                          {"state": "granted", "amount": "400"})
         self.assertEqual(h.settle(rid, "600")["result"]["state"], "settled")
+
+    def test_fence_survives_service_restart(self):
+        h = self.h
+        rid = h.reserve_id()
+        h.call(h.frame("get", request_id=rid))
+        h.stop_service()
+        h.start_service()
+        late, _ = h.reserve("1000", rid=rid)
+        self.assertEqual(late["result"]["code"], "request_fenced")
 
     def test_connector_upgrade_and_rollback_do_not_change_authority_state(self):
         h = self.h
