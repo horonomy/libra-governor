@@ -13,9 +13,12 @@
 //! remaining; [`binding`] only checks that what the connector returned is
 //! internally consistent and belongs to the approved binding.
 //!
-//! The process client (`client.rs`) is a later slice (HORO-2570 P4).
+//! [`client`] is the only caller of `oneshot_runner::run_one_shot` with a
+//! corporate registration: it re-verifies the approved identity before every
+//! spawn, bounds the call, verifies the response and classifies failures.
 
 pub mod binding;
+pub mod client;
 pub mod identity;
 pub mod registration;
 pub mod wire;
