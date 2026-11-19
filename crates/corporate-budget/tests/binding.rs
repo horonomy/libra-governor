@@ -97,9 +97,15 @@ fn echo_and_version_mismatches_are_classified() {
         Err(BindingError::RequestIdMismatch)
     );
 
-    let mut not_ok = reserve_granted();
-    not_ok["ok"] = json!(false);
-    assert_eq!(check_reserve(&not_ok), Err(BindingError::NotOk));
+    // `decode` routes `ok:false` to the error shape, so a success `Frame`
+    // with `ok == false` can only be built by hand; `verify_frame` still
+    // refuses it.
+    let mut not_ok = reserve_frame(&reserve_granted());
+    not_ok.ok = false;
+    assert_eq!(
+        verify_frame(&binding(), Op::Reserve, Some(RESERVE_ID), &not_ok),
+        Err(BindingError::NotOk)
+    );
     assert_eq!(BindingError::NotOk.classify(), ErrorCode::Invalid);
 }
 
