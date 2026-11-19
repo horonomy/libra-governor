@@ -22,9 +22,9 @@ use crate::binding::{self, BindingError};
 use crate::identity::{self, IdentityError};
 use crate::registration::{Registration, RegistrationError};
 use crate::wire::{
-    self, Amount, BalanceResult, ChargeResult, Decoded, DescribeResult, ErrorCode, Frame, GetResult,
-    Id, Op, ReleaseResult, Request, RequestBody, ReserveResult, Retry, SettleResult, WireError,
-    CONTRACT_VERSION,
+    self, Amount, BalanceResult, ChargeResult, Decoded, DescribeResult, ErrorCode, Frame,
+    GetResult, Id, Op, ReleaseResult, Request, RequestBody, ReserveResult, Retry, SettleResult,
+    WireError, CONTRACT_VERSION,
 };
 
 /// Hard cap on one connector call, independent of the registration (which
@@ -40,7 +40,9 @@ pub const BREAKER_MAX_OPEN: Duration = Duration::from_secs(15 * 60);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BreakerState {
     Closed,
-    Open { until: Instant },
+    Open {
+        until: Instant,
+    },
     /// One probe call has been let through; its outcome decides the next
     /// state. Further calls are refused until it is recorded.
     HalfOpen,
