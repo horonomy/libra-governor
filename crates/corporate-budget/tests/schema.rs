@@ -10,6 +10,8 @@ use corporate_budget::wire::{decode, Amount, Id, Pool, Request, RequestBody, Res
 use jsonschema::{Draft, Validator};
 use serde_json::{json, Value};
 
+type Mutation = (&'static str, Box<dyn Fn(&mut Value)>);
+
 fn validator(name: &str) -> Validator {
     let path = format!(
         "{}/../../schemas/corporate-budget/0.1/{name}.schema.json",
@@ -120,7 +122,7 @@ fn every_response_fixture_satisfies_the_response_schema() {
 #[test]
 fn closed_shape_violations_are_rejected_by_schema_and_decoder() {
     let schema = validator("response");
-    let mutations: Vec<(&str, Box<dyn Fn(&mut Value)>)> = vec![
+    let mutations: Vec<Mutation> = vec![
         (
             "extra top-level field",
             Box::new(|v| v["surprise"] = json!(1)),
@@ -199,7 +201,7 @@ fn registrations_before_and_after_approval_satisfy_the_registration_schema() {
 fn registration_rule_violations_are_rejected_by_the_schema() {
     let schema = validator("registration");
     let base = registration_json("/opt/example/connector");
-    let mutations: Vec<(&str, Box<dyn Fn(&mut Value)>)> = vec![
+    let mutations: Vec<Mutation> = vec![
         (
             "timeout above cap",
             Box::new(|v| v["timeout_ms"] = json!(1501)),
