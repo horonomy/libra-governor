@@ -360,7 +360,12 @@ fn installation_id(home: &Path, create: bool) -> Outcome<String> {
             }
             read().map_err(|(_, e)| fail("identity_unreadable", e))?
         }
-        Err((true, _)) => return Err(fail("installation_unregistered", "run register first")),
+        Err((true, _)) => {
+            return Err(fail(
+                "installation_unregistered",
+                "run `libra-governor corporate-budget register` first",
+            ))
+        }
         Err((false, e)) => return Err(fail("identity_unreadable", e)),
     };
     if uuid::Uuid::parse_str(&id).is_err() {
@@ -487,7 +492,10 @@ fn register(args: &[String]) -> Outcome<()> {
         }
         Err(e) => return Err(fail("registration_unwritable", e.to_string())),
     }
-    println!("registered {id} (unapproved); next: libra-governor corporate-budget approve {id}");
+    println!(
+        "registered {id} (unapproved); next: libra-governor corporate-budget approve {id} \
+         (preview), then approve {id} --yes --expect <fingerprint>"
+    );
     Ok(())
 }
 
@@ -515,7 +523,10 @@ fn approve(args: &[String]) -> Outcome<()> {
     let home = home()?;
     let (path, registration) = load_one(&home, id)?;
     if !registration.enabled {
-        return Err(fail("registration_disabled", "enable it before approving"));
+        return Err(fail(
+            "registration_disabled",
+            format!("run `libra-governor corporate-budget enable {id}` first"),
+        ));
     }
     if let Some(why) = untrusted(&registration) {
         return Err(fail("executable_untrusted", why));
@@ -891,7 +902,10 @@ fn set_enabled(args: &[String], enabled: bool) -> Outcome<()> {
     replace(&path, &render(&registration))
         .map_err(|e| fail("registration_unwritable", e.to_string()))?;
     if enabled {
-        println!("enabled {id} (unapproved); next: libra-governor corporate-budget approve {id}");
+        println!(
+            "enabled {id} (unapproved); next: libra-governor corporate-budget approve {id} \
+             (preview), then approve {id} --yes --expect <fingerprint>"
+        );
     } else {
         println!("disabled {id}");
     }
