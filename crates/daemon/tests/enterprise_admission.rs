@@ -10,6 +10,7 @@
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -109,6 +110,12 @@ impl Rig {
             .filter(|h| h["state"] == state)
             .cloned()
             .collect()
+    }
+
+    fn total_calls(&self) -> u64 {
+        self.state()["calls"]
+            .as_object()
+            .map_or(0, |calls| calls.values().filter_map(Value::as_u64).sum())
     }
 
     fn held(&self) -> i64 {
@@ -1032,4 +1039,317 @@ fn removing_the_block_live_switches_the_mode_off_and_tags_the_charges() {
     node.write_config(true);
     allowed(node.admit("s4", Some("p4")));
     assert!(node.charge_scan_enabled(&installation));
+}
+
+// ---- P7: the reconcile pass, the periodic tick and the Reconcile request ----
+
+#[test]
+fn a_pass_without_an_enterprise_block_does_nothing_and_spawns_nothing() {
+    let rig = Rig::new();
+    let mut node = Node::build(&rig, 100_000, 1_000, false, false);
+    let pass = enterprise_budget::reconcile_pass(&mut node.ledger, &node.rt, 8).unwrap();
+    assert_eq!(pass, None);
+    assert_eq!(rig.total_calls(), 0);
+}
+
+#[test]
+fn a_pass_with_an_open_breaker_spawns_nothing_and_reports_what_is_owed() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    let first = allowed(node.admit("s0", Some("p0")));
+    rig.set_mode("unavailable");
+    denied(node.admit("s1", Some("p1")));
+    node.ledger
+        .settle_shared(first.id, Some(900), node.rt.now())
+        .unwrap();
+    let before = rig.total_calls();
+
+    let pass = enterprise_budget::reconcile_pass(&mut node.ledger, &node.rt, 8)
+        .unwrap()
+        .unwrap();
+    assert_eq!(pass.report.calls, 0);
+    assert_eq!(pass.report.paused.as_deref(), Some("circuit_open"));
+    assert_eq!((pass.in_doubt, pass.backlog), (1, 1));
+    assert!(pass.breaker_open);
+    assert_eq!(rig.total_calls(), before);
+}
+
+#[test]
+fn a_pass_drains_up_to_its_call_budget_and_reports_the_rest_as_owed() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    for (session, prompt) in [("s1", "p1"), ("s2", "p2"), ("s3", "p3")] {
+        let hold = allowed(node.admit(session, Some(prompt)));
+        node.ledger
+            .settle_shared(hold.id, Some(100), node.rt.now())
+            .unwrap();
+    }
+    let first = enterprise_budget::reconcile_pass(&mut node.ledger, &node.rt, 2)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (first.report.calls, first.report.acked, first.backlog),
+        (2, 2, 1)
+    );
+    let second = enterprise_budget::reconcile_pass(&mut node.ledger, &node.rt, 2)
+        .unwrap()
+        .unwrap();
+    assert_eq!((second.report.acked, second.backlog), (1, 0));
+    assert_eq!(rig.holds_in("settled").len(), 3);
+}
+
+#[test]
+fn the_lease_map_shrinks_when_the_hold_is_final() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    let hold = allowed(node.admit("s1", Some("p1")));
+    assert_eq!(node.rt.enterprise().lease_count(), 1);
+
+    enterprise_budget::reconcile_pass(&mut node.ledger, &node.rt, 8).unwrap();
+    assert_eq!(node.rt.enterprise().lease_count(), 1, "the hold is live");
+
+    node.ledger
+        .settle_shared(hold.id, Some(900), node.rt.now())
+        .unwrap();
+    enterprise_budget::reconcile_pass(&mut node.ledger, &node.rt, 8).unwrap();
+    assert_eq!(node.rt.enterprise().lease_count(), 0);
+}
+
+#[test]
+fn a_lapsed_hold_is_carried_by_expiry_with_no_traffic_never_released() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    let first = allowed(node.admit("s1", Some("p1")));
+    node.rt.enterprise().age_leases(Duration::from_secs(7_201));
+    node.clock.set(at("2026-11-16T14:30:00Z"));
+
+    // The pass alone sweeps the hold: expired locally, nothing sent, the
+    // authority keeps its provisional charge, and the lease is forgotten.
+    let pass = enterprise_budget::reconcile_pass(&mut node.ledger, &node.rt, 8)
+        .unwrap()
+        .unwrap();
+    assert_eq!(pass.report.calls, 0);
+    assert_eq!(
+        node.ledger
+            .get_shared_reservation(first.id)
+            .unwrap()
+            .unwrap()
+            .state,
+        ReservationState::Expired
+    );
+    assert_eq!(node.rt.enterprise().lease_count(), 0);
+    assert_eq!(
+        (rig.calls("release"), rig.holds_in("granted").len()),
+        (0, 1)
+    );
+    assert_eq!(
+        enterprise_budget::reconcile_pass(&mut node.ledger, &node.rt, 8)
+            .unwrap()
+            .unwrap()
+            .report
+            .calls,
+        0,
+        "an orphan expiry is not mirrored twice"
+    );
+
+    // A later settle in the lane carries the spend; the expiry is then
+    // mirrored once as a zero local-expiry settle, so nothing counts twice.
+    let second = allowed(node.admit("s1", Some("p2")));
+    node.ledger
+        .settle_shared(second.id, Some(900), node.rt.now())
+        .unwrap();
+    for _ in 0..3 {
+        enterprise_budget::reconcile_pass(&mut node.ledger, &node.rt, 8).unwrap();
+    }
+    let mut finals: Vec<i64> = rig
+        .holds_in("settled")
+        .iter()
+        .map(|h| h["final"].as_i64().unwrap())
+        .collect();
+    finals.sort_unstable();
+    assert_eq!(finals, vec![0, 900]);
+    assert_eq!(rig.state()["spent_settled"], 900);
+    assert_eq!(rig.calls("release"), 0);
+}
+
+fn fast_tick() -> libra_governor_daemon::enterprise_tick::TickConfig {
+    libra_governor_daemon::enterprise_tick::TickConfig {
+        interval: Duration::from_millis(50),
+        max_backoff: Duration::from_millis(400),
+    }
+}
+
+/// A running `serve` over a node's state directory. `rt` is the runtime the
+/// daemon uses, so a test can drive admission through the same breaker.
+struct Serving {
+    rt: Arc<SharedBudgetRuntime>,
+    socket: PathBuf,
+    log: PathBuf,
+    thread: std::thread::JoinHandle<()>,
+}
+
+impl Serving {
+    fn start(node: &Node, tick: libra_governor_daemon::enterprise_tick::TickConfig) -> Self {
+        let dir = node.dir.path();
+        let rt = Arc::new(SharedBudgetRuntime::load(dir).with_clock(node.clock.clone()));
+        let config = libra_governor_daemon::DaemonConfig {
+            socket_path: dir.join("d.sock"),
+            ledger_path: dir.join("ledger.sqlite3"),
+            log_path: dir.join("daemon.log"),
+            recon_budget: libra_governor_daemon::recon::ReconBudget::default(),
+            replan_hysteresis: libra_governor_domain::ReplanHysteresisConfig::default(),
+            policy: libra_governor_daemon::default_admission_policy(),
+            lifetime_scope: libra_governor_domain::LifetimeScope::LifetimeBounded,
+            reservation_ttl_secs: 900,
+            gateway: None,
+            gateway_stats: Arc::new(Default::default()),
+            gateway_session_header: libra_governor_gateway::proxy::DEFAULT_SESSION_HEADER
+                .to_string(),
+            extensions: None,
+            extension_runtime: std::sync::OnceLock::new(),
+            outcome_authority: None,
+            progressive_interval_secs: libra_governor_daemon::DEFAULT_PROGRESSIVE_INTERVAL_SECS,
+            launch_gate: None,
+            shared_budget: rt.clone(),
+        };
+        let listener = UnixListener::bind(&config.socket_path).unwrap();
+        let (socket, log) = (config.socket_path.clone(), config.log_path.clone());
+        let thread = std::thread::spawn(move || {
+            libra_governor_daemon::serve_with_tick(listener, &config, tick).unwrap();
+        });
+        Self {
+            rt,
+            socket,
+            log,
+            thread,
+        }
+    }
+
+    fn roundtrip(&self, protocol_version: u32, request: libra_governor_protocol::Request) {
+        let stream = UnixStream::connect(&self.socket).unwrap();
+        let envelope = libra_governor_protocol::RequestEnvelope {
+            protocol_version,
+            request,
+        };
+        libra_governor_protocol::wire::write_message(&stream, &envelope).unwrap();
+        let _: libra_governor_protocol::ResponseEnvelope =
+            libra_governor_protocol::wire::read_message(std::io::BufReader::new(&stream)).unwrap();
+    }
+
+    fn tick_lines(&self, needle: &str) -> usize {
+        fs::read_to_string(&self.log)
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| l.contains("enterprise reconcile tick") && l.contains(needle))
+            .count()
+    }
+
+    /// A client speaking a newer protocol makes `serve` return, which drops
+    /// the tick's shutdown channel.
+    fn stop(self) {
+        self.roundtrip(
+            libra_governor_protocol::PROTOCOL_VERSION + 1,
+            libra_governor_protocol::Request::Status,
+        );
+        self.thread.join().unwrap();
+    }
+}
+
+fn wait_until(what: &str, mut condition: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !condition() {
+        assert!(std::time::Instant::now() < deadline, "timed out: {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn the_tick_drains_the_backlog_with_no_request_traffic() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    let serving = Serving::start(&node, fast_tick());
+    let hold = allowed(
+        shared_budget::admit(&mut node.ledger, &serving.rt, "s1", None, Some("p1"), None).unwrap(),
+    );
+    node.ledger
+        .settle_shared(hold.id, Some(900), node.rt.now())
+        .unwrap();
+
+    wait_until("the tick mirrors the settle", || {
+        rig.holds_in("settled").len() == 1
+    });
+    assert_eq!(rig.state()["spent_settled"], 900);
+    serving.stop();
+}
+
+#[test]
+fn the_tick_backs_off_and_spawns_nothing_while_the_breaker_is_open() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    let serving = Serving::start(&node, fast_tick());
+    let first = allowed(
+        shared_budget::admit(&mut node.ledger, &serving.rt, "s1", None, Some("p1"), None).unwrap(),
+    );
+    rig.set_mode("unavailable");
+    // A different lane's failure opens the breaker; then work falls due.
+    denied(
+        shared_budget::admit(&mut node.ledger, &serving.rt, "s2", None, Some("p2"), None).unwrap(),
+    );
+    node.ledger
+        .settle_shared(first.id, Some(900), node.rt.now())
+        .unwrap();
+    let calls = rig.total_calls();
+
+    wait_until("a pass reports the open breaker", || {
+        serving.tick_lines("circuit_open") >= 1
+    });
+    std::thread::sleep(Duration::from_millis(1500));
+    // 50 ms doubling to 400 ms is about 6 passes in that time; a tight loop
+    // would be 30 or more.
+    let passes = serving.tick_lines("circuit_open");
+    assert!(passes <= 12, "{passes} passes: the tick is not backing off");
+    assert_eq!(rig.total_calls(), calls, "nothing was spawned");
+    assert!(rig.holds_in("settled").is_empty());
+    serving.stop();
+}
+
+#[test]
+fn the_reconcile_request_returns_the_pass_report() {
+    use libra_governor_protocol::{Request, SharedBudgetOutcome, SharedBudgetRequest};
+
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    // A tick far longer than the test: only the request can drain.
+    let slow = libra_governor_daemon::enterprise_tick::TickConfig {
+        interval: Duration::from_secs(3_600),
+        max_backoff: Duration::from_secs(3_600),
+    };
+    let serving = Serving::start(&node, slow);
+    let hold = allowed(
+        shared_budget::admit(&mut node.ledger, &serving.rt, "s1", None, Some("p1"), None).unwrap(),
+    );
+    node.ledger
+        .settle_shared(hold.id, Some(900), node.rt.now())
+        .unwrap();
+
+    let stream = UnixStream::connect(&serving.socket).unwrap();
+    let envelope = libra_governor_protocol::RequestEnvelope {
+        protocol_version: libra_governor_protocol::PROTOCOL_VERSION,
+        request: Request::SharedBudget {
+            shared_budget: SharedBudgetRequest::Reconcile {},
+        },
+    };
+    libra_governor_protocol::wire::write_message(&stream, &envelope).unwrap();
+    let reply: libra_governor_protocol::ResponseEnvelope =
+        libra_governor_protocol::wire::read_message(std::io::BufReader::new(&stream)).unwrap();
+    let libra_governor_protocol::Response::SharedBudget(outcome) = reply.response else {
+        panic!("expected a shared budget response");
+    };
+    let SharedBudgetOutcome::Reconciled(report) = *outcome else {
+        panic!("expected a reconcile report");
+    };
+    assert_eq!((report.calls, report.acked, report.backlog), (1, 1, 0));
+    assert_eq!(report.paused, None);
+    assert_eq!(rig.holds_in("settled").len(), 1);
+    serving.stop();
 }
