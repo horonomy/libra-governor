@@ -191,7 +191,8 @@ Run `libra-governor install` first so the hooks are wired.
 
 For a company-wide pool owned by your own budget service instead of a local cap,
 see the enterprise operator guide ([`docs/corporate-budget/operator-guide.md`](docs/corporate-budget/operator-guide.md));
-it is specified there and not yet fully built.
+it describes the implemented commands; verification status is in
+[`docs/acceptance/ACCEPTANCE-ENTERPRISE.md`](docs/acceptance/ACCEPTANCE-ENTERPRISE.md).
 
 **What it is.** An admission-bounded (cooperative) limit on Libra-accounted,
 list-price-equivalent USD, shared by every Claude Code session and subagent
