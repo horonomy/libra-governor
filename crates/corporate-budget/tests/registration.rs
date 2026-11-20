@@ -261,3 +261,31 @@ fn load_registrations_unchecked(dir: &std::path::Path) -> Vec<Registration> {
         .map(|name| serde_json::from_slice(&std::fs::read(dir.join(name)).unwrap()).unwrap())
         .collect()
 }
+
+#[test]
+fn the_loader_refuses_an_oversized_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("big.json");
+    std::fs::write(&path, vec![b' '; 70_000]).unwrap();
+    assert!(matches!(
+        load_registrations(dir.path()),
+        Err(RegistrationError::FileTooLarge(_))
+    ));
+}
+
+#[test]
+fn the_loader_refuses_a_symlinked_or_non_regular_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("real.txt");
+    write(dir.path(), "real.txt", &named("first", "pool-a", true));
+    let link = dir.path().join("link.json");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    assert!(matches!(
+        corporate_budget::registration::load_registration_file(&link),
+        Err(RegistrationError::FileRead(..))
+    ));
+    assert!(matches!(
+        corporate_budget::registration::load_registration_file(dir.path()),
+        Err(RegistrationError::FileRead(..))
+    ));
+}

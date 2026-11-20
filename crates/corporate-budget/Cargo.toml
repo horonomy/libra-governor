@@ -8,6 +8,7 @@ publish = false
 description = "Libra Governor: wire types, registration, approval identity and response binding checks for the libra.corporate-budget/0.1 enterprise budget authority contract (HORO-2570). Separate from quota observation; never an observation source."
 
 [dependencies]
+libc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 time.workspace = true

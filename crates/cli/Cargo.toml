@@ -12,6 +12,7 @@ name = "libra-governor"
 path = "src/main.rs"
 
 [dependencies]
+corporate-budget = { path = "../corporate-budget" }
 libra-governor-daemon = { path = "../daemon" }
 libra-governor-domain = { path = "../domain" }
 libra-governor-estimator = { path = "../estimator" }
