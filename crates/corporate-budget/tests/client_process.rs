@@ -75,9 +75,12 @@ fn amount(raw: &str) -> Amount {
 
 fn reserve(client: &mut Client) -> Result<(), CallError> {
     client
-        .reserve(RESERVE_ID, amount("1000"), "lane-ref-1")
+        .reserve(RESERVE_ID, amount("1000"), LANE_REF)
         .map(|_| ())
 }
+
+/// 64 lowercase hex, as the outgoing request schema requires of `lane_ref`.
+const LANE_REF: &str = "00000000000000000000000000000000000000000000000000000000000000ab";
 
 #[test]
 fn reserve_granted_round_trips_and_sends_the_expected_request() {
@@ -85,7 +88,7 @@ fn reserve_granted_round_trips_and_sends_the_expected_request() {
     let (rig, mut client) = connect("ok", &reserve_granted(), 1500);
 
     let frame = client
-        .reserve(RESERVE_ID, amount("1000"), "lane-ref-1")
+        .reserve(RESERVE_ID, amount("1000"), LANE_REF)
         .unwrap();
     assert!(matches!(frame.result, ReserveResult::Granted { .. }));
     assert!(!client.breaker().is_open(Instant::now()));
@@ -104,7 +107,7 @@ fn authority_denial_is_a_success_frame_and_keeps_the_circuit_closed() {
     let (_rig, mut client) = connect("ok", &reserve_denied(), 1500);
 
     let frame = client
-        .reserve(RESERVE_ID, amount("1000"), "lane-ref-1")
+        .reserve(RESERVE_ID, amount("1000"), LANE_REF)
         .unwrap();
     assert_eq!(
         frame.result,
@@ -195,7 +198,10 @@ fn wrong_pool_frame_is_wrong_pool_in_doubt_and_opens_the_circuit() {
 #[test]
 fn response_for_another_op_or_a_partial_grant_is_refused() {
     let _guard = SUBPROCESS_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-    let (_rig, mut client) = connect("ok", &common::balance(), 1500);
+    // Shaped like a reserve response so it decodes; only its `op` is wrong.
+    let mut wrong_op = reserve_granted();
+    wrong_op["op"] = json!("balance");
+    let (_rig, mut client) = connect("ok", &wrong_op, 1500);
     assert_eq!(
         reserve(&mut client).unwrap_err(),
         CallError::Binding(BindingError::OpMismatch {
