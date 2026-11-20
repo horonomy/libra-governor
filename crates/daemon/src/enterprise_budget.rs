@@ -889,6 +889,40 @@ fn recover_reserve(
     }
 }
 
+/// The journalled op for a backlog item: the one already there (a retry), or
+/// a new `pending` one. A journal entry the ledger refuses (amount or id
+/// conflict, duplicate) is counted in the report and nothing is sent for it.
+fn journal_mirror_op(
+    ledger: &mut LedgerStore,
+    installation_id: &str,
+    item: &MirrorBacklogItem,
+    now: OffsetDateTime,
+    report: &mut ReconcileReport,
+) -> Result<Option<EnterpriseOp>, SharedBudgetError> {
+    if let Some(op) = item.op.clone() {
+        return Ok(Some(op));
+    }
+    let journal_key = Uuid::new_v4().to_string();
+    match ledger.ensure_enterprise_mirror_op(
+        NewMirrorOp {
+            request_id: &journal_key,
+            installation_id,
+            kind: item.kind,
+            reservation_id: item.reservation_id,
+            amount: item.amount,
+            basis: item.basis,
+        },
+        now,
+    ) {
+        Ok(op) => Ok(Some(op)),
+        Err(EnterpriseOpError::Ledger(e)) => Err(e.into()),
+        Err(_) => {
+            report.refused += 1;
+            Ok(None)
+        }
+    }
+}
+
 /// Sends one mirror op. The authority-facing id of a settle or release is
 /// the reserve's; a charge uses its own journalled random id.
 ///
@@ -904,31 +938,8 @@ fn mirror_one(
     now: OffsetDateTime,
     report: &mut ReconcileReport,
 ) -> Result<(), SharedBudgetError> {
-    let op = match item.op.clone() {
-        Some(op) => op,
-        None => {
-            let journal_key = Uuid::new_v4().to_string();
-            match ledger.ensure_enterprise_mirror_op(
-                NewMirrorOp {
-                    request_id: &journal_key,
-                    installation_id: &active.installation_id,
-                    kind: item.kind,
-                    reservation_id: item.reservation_id,
-                    amount: item.amount,
-                    basis: item.basis,
-                },
-                now,
-            ) {
-                Ok(op) => op,
-                Err(EnterpriseOpError::Ledger(e)) => return Err(e.into()),
-                // A refused journal entry (amount conflict, duplicate) is
-                // left for the next pass; nothing was sent.
-                Err(_) => {
-                    report.refused += 1;
-                    return Ok(());
-                }
-            }
-        }
+    let Some(op) = journal_mirror_op(ledger, &active.installation_id, &item, now, report)? else {
+        return Ok(());
     };
     if op.state.is_final() {
         return Ok(());

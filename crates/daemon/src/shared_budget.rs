@@ -603,6 +603,33 @@ fn refused(reason: SharedBudgetRefusal) -> SharedBudgetOutcome {
     SharedBudgetOutcome::Refused { reason }
 }
 
+/// Under an `enterprise` block a Claude lane never gets a `Refused` answer:
+/// the hooks fail open on `Refused`, which would start a turn with no
+/// authority hold (ADR-0027 item 6, contract section 8). An identity the
+/// budget cannot key a hold on is a denial instead, so Admit blocks and
+/// Check denies. Without the block, and for any other provider, the outcome
+/// is returned unchanged.
+fn enterprise_identity_denial(
+    state: &SharedBudgetFileState,
+    provider: Option<&str>,
+    outcome: SharedBudgetOutcome,
+) -> SharedBudgetOutcome {
+    let enterprise = matches!(state, SharedBudgetFileState::Valid(cfg) if cfg.enterprise.is_some())
+        && is_claude_provider(provider);
+    match outcome {
+        SharedBudgetOutcome::Refused { reason } if enterprise => {
+            let code = serde_json::to_string(&reason).unwrap_or_default();
+            denied(
+                SharedBudgetDenyReason::ConfigInvalid,
+                None,
+                None,
+                Some(format!("identity_invalid:{}", code.trim_matches('"'))),
+            )
+        }
+        other => other,
+    }
+}
+
 /// What `admit` and `check` both establish before touching the ledger.
 struct GateContext {
     kind: ExecutorKind,
@@ -628,7 +655,9 @@ fn gate_context(
     }
     let (kind, lane) = match admission_lane(session_id, agent_id, provider, rt.codex_enrolled()) {
         Ok(admitted) => admitted,
-        Err(outcome) => return Ok(Err(outcome)),
+        Err(outcome) => {
+            return Ok(Err(enterprise_identity_denial(&state, provider, outcome)));
+        }
     };
     let cfg = match configured(&state) {
         Ok(cfg) => cfg,
