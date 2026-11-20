@@ -182,42 +182,92 @@ fn enterprise_findings_for_host(
     }
 }
 
+/// What the budget file is, when it carries no `enterprise` block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BlocklessConfig {
+    Valid,
+    Invalid,
+    Absent,
+}
+
 /// The ledger says enterprise mode is in force but the config no longer
-/// carries the block (contract section 8). Nothing when the block is present
-/// or the ledger cannot be read: an older schema has no such table, and a
-/// setup that never used the enterprise path must see no new line.
+/// carries the block (contract section 8). Nothing when the block is present,
+/// there is no state directory or no ledger yet.
 fn enterprise_mode_finding_for_host(state_dir: Option<&Path>) -> Option<Finding> {
     use libra_governor_daemon::shared_budget_file::{LoadedSharedBudget, SharedBudgetFileState};
     let dir = state_dir?;
-    if let SharedBudgetFileState::Valid(cfg) = &LoadedSharedBudget::load(dir).state {
-        if cfg.enterprise.is_some() {
-            return None;
-        }
-    }
-    enterprise_mode_finding(&dir.join("ledger.sqlite3"))
+    let config = match &LoadedSharedBudget::load(dir).state {
+        SharedBudgetFileState::Valid(cfg) if cfg.enterprise.is_some() => return None,
+        SharedBudgetFileState::Valid(_) => BlocklessConfig::Valid,
+        SharedBudgetFileState::Invalid(_) => BlocklessConfig::Invalid,
+        SharedBudgetFileState::Absent => BlocklessConfig::Absent,
+    };
+    enterprise_mode_finding(&dir.join("ledger.sqlite3"), config)
 }
 
-fn enterprise_mode_finding(ledger_path: &Path) -> Option<Finding> {
+/// Only a valid file without the block is a FAIL: there the daemon admits on
+/// the local path while the ledger still says enterprise. An invalid file
+/// denies every prompt, and an absent one means "not configured" (the daemon
+/// switches the mode off at its next start); both are warnings.
+fn enterprise_mode_finding(ledger_path: &Path, config: BlocklessConfig) -> Option<Finding> {
     if !ledger_path.exists() {
         return None;
     }
-    let ledger = libra_governor_ledger::LedgerStore::open_read_only(ledger_path).ok()?;
-    let enabled = ledger.enterprise_mode_enabled_installations().ok()?;
+    let id = "enterprise_mode_orphaned";
+    let enabled = libra_governor_ledger::LedgerStore::open_read_only(ledger_path)
+        .and_then(|ledger| ledger.enterprise_mode_enabled_installations());
+    let enabled = match enabled {
+        Ok(enabled) => enabled,
+        Err(_) => {
+            return Some(Finding {
+                id,
+                severity: Severity::Warn,
+                message: "not checked: the ledger exists but could not be opened read-only, so \
+                          a left-over enterprise mode cannot be ruled out"
+                    .to_string(),
+            })
+        }
+    };
     if enabled.is_empty() {
         return None;
     }
-    Some(Finding {
-        id: "enterprise_mode_orphaned",
-        severity: Severity::Error,
-        message: format!(
-            "the ledger records enterprise mode as enabled ({} installation(s)) but \
-             shared-budget.json has no `enterprise` block: prompts are being admitted against \
-             the local cap alone, not the company authority. Fix: re-add the `enterprise` block, \
-             or restart the daemon so the mode is switched off and charges booked while it was \
-             on are tagged for mirroring. Rows booked while the block is absent are never \
-             mirrored to the authority, so the company budget does not see that spend",
-            enabled.len()
-        ),
+    let n = enabled.len();
+    Some(match config {
+        BlocklessConfig::Valid => Finding {
+            id,
+            severity: Severity::Error,
+            message: format!(
+                "the ledger records enterprise mode as enabled ({n} installation(s)) but \
+                 shared-budget.json has no `enterprise` block: prompts are being admitted against \
+                 the local cap alone, not the company authority. Fix: re-add the `enterprise` \
+                 block, or restart the daemon so the mode is switched off and charges booked \
+                 while it was on are tagged for mirroring. Rows booked while the block is absent \
+                 are never mirrored to the authority, so the company budget does not see that \
+                 spend"
+            ),
+        },
+        BlocklessConfig::Invalid => Finding {
+            id,
+            severity: Severity::Warn,
+            message: format!(
+                "config invalid; enterprise mode is recorded on in the ledger ({n} \
+                 installation(s)). The daemon denies prompts while the config is invalid. Fix \
+                 the config; if the `enterprise` block was removed, re-add it, or restart the \
+                 daemon once the config is valid so the mode is switched off and charges are \
+                 tagged"
+            ),
+        },
+        BlocklessConfig::Absent => Finding {
+            id,
+            severity: Severity::Warn,
+            message: format!(
+                "shared-budget.json is absent, so the shared budget is not configured and \
+                 prompts are not gated by it; enterprise mode is still recorded on in the ledger \
+                 ({n} installation(s)) until the daemon restarts, which switches it off and tags \
+                 charges. If the file was removed by mistake, restore it with its `enterprise` \
+                 block"
+            ),
+        },
     })
 }
 
@@ -339,30 +389,40 @@ fn enterprise_runtime_findings(e: &libra_governor_protocol::EnterpriseStatus) ->
     });
     let oldest = e.mirror_backlog_oldest_age_secs;
     let backlog_old = oldest.is_some_and(|a| a > shared_budget_view::BACKLOG_WARN_AGE_SECS);
-    findings.push(if backlog_old || e.unresolved_reserves > 0 {
-        Finding {
-            id: "enterprise_backlog",
-            severity: Severity::Warn,
-            message: format!(
-                "{} settlement/release/charge op(s) (oldest {}s) and {} in-doubt reserve(s) are \
-                 still owed to the authority; the reconciler retries them, so check the \
-                 connector and the breaker",
-                e.mirror_backlog,
-                oldest.unwrap_or(0),
-                e.unresolved_reserves
-            ),
-        }
-    } else {
-        Finding {
-            id: "enterprise_backlog",
-            severity: Severity::Ok,
-            message: format!(
-                "{} mirror op(s) waiting, none older than {}s",
-                e.mirror_backlog,
-                shared_budget_view::BACKLOG_WARN_AGE_SECS
-            ),
-        }
-    });
+    findings.push(
+        if backlog_old || e.mirror_backlog_unjournalled > 0 || e.unresolved_reserves > 0 {
+            Finding {
+                id: "enterprise_backlog",
+                severity: Severity::Warn,
+                message: format!(
+                    "{} settlement/release/charge op(s) (oldest journalled {}s; {} not yet \
+                     journalled, age unknown) and {} in-doubt reserve(s) are still owed to the \
+                     authority; the reconciler retries them, so check the connector and the \
+                     breaker",
+                    e.mirror_backlog,
+                    oldest.unwrap_or(0),
+                    e.mirror_backlog_unjournalled,
+                    e.unresolved_reserves
+                ),
+            }
+        } else if e.mirror_backlog == 0 {
+            Finding {
+                id: "enterprise_backlog",
+                severity: Severity::Ok,
+                message: "no mirror op or in-doubt reserve is owed to the authority".to_string(),
+            }
+        } else {
+            Finding {
+                id: "enterprise_backlog",
+                severity: Severity::Ok,
+                message: format!(
+                    "{} mirror op(s) waiting, all journalled, none older than {}s",
+                    e.mirror_backlog,
+                    shared_budget_view::BACKLOG_WARN_AGE_SECS
+                ),
+            }
+        },
+    );
     findings.push(if e.rejected_ops > 0 {
         Finding {
             id: "enterprise_rejected",
@@ -2328,6 +2388,69 @@ mod tests {
         .unwrap();
         assert!(enterprise_mode_finding_for_host(Some(dir.path())).is_none());
         assert!(enterprise_mode_finding_for_host(None).is_none());
+    }
+
+    fn mode_on_with_config(config: Option<&str>) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        if let Some(config) = config {
+            std::fs::write(dir.path().join("shared-budget.json"), config).unwrap();
+        }
+        ledger_with_mode(dir.path(), true);
+        dir
+    }
+
+    #[test]
+    fn mode_left_on_is_an_error_only_for_a_valid_config_and_a_warning_otherwise() {
+        let valid = mode_on_with_config(Some(
+            r#"{"schema_version":1,"monthly_cap_usd_cents":50000,"time_zone":"UTC"}"#,
+        ));
+        let f = enterprise_mode_finding_for_host(Some(valid.path())).unwrap();
+        assert_eq!(f.severity, Severity::Error);
+        assert!(f.message.contains("local cap alone"), "{}", f.message);
+
+        let invalid = mode_on_with_config(Some("{not json"));
+        let f = enterprise_mode_finding_for_host(Some(invalid.path())).unwrap();
+        assert_eq!(
+            (f.id, f.severity),
+            ("enterprise_mode_orphaned", Severity::Warn)
+        );
+        assert!(f.message.contains("config invalid"), "{}", f.message);
+        assert!(f.message.contains("denies prompts"), "{}", f.message);
+        assert!(!f.message.contains("local cap alone"), "{}", f.message);
+
+        let absent = mode_on_with_config(None);
+        let f = enterprise_mode_finding_for_host(Some(absent.path())).unwrap();
+        assert_eq!(f.severity, Severity::Warn);
+        assert!(f.message.contains("absent"), "{}", f.message);
+        assert!(f.message.contains("not gated"), "{}", f.message);
+        assert!(!f.message.contains("local cap alone"), "{}", f.message);
+    }
+
+    #[test]
+    fn an_unopenable_ledger_is_not_checked_but_a_missing_one_is_silent() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(enterprise_mode_finding_for_host(Some(dir.path())).is_none());
+        std::fs::write(dir.path().join("ledger.sqlite3"), b"this is not a database").unwrap();
+        let f = enterprise_mode_finding_for_host(Some(dir.path())).expect("a warning");
+        assert_eq!(f.severity, Severity::Warn);
+        assert!(f.message.contains("not checked"), "{}", f.message);
+    }
+
+    #[test]
+    fn unjournalled_backlog_never_passes_as_young() {
+        let f = runtime_finding(
+            |e| {
+                e.mirror_backlog = 1;
+                e.mirror_backlog_unjournalled = 1;
+                e.mirror_backlog_oldest_age_secs = None;
+            },
+            "enterprise_backlog",
+        );
+        assert_eq!(f.severity, Severity::Warn);
+        assert!(f.message.contains("age unknown"), "{}", f.message);
+        let ok = runtime_finding(|e| e.mirror_backlog = 0, "enterprise_backlog");
+        assert_eq!(ok.severity, Severity::Ok);
+        assert!(!ok.message.contains("900"), "{}", ok.message);
     }
 
     #[test]
