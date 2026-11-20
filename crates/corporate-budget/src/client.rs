@@ -2,7 +2,12 @@
 //! (contract sections 1, 4 and 5; HORO-2570 P4).
 //!
 //! This is the **only** caller of [`oneshot_runner::run_one_shot`] with a
-//! corporate registration. Before every spawn it re-validates the
+//! corporate registration. Trust rests on the registration being loaded
+//! from the authentic approval store (the approval digests inside it are
+//! compared with disk, not independently attested), and on the connector
+//! directory not being writable by the Libra principal or other users:
+//! the executable is digested by path and then executed by path, so a
+//! writable path leaves a swap window between the two. Before every spawn it re-validates the
 //! registration and re-measures the approved identity from disk
 //! ([`identity::verify_identity`]), caps the deadline at
 //! [`MAX_TIMEOUT`], then decodes the single response frame and verifies it
@@ -318,9 +323,14 @@ impl Client {
         }
     }
 
+    /// `verify` is the op-specific check on a decoded success frame (grant
+    /// completeness, capability gate). It runs before the breaker records
+    /// the outcome so that a binding failure which section 5 says opens
+    /// the circuit (a partial grant, a capability-gate failure) does.
     fn exchange<R: DeserializeOwned>(
         &mut self,
         body: RequestBody,
+        verify: impl FnOnce(&Registration, &Frame<R>) -> Result<(), BindingError>,
     ) -> Result<Box<Frame<R>>, CallError> {
         let op = op_of(&body);
         let request_id = request_id_of(&body);
@@ -339,7 +349,12 @@ impl Client {
             .check(Instant::now())
             .map_err(|retry_in| CallError::CircuitOpen { retry_in })?;
 
-        let outcome = self.spawn_and_decode::<R>(&request, op, request_id.as_deref());
+        let outcome = self
+            .spawn_and_decode::<R>(&request, op, request_id.as_deref())
+            .and_then(|frame| {
+                verify(&self.registration, &frame).map_err(CallError::Binding)?;
+                Ok(frame)
+            });
         match &outcome {
             Err(error) if error.trips_breaker() => self.breaker.record_failure(Instant::now()),
             _ => self.breaker.record_success(),
@@ -349,13 +364,13 @@ impl Client {
 
     /// Approval-time capability probe: also applies the capability gate.
     pub fn describe(&mut self) -> Result<Box<Frame<DescribeResult>>, CallError> {
-        let frame = self.exchange::<DescribeResult>(RequestBody::Describe)?;
-        binding::verify_describe(&self.registration.binding, &frame).map_err(CallError::Binding)?;
-        Ok(frame)
+        self.exchange::<DescribeResult>(RequestBody::Describe, |registration, frame| {
+            binding::verify_describe(&registration.binding, frame)
+        })
     }
 
     pub fn balance(&mut self) -> Result<Box<Frame<BalanceResult>>, CallError> {
-        self.exchange(RequestBody::Balance)
+        self.exchange(RequestBody::Balance, |_, _| Ok(()))
     }
 
     /// A partial grant is a [`BindingError::PartialGrant`] failure.
@@ -371,9 +386,9 @@ impl Client {
             lease_secs: self.registration.binding.lease_secs,
             lane_ref: lane_ref.to_owned(),
         };
-        let frame = self.exchange::<ReserveResult>(body)?;
-        binding::verify_grant(&amount, &frame.result).map_err(CallError::Binding)?;
-        Ok(frame)
+        self.exchange::<ReserveResult>(body, |_, frame| {
+            binding::verify_grant(&amount, &frame.result)
+        })
     }
 
     pub fn settle(
@@ -384,20 +399,26 @@ impl Client {
         usage_known: bool,
         pricing_version: Id,
     ) -> Result<Box<Frame<SettleResult>>, CallError> {
-        self.exchange(RequestBody::Settle {
-            request_id: request_id.to_owned(),
-            seq,
-            actual,
-            basis: self.registration.binding.amount_basis.clone(),
-            usage_known,
-            pricing_version,
-        })
+        self.exchange(
+            RequestBody::Settle {
+                request_id: request_id.to_owned(),
+                seq,
+                actual,
+                basis: self.registration.binding.amount_basis.clone(),
+                usage_known,
+                pricing_version,
+            },
+            |_, _| Ok(()),
+        )
     }
 
     pub fn release(&mut self, request_id: &str) -> Result<Box<Frame<ReleaseResult>>, CallError> {
-        self.exchange(RequestBody::Release {
-            request_id: request_id.to_owned(),
-        })
+        self.exchange(
+            RequestBody::Release {
+                request_id: request_id.to_owned(),
+            },
+            |_, _| Ok(()),
+        )
     }
 
     pub fn charge(
@@ -407,19 +428,25 @@ impl Client {
         usage_known: bool,
         event_window_hint: Option<Id>,
     ) -> Result<Box<Frame<ChargeResult>>, CallError> {
-        self.exchange(RequestBody::Charge {
-            request_id: request_id.to_owned(),
-            amount,
-            basis: self.registration.binding.amount_basis.clone(),
-            usage_known,
-            event_window_hint,
-        })
+        self.exchange(
+            RequestBody::Charge {
+                request_id: request_id.to_owned(),
+                amount,
+                basis: self.registration.binding.amount_basis.clone(),
+                usage_known,
+                event_window_hint,
+            },
+            |_, _| Ok(()),
+        )
     }
 
     pub fn get(&mut self, request_id: &str) -> Result<Box<Frame<GetResult>>, CallError> {
-        self.exchange(RequestBody::Get {
-            request_id: request_id.to_owned(),
-        })
+        self.exchange(
+            RequestBody::Get {
+                request_id: request_id.to_owned(),
+            },
+            |_, _| Ok(()),
+        )
     }
 }
 
