@@ -272,3 +272,20 @@ fn the_loader_refuses_an_oversized_file() {
         Err(RegistrationError::FileTooLarge(_))
     ));
 }
+
+#[test]
+fn the_loader_refuses_a_symlinked_or_non_regular_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("real.txt");
+    write(dir.path(), "real.txt", &named("first", "pool-a", true));
+    let link = dir.path().join("link.json");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    assert!(matches!(
+        corporate_budget::registration::load_registration_file(&link),
+        Err(RegistrationError::FileRead(..))
+    ));
+    assert!(matches!(
+        corporate_budget::registration::load_registration_file(dir.path()),
+        Err(RegistrationError::FileRead(..))
+    ));
+}
