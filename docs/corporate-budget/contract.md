@@ -237,6 +237,15 @@ one `balance` for a new-turn renewal with a stale cache). A reconciler pass
 after a request makes at most one call; larger drains (up to 8 ops) run only on
 heartbeat, the explicit `Reconcile` request and daemon start.
 
+The heartbeat is a daemon tick, not request traffic: every 60 s (plus up to
+12.5% jitter) while an `enterprise` block is in force, it asks the accept loop
+for one `Reconcile`, so a connector spawn is serialised with `Admit` and never
+overlaps it. A pass that is paused (open circuit, unusable registration) or
+that only failed doubles the wait, up to 15 minutes, and resets on the next
+pass that makes headway. Each pass first sweeps expired local holds, then makes
+at most 8 calls, and reports in-doubt reserves, rejected ops and the owed
+backlog. Without the block no tick pass runs.
+
 ## 6. Lease and lapse
 
 Libra sends durations (`lease_secs`), never absolute deadlines, and tracks the
