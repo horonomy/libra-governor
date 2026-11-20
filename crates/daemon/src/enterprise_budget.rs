@@ -1068,8 +1068,7 @@ impl Budget {
     /// Whether no further call may start. A pass may always make its first
     /// call, so a tiny wall budget cannot starve the backlog.
     fn spent(&self, calls: usize) -> bool {
-        calls >= self.max_calls
-            || (calls > 0 && self.deadline.is_some_and(|d| Instant::now() >= d))
+        calls >= self.max_calls || (calls > 0 && self.deadline.is_some_and(|d| Instant::now() >= d))
     }
 }
 
@@ -1101,11 +1100,9 @@ fn reconcile_active(
     if budget.spent(report.calls) {
         return Ok(report);
     }
-    for item in ledger.enterprise_mirror_backlog(
-        &installation_id,
-        now,
-        budget.max_calls - report.calls,
-    )? {
+    for item in
+        ledger.enterprise_mirror_backlog(&installation_id, now, budget.max_calls - report.calls)?
+    {
         if budget.spent(report.calls)
             || report.paused.is_some()
             || !breaker_allows(active, &mut report)
