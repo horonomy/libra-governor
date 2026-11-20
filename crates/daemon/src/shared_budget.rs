@@ -4002,6 +4002,7 @@ pub fn status_with_gateway(
         input_bound_violations: 0,
         unrouted_sessions: 0,
         orphans_booked: 0,
+        enterprise: None,
     };
     {
         let t = rt.telemetry.lock().unwrap_or_else(|e| e.into_inner());
@@ -4026,6 +4027,7 @@ pub fn status_with_gateway(
         report.truncated_settles = gateway.truncated_settles;
         report.input_bound_violations = gateway.input_bound_violations;
     }
+    report.enterprise = enterprise_budget::status_view(ledger, rt)?;
     report.config = Some(SharedBudgetConfigView {
         monthly_cap_usd_cents: cfg.monthly_cap_usd_cents,
         time_zone: cfg.time_zone.as_str().to_string(),

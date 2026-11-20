@@ -20,8 +20,9 @@ use libra_governor_daemon::shared_budget_file::{
 };
 use libra_governor_domain::{format_local_rfc3339, IanaTimeZone};
 use libra_governor_protocol::{
-    Request, Response, SharedBudgetConfigDrift, SharedBudgetConfigState, SharedBudgetOutcome,
-    SharedBudgetRequest, SharedBudgetStatus, SoftLimitScope, SHARED_BUDGET_ENFORCEMENT_GATEWAY,
+    EnterpriseStatus, Request, Response, SharedBudgetConfigDrift, SharedBudgetConfigState,
+    SharedBudgetOutcome, SharedBudgetRequest, SharedBudgetStatus, SoftLimitScope,
+    SHARED_BUDGET_ENFORCEMENT_GATEWAY, SHARED_BUDGET_GUARANTEE_ENTERPRISE,
     SHARED_BUDGET_GUARANTEE_GATEWAY,
 };
 use serde_json::{json, Value};
@@ -65,6 +66,23 @@ pub const NOT_COVERED: [&str; 4] = [
      is down can also be missed. A forward clock or time-zone change opens the next month's \
      budget early",
 ];
+
+/// What an enterprise authority does not give (contract section 10), stated
+/// wherever the enterprise label is shown.
+pub const ENTERPRISE_NOT_COVERED: [&str; 5] = [
+    "no hard cap: in-turn overshoot in hooks mode is not stopped",
+    "spend by processes that bypass Libra hooks is not counted unless the authority's \
+     spent_other includes it",
+    "a same-user process can edit the config, the ledger or the connector, delete the \
+     enterprise block, or clone the state directory; digests catch connector drift only",
+    "responses are not cryptographically verified as coming from the authority",
+    "an orphan expiry stays over-counted at the hold amount until amended (the safe \
+     direction), and Libra cannot vouch for the authority's own accounting",
+];
+
+/// Backlog older than this is a doctor warning: the reconciler normally
+/// drains within a few retries.
+pub const BACKLOG_WARN_AGE_SECS: u64 = 900;
 
 /// The "does NOT cover" list of a report whose Codex route is enrolled
 /// (HORO-2285). The Codex route is gated at prompt admission and settled at
@@ -446,6 +464,10 @@ pub fn statusline_segment(status: &SharedBudgetStatus) -> Option<String> {
     if status.clock_anomaly {
         return Some("budget: clock anomaly".to_string());
     }
+    // The authority owns the balance: the local cap figure would mislead.
+    if let Some(enterprise) = &status.enterprise {
+        return Some(enterprise_segment(enterprise));
+    }
     let cap = status.config.as_ref()?.monthly_cap_usd_cents;
     let spent = committed(status);
     // Rounded up for any spend, so 0.4% never reads 0% and 99.9% never 99%.
@@ -473,6 +495,52 @@ pub fn statusline_segment(status: &SharedBudgetStatus) -> Option<String> {
         usd_short(cap),
         if warn { " WARN" } else { "" }
     ))
+}
+
+fn age_text(secs: u64) -> String {
+    match secs {
+        0..=59 => format!("{secs}s"),
+        60..=3599 => format!("{}m", secs / 60),
+        _ => format!("{}h", secs / 3600),
+    }
+}
+
+/// `budget company $450.25 left (42s)`, with ` (stale 12m)`, a breaker or
+/// backlog note and ` WARN` when the figure cannot be trusted as current.
+/// Fixed fields only: nothing the connector sent is echoed.
+fn enterprise_segment(e: &EnterpriseStatus) -> String {
+    if e.connector_state != "ready" {
+        return "budget company: registration unusable WARN".to_string();
+    }
+    let mut warn = e.breaker_open || e.freshness != "fresh" || e.rejected_ops > 0;
+    let figure = match (&e.balance, e.freshness.as_str()) {
+        (Some(b), "stale") => format!(
+            "budget company {} left (stale {})",
+            usd(b.remaining),
+            age_text(b.age_secs)
+        ),
+        (Some(b), _) => format!(
+            "budget company {} left ({})",
+            usd(b.remaining),
+            age_text(b.age_secs)
+        ),
+        (None, _) => "budget company: unavailable".to_string(),
+    };
+    let mut out = figure;
+    if e.breaker_open {
+        out.push_str(" · breaker open");
+    }
+    let owed = e.mirror_backlog.saturating_add(e.unresolved_reserves);
+    if owed > 0 {
+        out.push_str(&format!(" · backlog {owed}"));
+        warn |= e
+            .mirror_backlog_oldest_age_secs
+            .is_some_and(|a| a > BACKLOG_WARN_AGE_SECS);
+    }
+    if warn {
+        out.push_str(" WARN");
+    }
+    out
 }
 
 /// The segment for the legacy statusline line, or `None` (printing
@@ -662,6 +730,9 @@ fn render_reported(out: &mut String, s: &SharedBudgetStatus, not_covered: &[&str
         None => out.push_str("Remaining: unknown\n"),
     }
 
+    if let Some(e) = &s.enterprise {
+        render_enterprise(out, e);
+    }
     if gateway {
         out.push_str(&format!(
             "Gateway: {} request(s) in flight; {} truncated settle(s), {} input-bound \
@@ -747,6 +818,62 @@ fn render_reported(out: &mut String, s: &SharedBudgetStatus, not_covered: &[&str
     out.push_str("Does NOT cover:\n");
     for item in not_covered {
         out.push_str(&format!("  - {item}\n"));
+    }
+}
+
+fn render_enterprise(out: &mut String, e: &EnterpriseStatus) {
+    out.push_str(&format!(
+        "Enterprise authority (ADR-0027)\n  Guarantee: {SHARED_BUDGET_GUARANTEE_ENTERPRISE}\n  \
+         Registration: {}   Connector: {}\n",
+        one_line(&e.registration_id),
+        match (&e.connector_detail, e.connector_state.as_str()) {
+            (Some(why), _) => format!("UNUSABLE ({}); prompt admission denies", one_line(why)),
+            (None, state) => one_line(state),
+        }
+    ));
+    match &e.balance {
+        Some(b) => out.push_str(&format!(
+            "  Company remaining (the authority's figure): {} of limit {}; settled {}, held {}, \
+             other {}; window {}, as of {}; answer age {} ({})\n",
+            usd(b.remaining),
+            usd(b.limit),
+            usd(b.spent_settled),
+            usd(b.held_active),
+            usd(b.spent_other),
+            one_line(&b.window_id),
+            one_line(&b.as_of),
+            age_text(b.age_secs),
+            e.freshness.to_uppercase()
+        )),
+        None => out.push_str(
+            "  Company remaining: unavailable (no authority answer cached since the daemon \
+             started)\n",
+        ),
+    }
+    out.push_str(&format!(
+        "  Breaker: {} ({} consecutive failure(s))\n",
+        if e.breaker_open { "OPEN" } else { "closed" },
+        e.consecutive_failures
+    ));
+    out.push_str(&format!(
+        "  Owed to the authority: {} mirror op(s){}, {} in-doubt reserve(s), {} rejected op(s); \
+         orphan expiries: {}{}\n",
+        e.mirror_backlog,
+        e.mirror_backlog_oldest_age_secs
+            .map(|a| format!(" (oldest {})", age_text(a)))
+            .unwrap_or_default(),
+        e.unresolved_reserves,
+        e.rejected_ops,
+        e.orphan_expiries.count,
+        if e.orphan_expiries.count > 0 {
+            format!(" holding {}", usd_u(e.orphan_expiries.amount))
+        } else {
+            String::new()
+        }
+    ));
+    out.push_str("  Enterprise limits:\n");
+    for item in ENTERPRISE_NOT_COVERED {
+        out.push_str(&format!("    - {item}\n"));
     }
 }
 
@@ -871,6 +998,12 @@ pub fn render_json(posture: &Posture, state_dir: Option<&Path>) -> Value {
             v["flagged_settlements"] = Value::Object(flagged);
             v["clock_anomaly"] = json!(s.clock_anomaly);
             v["future_pool_detected"] = json!(s.future_pool_detected);
+            // Only under an enterprise block, so a local report is unchanged.
+            if let Some(e) = &s.enterprise {
+                let mut object = json!(e);
+                object["not_covered"] = json!(ENTERPRISE_NOT_COVERED);
+                v["enterprise"] = object;
+            }
             // Only in gateway mode, so a hooks-mode report is unchanged.
             if gateway {
                 v["enforcement"] = json!(s.enforcement);
@@ -980,6 +1113,46 @@ pub(crate) mod fixtures {
             input_bound_violations: 0,
             unrouted_sessions: 0,
             orphans_booked: 0,
+            enterprise: None,
+        }
+    }
+
+    /// A ready enterprise block with a fresh authority answer.
+    pub(crate) fn sample_enterprise() -> libra_governor_protocol::EnterpriseStatus {
+        use libra_governor_protocol::{
+            EnterpriseBalanceView, EnterpriseOrphanView, EnterpriseStatus,
+            SHARED_BUDGET_GUARANTEE_ENTERPRISE,
+        };
+        EnterpriseStatus {
+            guarantee: SHARED_BUDGET_GUARANTEE_ENTERPRISE.into(),
+            registration_id: "acme-ai-budget".into(),
+            connector_state: "ready".into(),
+            connector_detail: None,
+            installation_id: Some("0b0d3a52-6a63-4c2e-9d34-0e8f5d3a1a11".into()),
+            breaker_open: false,
+            consecutive_failures: 0,
+            freshness: "fresh".into(),
+            max_staleness_secs: Some(300),
+            balance: Some(EnterpriseBalanceView {
+                window_id: "2026-11".into(),
+                limit: 50_000,
+                spent_settled: 4_975,
+                held_active: 0,
+                spent_other: 0,
+                remaining: 45_025,
+                version: 7,
+                as_of: "2026-11-21T10:00:00Z".into(),
+                age_secs: 42,
+            }),
+            unresolved_reserves: 0,
+            mirror_backlog: 0,
+            mirror_backlog_oldest_age_secs: None,
+            rejected_ops: 0,
+            orphan_expiries: EnterpriseOrphanView {
+                count: 0,
+                oldest_age_secs: None,
+                amount: 0,
+            },
         }
     }
 }
@@ -1407,5 +1580,132 @@ mod tests {
         assert_eq!(v["period"]["label"], "monthly-2026-10");
         assert_eq!(v["amounts_usd_cents"]["remaining"], 48_770);
         assert_eq!(v["executors"][2]["kind"], "unattributed");
+    }
+
+    fn enterprise_status() -> SharedBudgetStatus {
+        let mut s = status();
+        s.enterprise = Some(fixtures::sample_enterprise());
+        s
+    }
+
+    #[test]
+    fn json_has_no_enterprise_object_without_a_block() {
+        let v = render_json(&Posture::Reported(Box::new(status())), None);
+        assert!(v.get("enterprise").is_none());
+        assert_eq!(v["guarantee"], GUARANTEE_LABEL);
+        let wire = serde_json::to_value(status()).unwrap();
+        assert!(wire.get("enterprise").is_none());
+    }
+
+    #[test]
+    fn json_carries_the_enterprise_object_label_and_limits() {
+        let v = render_json(&Posture::Reported(Box::new(enterprise_status())), None);
+        let e = &v["enterprise"];
+        assert_eq!(
+            e["guarantee"],
+            "admission-bounded-cooperative-authority-reserved"
+        );
+        assert_eq!(e["freshness"], "fresh");
+        assert_eq!(e["balance"]["remaining"], 45_025);
+        assert_eq!(e["balance"]["age_secs"], 42);
+        assert_eq!(e["breaker_open"], false);
+        assert_eq!(e["not_covered"].as_array().unwrap().len(), 5);
+        // Existing fields keep their bytes.
+        assert_eq!(v["guarantee"], GUARANTEE_LABEL);
+        assert_eq!(v["amounts_usd_cents"]["remaining"], 48_770);
+    }
+
+    #[test]
+    fn human_report_names_the_label_and_limits_only_with_a_block() {
+        let plain = render_human(&Posture::Reported(Box::new(status())), None);
+        assert!(!plain.contains("Enterprise"), "{plain}");
+        let text = render_human(&Posture::Reported(Box::new(enterprise_status())), None);
+        assert!(
+            text.contains("admission-bounded-cooperative-authority-reserved"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Company remaining (the authority's figure): $450.25"),
+            "{text}"
+        );
+        assert!(text.contains("no hard cap"), "{text}");
+    }
+
+    fn segment(edit: impl FnOnce(&mut libra_governor_protocol::EnterpriseStatus)) -> String {
+        let mut s = enterprise_status();
+        edit(s.enterprise.as_mut().unwrap());
+        statusline_segment(&s).unwrap()
+    }
+
+    #[test]
+    fn the_enterprise_segment_shows_the_authority_figure_and_age() {
+        assert_eq!(segment(|_| {}), "budget company $450.25 left (42s)");
+    }
+
+    #[test]
+    fn the_enterprise_segment_flags_stale_unavailable_breaker_and_backlog() {
+        assert_eq!(
+            segment(|e| {
+                e.freshness = "stale".into();
+                e.balance.as_mut().unwrap().age_secs = 720;
+            }),
+            "budget company $450.25 left (stale 12m) WARN"
+        );
+        assert_eq!(
+            segment(|e| {
+                e.freshness = "unavailable".into();
+                e.balance = None;
+            }),
+            "budget company: unavailable WARN"
+        );
+        assert_eq!(
+            segment(|e| e.breaker_open = true),
+            "budget company $450.25 left (42s) · breaker open WARN"
+        );
+        assert_eq!(
+            segment(|e| {
+                e.mirror_backlog = 3;
+                e.mirror_backlog_oldest_age_secs = Some(10);
+            }),
+            "budget company $450.25 left (42s) · backlog 3"
+        );
+        assert!(segment(|e| {
+            e.mirror_backlog = 3;
+            e.mirror_backlog_oldest_age_secs = Some(BACKLOG_WARN_AGE_SECS + 1);
+        })
+        .ends_with(" · backlog 3 WARN"));
+        assert_eq!(
+            segment(|e| e.connector_state = "unusable".into()),
+            "budget company: registration unusable WARN"
+        );
+    }
+
+    #[test]
+    fn the_enterprise_segment_stays_compact_at_its_widest() {
+        let widest = segment(|e| {
+            e.breaker_open = true;
+            e.freshness = "stale".into();
+            e.mirror_backlog = 99_999;
+            e.balance.as_mut().unwrap().remaining = -99_999_999;
+            e.balance.as_mut().unwrap().age_secs = 99 * 3600;
+        });
+        assert!(widest.chars().count() <= 80, "{widest}");
+    }
+
+    #[test]
+    fn hostile_connector_text_never_reaches_the_segment_and_is_flattened_in_the_report() {
+        let hostile = "\u{1b}[31mEVIL\u{7}\n".to_string() + &"x".repeat(500);
+        let mut s = enterprise_status();
+        let e = s.enterprise.as_mut().unwrap();
+        e.registration_id = hostile.clone();
+        e.connector_detail = Some(hostile.clone());
+        e.balance.as_mut().unwrap().window_id = hostile.clone();
+        e.balance.as_mut().unwrap().as_of = hostile;
+        assert!(!statusline_segment(&s).unwrap().contains("EVIL"));
+        let text = render_human(&Posture::Reported(Box::new(s)), None);
+        for line in text.lines() {
+            assert!(!line.chars().any(|c| c.is_control()), "{line:?}");
+            assert!(line.chars().count() < 600, "unbounded line: {}", line.len());
+        }
     }
 }
