@@ -1217,12 +1217,20 @@ impl Serving {
         let thread = std::thread::spawn(move || {
             libra_governor_daemon::serve_with_tick(listener, &config, tick).unwrap();
         });
-        Self {
+        let serving = Self {
             rt,
             socket,
             log,
             thread,
-        }
+        };
+        // The socket accepts connections before `serve` has run its start-up
+        // recovery and drain. A reply means the accept loop is running; without
+        // it that drain can mirror, or release, work the test is creating.
+        serving.roundtrip(
+            libra_governor_protocol::PROTOCOL_VERSION,
+            libra_governor_protocol::Request::Status,
+        );
+        serving
     }
 
     fn roundtrip(&self, protocol_version: u32, request: libra_governor_protocol::Request) {
