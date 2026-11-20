@@ -1,350 +1,323 @@
 # Enterprise shared budget: operator guide
 
-Status: operator guide for v0.0.5 (HORO-2570,
-[ADR-0027](../adr/0027-enterprise-budget-authority.md)). Guarantee label:
-`admission-bounded-cooperative-authority-reserved`. No hard-cap claim.
+Guarantee label: `admission-bounded-cooperative-authority-reserved`. Not a hard
+cap. Design: [ADR-0027](../adr/0027-enterprise-budget-authority.md). Wire
+format, retry rules, lease rules and failure table:
+[contract.md](contract.md) (this guide links to it and does not repeat it).
+Claim-by-claim status: [ACCEPTANCE-ENTERPRISE.md](../acceptance/ACCEPTANCE-ENTERPRISE.md).
 
-**Read this first: what exists today.** This guide is written ahead of the
-code. At the time of writing only the design is on `main`: ADR-0027, the
-[wire contract](contract.md) and the JSON Schemas. The runnable sample
-connector is in an open PR (#343, branch
-`v0.0.5/HORO-2570/feat/sample_connector_service`, path
-`examples/corporate-budget-connector/`); it is **not on `main` yet**. The
-`enterprise` block, the `corporate-budget` command, and every enterprise line
-in `shared-budget status`, `--json`, the statusline and `doctor` are
-**specified here and land in later slices (P3 to P9)**. Nothing in this guide
-may be read as saying those surfaces exist today. Each section marks what is
-specified and not yet built. The slice-by-slice status is in
-[`docs/acceptance/ACCEPTANCE-ENTERPRISE.md`](../acceptance/ACCEPTANCE-ENTERPRISE.md).
+**Verification status.** This guide was checked against the code at
+`a36196d` (integration branch `v0.0.5/HORO-2570/feat/enterprise_integration`)
+by reading it. No end-to-end run, no golden journey and no integration test run
+at `a36196d` exists yet; see the acceptance matrix for what was executed and at
+which head. Treat the behaviour below as implemented and unit-tested, not as
+release-proven.
 
-## 1. The model in one page
+**What you need.** Your own budget authority service and a connector program
+for it (a one-shot executable that speaks the contract over stdio). Libra ships
+the contract and JSON Schemas (`schemas/corporate-budget/0.1/`), not a connector
+for any real service. A runnable sample connector is a separate PR (#343) and
+is not part of this tree.
 
-A company wants one shared budget, for example USD 500 a month, spent by many
-developers across many machines. A local cap (ADR-0026) cannot do that: each
-installation only sees its own ledger. So in enterprise mode:
+## 1. How it works, in four lines
 
-- The company's **budget authority** (a service you own) is the only owner of
-  the pool balance: `limit`, `spent_settled`, `held_active`, `spent_other`,
-  `remaining`.
-- Every Libra installation is one client. Before a Claude Code turn starts,
-  Libra asks the authority to **reserve** a hold. The authority grants only if
-  enough remains, atomically across all installations. If it denies or cannot
-  be reached, the prompt is denied.
-- After the turn, Libra mirrors what was actually spent (**settle**, **charge**,
-  **release**) to the authority through a durable journal, at least once, applied
-  exactly once by idempotent request id.
-- Libra never computes company "remaining" itself. It shows the authority's
-  figure with its age.
+- The authority owns the pool balance. Libra never computes the company
+  remaining and never falls back to the local cap alone or to unlimited while
+  the `enterprise` block is present.
+- Before a Claude Code turn starts, the daemon journals a `reserve` and asks
+  the authority synchronously. No grant, no turn.
+- Settle, release and post-hoc charge are mirrored from a durable journal, at
+  least once, applied once by request id.
+- Libra's `monthly_cap_usd_cents` stays required and keeps acting as a
+  per-installation ceiling (`cap_exhausted`, denied locally without asking the
+  authority). It is not your share of the company pool.
 
-Libra talks to the authority only through a **private connector** that you
-build and approve. Libra does not ship a connector for your service.
+## 2. Files and places
 
-## 2. What you build, what Libra provides
+All under the state directory (`$LIBRA_GOVERNOR_STATE_DIR`, else
+`$XDG_STATE_HOME/libra-governor`, else `~/.local/state/libra-governor`).
 
-| You build and operate | Libra provides |
-|---|---|
-| The **budget authority service**: owns the pool, authenticates callers, binds callers to a pool and principal, makes `reserve` atomic, implements idempotency, lapse and request-id fencing (contract section 7). | The `libra.corporate-budget/0.1` [wire contract](contract.md) and [schemas](../../schemas/corporate-budget/0.1/). |
-| The **private connector**: a one-shot executable, one JSON request on stdin, one JSON response on stdout, exit 0. It translates the seven ops (`describe`, `balance`, `reserve`, `settle`, `release`, `charge`, `get`) to your service's API. | A launcher that spawns the **exact approved** connector per call, with a cleared environment, a hard timeout and size caps (the one-shot runner shared with quota observation). |
-| The connector's **credential and network path** (TLS, proxies, secret store). The credential stays in the connector's own store; Libra passes none. | Approval by digest, re-measured before every call; admission, the durable journal, the reconciler, the cached balance and the fail-closed rules. |
-| **Authorization policy**: who may draw on the pool. | The installation ceiling (a stricter per-installation cap), the local hold arithmetic, and the existing Claude Code hooks and pricing. |
-| **Window and reset semantics** (calendar month, time zone, rolling). | Display of the authority's window. Libra never derives the company window. |
+| Path | Mode | What |
+|---|---|---|
+| `shared-budget.json` | 0600 expected (looser is noted, not refused) | Holds the `enterprise` block |
+| `corporate-budget/` | 0700 | Enterprise home |
+| `corporate-budget/registrations/<id>.json` | 0600 | One registration per file; `<id>` is 1..=128 of `[A-Za-z0-9._-]`, not starting with `.` |
+| `corporate-budget/installation_id` | 0600 | Random UUID, created by `register`, or by the first admission |
+| `corporate-budget/lane_key` | 0600 | HMAC key behind the `lane_ref` the authority sees; created by the first admission; the daemon refuses it (`lane_key_permissions`) if group- or world-readable |
 
-A service that can only report a balance (no atomic `reserve`) cannot be the
-admission source. That belongs to read-only quota observation, which observes
-and never enforces. There is no gauge-based enforcement in v0.0.5.
+Symlinks in place of the home or registrations directory are refused
+(`path_is_symlink`). Do not copy or restore a state directory onto a second
+host: both would share one `installation_id`. Run section 7 on the copy.
 
-The sample at `examples/corporate-budget-connector/` (PR #343, not on `main`
-yet) is a **test double plus reference connector**, not a template for a
-production credential flow: Python 3 standard library, loopback HTTP only, a
-fictional bearer token read from a 0600 file, and a fake authority service with
-a USD 500 pool. It shows the shape of a connector and exercises the contract; it
-is not a budget system. Its `README.md` documents its install and fault
-injection.
+## 3. End-to-end flow
 
-## 3. Walkthrough: install, configure, approve, verify, rollback
+### 3.1 Register
 
-Steps marked **(specified, lands in P9)** use the `corporate-budget` operator
-command, which is not built yet. Their subcommand names are fixed by the design;
-exact arguments are fixed by slice P9 and are deliberately not invented here.
+The CLI writes a registration (enabled, unapproved). It does not run the
+connector.
 
-### 3.1 Install the connector
+```bash
+libra-governor corporate-budget register \
+  --registration-id acme-ai-budget \
+  --connector-id acme-budget --connector-version 1.0.0 \
+  --executable /opt/acme/bin/budget-connector \
+  --arg --config --arg /opt/acme/etc/connector.json \
+  --runtime-file /opt/acme/etc/connector.json \
+  --authority-id acme-budget-service \
+  --pool-fingerprint acme-corp --pool-alias ai-budget \
+  --amount-basis libra-list-price-equivalent-usd \
+  --endpoint-owner "Acme platform team" \
+  --consented-by "Jane Doe, CFO delegate" \
+  --consent-reference "CHG-1234 2026-11-20"
+```
 
-1. Place the connector executable (or interpreter plus script) and its config in
-   a stable, owner-only directory outside any repository, for example
-   `/opt/<company>/libra-connector/` or `~/.local/libra-connector/`.
-2. Give the connector its own credential in its own store, mode 0600. Libra
-   never reads it and passes no credential or secret to the connector; the only
-   environment is `LANG=C.UTF-8` and `LC_ALL=C.UTF-8`, working directory `/`.
-3. Use **absolute paths** everywhere. There is no `PATH` or workspace lookup.
-   A script connector registers the absolute interpreter as the executable and
-   the script and config as fixed `args`.
+Optional: `--max-staleness-secs` (default 300, range 1..=3600), `--lease-secs`
+(default 7200, range 3600..=2678400), `--timeout-ms` (default 1500, range
+100..=1500). `--arg` and `--runtime-file` repeat; `--runtime-file` paths are
+digested at approval, so list every file the connector reads that you want
+drift-checked. Fixed by the CLI: unit `usd_cents`, environment
+`LANG=C.UTF-8 LC_ALL=C.UTF-8`, transport `oneshot_stdio`. The executable path
+must be absolute. Only one enabled registration per pool is allowed
+(`registration_conflict`), and an existing id is never overwritten
+(`registration_exists`). Output: `registered <id> (unapproved); next: ...`.
 
-With the sample (once PR #343 is on `main`): copy `connector.py` and your
-`connector.json`, start the fake service with
-`python3 fake_budget_service.py --state-file ./budget-state.json --token-file ./token`,
-and follow the sample `README.md`.
+### 3.2 Approve (two steps by design)
 
-### 3.2 Register (specified, lands in P9)
+```bash
+libra-governor corporate-budget approve acme-ai-budget
+# prints the measurement and "measurement fingerprint: <hex>", writes nothing, exit 3
+libra-governor corporate-budget approve acme-ai-budget --yes --expect <fingerprint>
+```
 
-Author a registration from `registration.template.json` in the sample (or write
-one against `schemas/corporate-budget/0.1/registration.schema.json`). The
-fields that matter to an operator:
+`approve` measures the executable, manifest and launch-tuple digests and every
+runtime file itself (a digest is never taken from a flag), runs one `describe`
+against the connector, and prints: connector id/version, executable path (with
+its canonical path if a symlink is involved), argv, the three digests, the
+fingerprint, the binding it would bind, the capability gate result
+(`reserve settle release charge get` must all be true and the registration's
+`amount_basis` must be among the accepted bases), accepted bases, max hold and
+the authority's scope. Read the executable path and digests; this is the
+consent step. `--yes` without a matching `--expect` writes nothing. If the
+connector changed between preview and confirmation you get
+`identity_changed_since_preview` or `identity_changed_during_approval`; run it
+again from the preview. The connector is refused (`executable_untrusted`) if the
+executable or a runtime file is not a regular file, is setuid/setgid,
+world-writable, or sits under a world-writable non-sticky directory.
 
-| Field | Rule |
-|---|---|
-| `binding.authority_id`, `binding.pool` (`account_fingerprint`, `pool_alias`) | What every response must match. A mismatch is `wrong_pool` and fails closed. |
-| `binding.unit` | `usd_cents` only. |
-| `binding.amount_basis` | The settle basis label, for example `libra-list-price-equivalent-usd`. Libra books list-price-equivalent USD, **not** your invoice. See section 8. |
-| `binding.max_staleness_secs` | `1..=3600`. How old the cached balance may be before it shows as stale. |
-| `binding.lease_secs` | `3600..=2678400`. After this long with no settle or release the authority lapses the hold into a provisional charge at the full amount. |
-| `timeout_ms` | `100..=1500`. |
-| `trust_mode`, `capability` | Fixed `budget_authority`, `corporate_budget_authority`. |
+Check the result without running the connector: `corporate-budget show <id>`
+reports `identity: ok` or `drift: ...` and `trust: ok` or `untrusted: ...`.
+To exercise the authority: `corporate-budget test <id> [--json]` sends one
+`describe` and one `balance` and prints the figures. It never sends `reserve`,
+`settle`, `release` or `charge`.
 
-Registrations live in `<state_dir>/corporate-budget/registrations/`, separate
-from quota observation's. Each loader rejects the other's files.
+### 3.3 Turn the block on
 
-### 3.3 Approve (specified, lands in P9)
-
-`corporate-budget approve` measures the connector executable sha256, the
-manifest sha256 (the registration without its `approval` block, so any change
-to the binding forces reapproval), the launch-tuple sha256 and the digests of
-the runtime files (for a script connector, the script and config). It calls
-`describe` and refuses the registration unless the authority reports **all** of
-`reserve`, `settle`, `release`, `charge` and `get` as supported. The digests
-are re-measured before **every** invocation; any drift fails closed until you
-approve again.
-
-### 3.4 Configure `shared-budget.json` (specified, lands in P6)
-
-Add an `enterprise` block that holds only a reference to the approved
-registration. The file keeps `schema_version: 1`.
+The CLI has no command that edits `shared-budget.json`. Add the block by hand;
+the daemon re-reads the file on every request, so no restart is needed:
 
 ```json
 {
   "schema_version": 1,
-  "monthly_cap_usd_cents": 200000,
-  "time_zone": "America/New_York",
-  "turn_hold_usd_cents": 1000,
+  "monthly_cap_usd_cents": 50000,
+  "time_zone": "UTC",
   "enterprise": { "registration_id": "acme-ai-budget" }
 }
 ```
 
-- The `enterprise` block carries nothing but `registration_id`. The pool,
-  authority, unit, staleness and lease are in the approved registration.
-- `monthly_cap_usd_cents` and `time_zone` stay **required**. In enterprise mode
-  the cap is an **installation safety ceiling**: the most this one installation
-  should ever spend in a month. It is ANDed with the authority: it can only deny
-  more, never grant. It is not a share or copy of the company allowance and is
-  never derived from authority data. Do **not** set it to the company limit; that
-  reads as a per-machine copy of the allowance. If you want no extra constraint,
-  choose a high value. When the ceiling denies, the detail is `local_ceiling` and
-  the authority is not contacted.
-- `enterprise` together with `enforcement: "gateway"` is `config_invalid` in
-  v0.0.5.
-- `enterprise` together with the Codex marker: Codex lanes stay ungated and
-  `doctor` raises an Error (section 9).
-- The file rejects unknown fields. An older or rolled-back daemon that reads a
-  file with an `enterprise` block reports `config_invalid` and denies; it never
-  runs unlimited.
+The block holds only `registration_id` (unknown fields are rejected). It cannot
+be combined with `"enforcement": "gateway"`; that makes the file invalid and
+every prompt is denied `config_invalid`. Then start (or keep) the daemon,
+`libra-governor daemon run`, and run `libra-governor doctor`.
 
-With no `enterprise` block, behaviour, wire bytes and ledger effects are the
-unchanged local path.
+Name note: `corporate-budget enable` and `disable` flip the **registration's**
+`enabled` flag, not the `enterprise` block. Both clear the approval (the
+manifest digest covers `enabled`), so run `approve` again after `enable`.
 
-### 3.5 Verify (specified, lands in P9 and P8)
+### 3.4 Run
 
-- `corporate-budget verify` calls `describe` and `balance` only. It never
-  reserves, so it spends nothing and is safe to run at any time.
-- `corporate-budget inspect` reads the registration, approval and journal
-  state without calling the connector.
-- `libra-governor shared-budget status` and `doctor` report the connector state
-  and the cached authority figures (section 4). They never spawn the connector.
-- Then run one real prompt from Claude Code and confirm the authority recorded a
-  grant and, after the turn, the settle.
+Each prompt on any installation of the pool is admitted only after the
+authority granted a hold. A new turn on an existing lane reuses its hold only
+while the hold's reserve was acknowledged under this installation id, the local
+lease (`lease_secs`, counted on a monotonic clock from before the send) has not
+elapsed, and a fresh cached balance covers the turn hold (else one `balance`
+call). Otherwise it reserves again with a new request id. A daemon restart
+counts every lease as elapsed. `PreToolUse` admits only a lane that holds an
+acknowledged hold; there is no local-only admit.
 
-### 3.6 Upgrade and rollback without rebuilding Core
+Background work: every 60 s (up to 12.5% jitter) while the block is in force the
+daemon asks itself for a reconcile pass of at most 2 connector calls, starting
+no new call after 3 s. A pass that stalls (open breaker, unusable registration,
+or only failures) doubles the wait, up to 15 minutes; a pass with headway resets
+it. The daemon also drains up to 8 ops at start, and runs one bounded
+reconcile call after each settle, charge or tail request. The circuit breaker
+is shared with admission: after a failure no connector is spawned for 30 s,
+doubling per consecutive failure up to 15 minutes, then one probe call.
 
-The connector is a separate artifact. Core only measures its digests, so
-changing the connector never requires rebuilding or replacing the Libra binary.
+### 3.5 Observe
 
-**Upgrade** (specified; the approval step is P9):
+```bash
+libra-governor shared-budget status          # human
+libra-governor shared-budget status --json   # .enterprise object
+libra-governor doctor [--json]
+```
 
-1. Install the new connector files beside the old ones. Do not overwrite.
-2. Register the new revision and approve it (new digests).
-3. Until you approve, calls against the changed files are refused (digest
-   drift, `config_invalid`) and prompts are denied. That is the fail-closed
-   behaviour, not an outage of Libra.
+None of these spawns the connector; they read the ledger and daemon memory.
+Under the block the local cap, settled, held and remaining figures are this
+host's bookkeeping, not the company balance; the "Enterprise authority" section
+shows the authority's figure, its window, `as_of`, answer age and freshness.
 
-**Rollback:**
+`enterprise` JSON fields: `guarantee`, `registration_id`, `connector_state`
+(`ready`, `unusable` with the cause in `connector_detail`, or `busy` when an
+admission or reconcile held the runtime and the read did not wait),
+`installation_id`, `breaker_open`, `consecutive_failures`, `freshness`
+(`fresh`; `stale` when older than `max_staleness_secs`; `unavailable` when no
+balance is cached since the daemon started, or when `busy`),
+`max_staleness_secs`, `balance` (`window_id`, `limit`, `spent_settled`,
+`held_active`, `spent_other`, `remaining`, `version`, `as_of`, `age_secs`; in
+USD cents; may be negative), `unresolved_reserves`, `mirror_backlog`,
+`mirror_backlog_oldest_age_secs`, `mirror_backlog_unjournalled`,
+`rejected_ops`, `orphan_expiries` (`count`, `oldest_age_secs`, `amount`),
+`not_covered`.
 
-1. Re-point the registration at the previous connector files and approve again
-   (or restore the previous registration and approval backup).
-2. Because the authority owns all state and idempotency is by request id, a
-   replayed request returns the original result; nothing is double-counted.
+Statusline segment (legacy statusline, see [statusline.md](../statusline.md)):
 
-The Libra binary sha256 is the same before and after. The proof test for this
-is specified in `ACCEPTANCE-ENTERPRISE.md` (requirement 4) and is not run yet.
-The sample's own tests show the connector holds no state; they do not exercise
-digest drift or reapproval, which need the P9 command.
+| Text | Meaning |
+|---|---|
+| `budget company $450.25 left (42s)` | Authority's remaining and answer age |
+| `... left (stale 12m)` | Older than `max_staleness_secs`; ` WARN` appended |
+| `budget company: unavailable WARN` | No answer cached since daemon start, or status read was `busy` |
+| `budget company: registration unusable WARN` | Registration missing, disabled, unapproved or unreadable |
+| ` · breaker open` | Circuit breaker open; ` WARN` appended |
+| ` · backlog N` | Mirror ops plus in-doubt reserves owed to the authority |
+| ` WARN` also | A rejected op, a backlog item older than 15 minutes, or one not yet journalled |
 
-**Rolling back Core itself** with an `enterprise` block still present: the older
-daemon does not know the block and reports `config_invalid`. It fails closed.
-Remove the block (a deliberate operator action) before running an older daemon
-if you want the local path.
+### 3.6 Rotate the installation id
 
-### 3.7 Disable and uninstall (specified, lands in P9)
+Needed after cloning a state directory or to start a fresh idempotency
+namespace. The daemon must be stopped first.
 
-`corporate-budget disable` stops consulting the connector for the registration;
-`uninstall` removes it. Removing the `enterprise` block from
-`shared-budget.json` returns the installation to the local path. This is an
-operator action under the same-user trust boundary (section 7): `doctor` reports
-an Error when the ledger shows enterprise mode was enabled but the block is
-absent, and spend booked while the block is absent is **not** mirrored to the
-authority. Do this deliberately and tell the authority owner.
+```bash
+libra-governor daemon stop
+libra-governor corporate-budget rotate-installation-id
+libra-governor daemon run
+```
 
-## 4. How budget, spent and remaining will surface
+It first drains everything owed under the old id (recovers in-doubt reserves,
+mirrors settle/release/charge), then switches the ledger's enterprise mode off
+for the old id and writes the new UUID atomically. It leaves the id unchanged and
+fails with: `rotate_refused_daemon_running`, `rotate_refused_not_enterprise`
+(no valid `enterprise` block), `ledger_missing`, `rotate_refused_undrained`
+(detail: an active hold still booked under the id; authority unreachable or
+backing off; too many passes; or an expired hold not yet settled or
+superseded), or `rotate_failed`. Wait for active turns to end and retry.
 
-**Specified here. These surfaces land in slice P8 (status, JSON, statusline,
-`doctor`). They do not exist yet and must not be claimed.**
+### 3.7 Disable, and removing the block
 
-The company figures always come from the authority and are shown with their
-age. They are kept apart from this installation's own holds and from the
-installation ceiling, and are never summed.
+- Stop new enterprise admissions on purpose: `corporate-budget disable <id>`.
+  Every prompt is then denied `config_invalid` (`registration_disabled`); that is
+  a stop, not a fallback to the local cap.
+- **Removing the `enterprise` block returns the pool to local-cap-only
+  admission.** It is the one way to run without the authority and it is a
+  same-user edit Libra cannot prevent. On the next request or reconcile the
+  daemon switches the ledger's enterprise mode off and tags charges so none
+  booked while the block was on is lost. Spend booked while the block is absent
+  is never mirrored: the company budget will not see it. `doctor` reports
+  `enterprise_mode_orphaned` (Error) while the ledger says enterprise but the
+  file is valid without the block, until the daemon restarts or the block is
+  restored.
 
-| Item | Source | Where it will show |
-|---|---|---|
-| `limit` (budget) | Authority | status text and JSON, statusline |
-| `spent_settled` | Authority | status text and JSON, statusline |
-| `held_active` | Authority | status text and JSON |
-| `spent_other` | Authority (spend it knows from non-Libra sources) | status text and JSON |
-| `remaining` | Authority (`limit - spent_settled - spent_other - held_active`; may be negative after an overrun) | status text and JSON, statusline |
-| `source` | `authority_id`, pool (`fingerprint/alias`), scope (org, team, project, user), window, basis | status text and JSON |
-| `version`, `as_of`, `age_secs` | Authority balance version and clock; age is measured from **local** receipt time | status text and JSON |
-| `freshness` | Libra: `fresh`, `stale`, `unavailable`, `never` | status text and JSON, statusline |
-| `this_installation` | Local journal: open holds, unsynced settlements, in-doubt count, labelled "already included in authority figures" | status text and JSON |
-| `installation_ceiling` | Local: the stricter per-installation cap | status text and JSON, labelled "not a share of the company allowance" |
+## 4. What a failure looks like
 
-**Status text.** In enterprise mode the text
-output gets a "Company budget (authority)" section above the local section,
-which is renamed "This installation (local journal)". The first line of the
-company section names the source, so a reader can always tell authority
-figures from local ones.
+Prompt denials (the hook shows the text; nothing was charged and no turn
+started). The detail in parentheses is the stable code to search for.
 
-**JSON.** `libra-governor shared-budget status --json` gains an `enterprise`
-object, absent when there is no `enterprise` block (so the no-enterprise output
-is byte-identical). Fields: `registration_id`, `connector_version`,
-`connector_state` (`approved`, `disabled`, `unapproved`, `digest_drift`,
-`incapable`, `missing`), `authority_id`, `pool`, `scope`, `unit`, `basis`,
-`window`, `authority{limit, spent_settled, spent_other, held_active, remaining,
-version, as_of, age_secs}`, `freshness`, `this_installation`, `circuit`,
-`last_error`, `guarantee` (the label), and `installation_ceiling`. The shape is
-fixed by slice P8; field names above are the design and may be adjusted there.
-`corporate-budget inspect --json` and `verify --json` are the operator-facing
-equivalents.
-
-**Statusline.** A segment of the form ` | co budget $153.45/$500 (31%)`,
-with ` STALE 6m`, ` UNAVAILABLE` or ` WARN` appended when applicable. It is
-unchanged when there is no `enterprise` block. The statusline reads only the
-daemon's cached `Status`; it never spawns the connector.
-
-**Stale and unavailable.** `stale` means the cached balance is older than
-`max_staleness_secs`; `unavailable` means the last attempt failed (or the
-circuit is open). In both cases the age is shown and a number is never
-presented as current. Staleness never grants anything: the authority decides at
-`reserve`.
-
-## 5. Failure modes (all fail closed)
-
-Under the `enterprise` block Libra never falls back to the local cap alone or
-to unlimited. The authoritative table is
-[contract section 5 and section 8](contract.md); the operator view:
-
-| Condition | New prompt | Mid-turn tool call on a live acked hold | What to do |
+| Message starts | Reason | Typical detail codes | Do |
 |---|---|---|---|
-| Authority denies (`insufficient`, `pool_closed`, `amount_too_large`, `not_authorized`, `request_fenced`) | Denied `authority_denied`; local hold released; op `rejected` | Unaffected | Budget exhausted or caller not authorized: raise the pool, fix authorization, or lower the turn hold for `amount_too_large`. `request_fenced` raises a doctor Error; the next prompt uses a fresh id. |
-| Authority unreachable, timeout, non-zero exit, malformed, over-cap or trailing output, partial grant, echo mismatch | Denied `authority_unavailable`; op `in_doubt`; local hold released; circuit opens (no spawn for 30 s, exponential) | Admitted (the turn already holds an acked grant) | Restore the service. The reconciler resolves in-doubt ops by `get` then `release`; a reserve is never replayed. |
-| `unauthenticated` | Denied `authority_unavailable`; doctor Error | Admitted if already held | Fix the connector's own credential. While it persists, recovery stalls and an orphan grant stays a provisional charge. |
-| `wrong_pool` (envelope pool, authority id or unit differs from the approved binding) | Denied `authority_unavailable`; doctor Error; not retried | Admitted if already held | Connector or binding is pointed at the wrong pool. |
-| `incompatible` contract version | Denied `config_invalid`; doctor Error | n/a | Align connector and Libra on `libra.corporate-budget/0.1`. |
-| `conflict` on settle or charge | Spend stays in the journal as `rejected`, counted `unsynced_conflict`; hard alarm | n/a | Never retried blindly. Reconcile with the authority owner. |
-| Registration missing, disabled, unapproved, digest drift, describe incapable, binding mismatch | Denied `config_invalid` (detail names the cause) | Deny-equivalent | Re-approve, or fix the registration. |
-| Cached balance older than `max_staleness_secs` | Authority still decides at `reserve`; shown `stale` | Admitted if already held | Informational. A prompt with no acked hold is never admitted from a stale number. |
-| Installation ceiling reached | Denied `cap_exhausted`, detail `local_ceiling`; authority not contacted | Unaffected | Raise the ceiling if intended. |
-| Daemon unreachable | Prompt denied | Hook allows and logs, and only continues an already-admitted turn | Restart the daemon. Under the block, no new turn can start without daemon and authority admission. |
+| `Libra enterprise budget: the budget authority refused this prompt (..)` | `authority_denied` | `insufficient`, `not_authorized`, `pool_closed`, `amount_too_large`, `request_fenced` | `insufficient`: the pool is spent; raise it at the authority. `amount_too_large`: lower `turn_hold_usd_cents`. `not_authorized`: fix the connector credential or the principal's pool membership at the authority. `request_fenced`: next prompt uses a fresh id |
+| `Libra enterprise budget: the budget authority is unavailable or has no acknowledged hold for this lane (..)` | `authority_unavailable` (fails closed, never local) | `circuit_open`, `runtime_busy`, `no_acked_hold`, `unavailable`, `unauthenticated`, `wrong_pool`, `conflict`, `invalid`, `internal`, `connector_failure` | Check the connector and authority endpoint; run `corporate-budget test <id>`; `doctor` |
+| `Libra shared budget file is invalid (..)` | `config_invalid` | `registration_missing`, `registration_disabled`, `registration_unapproved`, `registration_unreadable`, `approval_drift`, `registration_invalid`, `request_invalid`, `incompatible`, `identity_unwritable`, `identity_unreadable`, `installation_unregistered`, `installation_id_invalid`, `lane_key_invalid`, `lane_key_permissions`, `identity_invalid:<code>` | Fix the file or registration, or re-approve (section 5) |
+| `Libra shared monthly budget exhausted: ...` | `cap_exhausted` | none | Local per-installation ceiling reached; raise `monthly_cap_usd_cents` (applies to the next prompt) |
+| `... daemon unreachable ...` | hook-side | none | Start the daemon. A turn already admitted continues; no new turn can start |
 
-A hold is reused for a new turn only while its reserve is acknowledged and its
-locally tracked lease (monotonic clock) has not elapsed. A restart or a
-backward clock step counts the lease as elapsed.
+`corporate-budget` command failures print one line to stderr,
+`corporate-budget: error: <code>: <detail>`, with connector text stripped of
+control characters and cut. Exit codes: 0 ok, 1 failure, 2 usage, 3
+confirmation required. Common codes: `registration_missing`,
+`registration_exists`, `registration_conflict`, `registration_disabled`,
+`registration_invalid`, `invalid_registration`, `executable_untrusted`,
+`measurement_failed`, `capability_gate_failed`, `describe_failed`,
+`call_failed`, `confirmation_required`, `lock_unavailable`,
+`registration_unwritable`, `path_is_symlink`, `no_state_directory`.
 
-## 6. Egress inventory: what Libra itself sends and spawns
+## 5. Troubleshooting by `doctor` finding
 
-- **Spawns:** only the approved connector, by absolute path, with the fixed
-  argv from the registration, environment `LANG=C.UTF-8` and `LC_ALL=C.UTF-8`,
-  working directory `/`, stderr discarded, a hard timeout (at most 1500 ms plus
-  a 2 s grace) and size caps (16 KiB request, 64 KiB response). One call per
-  new hold (`reserve`, or one `balance` to renew a new turn with a stale cache).
-  The reconciler makes at most one call after a request and up to eight on
-  heartbeat, the explicit reconcile request and daemon start. `describe` runs at
-  approval and `verify`, not at admission.
-- **Sends to the connector (stdin):** `installation_id` (a random UUID per state
-  dir), request ids, the pool identity and unit from the binding, amounts,
-  `lease_secs`, `usage_known`, `basis`, `pricing_version`, and `lane_ref`, an
-  HMAC-SHA256 of the lane under an installation-local random key. A raw or
-  bare-hashed session id is never sent.
-- **Never sends:** prompt text, source, tool output, transcripts, file paths,
-  model names or raw session ids. No credential or secret.
-- **Network:** Libra's own binary opens no connection to the authority and Core
-  gains no HTTP client (the egress static guard stays green and unloosened).
-  Everything the connector does on the network is **the connector's egress**
-  and your responsibility: destination, TLS, proxy, logging, and data-handling
-  approval for the identifiers above.
-- **Does not read:** the connector's credential store.
+`doctor` exits 1 if any finding is an Error. Enterprise findings appear only
+when the file carries the block (except `enterprise_mode_orphaned`).
 
-The central inventory row in [`docs/egress-inventory.md`](../egress-inventory.md)
-is added with the sample slice (P10); this section is the operator statement
-until then.
+| Finding id | Severity | Meaning and fix |
+|---|---|---|
+| `enterprise_registration` | Error | Directory missing/unreadable/holds an invalid file; no registration with that id; disabled; or unapproved. Every prompt is denied `config_invalid`. Fix the file, or run `register`/`enable` then `approve`. (Its text for a disabled registration says to set `"enabled": true`; use `corporate-budget enable <id>`, then `approve`.) |
+| `enterprise_connector_digest` | Error / Warn | Error: connector, manifest, launch tuple or a runtime file changed or cannot be read since approval (`approval_drift`): review the change, `approve` again. Warn: not checked, no usable registration. Measured from disk; the connector is not run |
+| `enterprise_installation_id` | Warn | Missing (created by the first admission), or mode readable by others: `chmod 600`. Error if not a regular file or not inspectable |
+| `enterprise_lane_key` | Error / Warn | Mode readable by others: Error, prompts denied until `chmod 600`. Warn while not yet created. Error if not a regular file |
+| `enterprise_runtime` | Warn | Daemon did not answer, did not report enterprise state (restart it after upgrading), or was busy: runtime checks below were not made. Run again |
+| `enterprise_breaker` | Error when open | Open after N consecutive failures: new prompts are denied `authority_unavailable`. Fix the connector/endpoint; one probe is allowed after the backoff |
+| `enterprise_balance` | Warn | Cached balance older than `max_staleness_secs`, or none cached since start (normal before the first admission) |
+| `enterprise_backlog` | Warn | Journalled op older than 15 minutes, any not yet journalled, or an in-doubt reserve: the reconciler retries; check the connector and breaker |
+| `enterprise_rejected` | Warn | Op(s) refused for good by the authority (conflict or final mismatch); the pool does not reflect them. Review with the authority's operator; they are never retried |
+| `enterprise_orphan_expiries` | Warn | Expired holds the authority counts at the full hold amount (over-counted, the safe direction) until re-measured or amended |
+| `enterprise_mode_orphaned` | Error / Warn | Ledger says enterprise mode is on but the file has no block: Error when the file is valid (local admission is running; re-add the block or restart the daemon), Warn when the file is invalid or absent |
+| `enterprise_limits` | Ok | The guarantee label and the not-covered list |
 
-## 7. Trust boundary
+## 6. The honest guarantee and its limits
 
-Libra and the agent it governs run as the same OS user. A process of that user
-can edit `shared-budget.json`, the ledger or the connector, delete the
-`enterprise` block, clone a state directory, or stop the daemon. Approval
-digests catch connector drift, not a live same-user attacker. Authority
-responses are not cryptographically signed; their authenticity rests on the
-approved connector. Cloning or restoring a state directory duplicates the
-`installation_id`; run re-registration on the copy, which rotates it. These are
-disclosed, not defended against.
+Given a conforming authority (contract section 7), a Libra-gated Claude Code
+turn on any installation of the pool starts only if the authority granted a
+hold for it, an outage denies new prompts, and the company remaining shown is
+the authority's with its age. Contract section 10 owns the full list. In short,
+**it is not a hard cap**:
 
-## 8. Basis and overshoot
+- Spend inside a running turn is not stopped; the authority records an overrun
+  and `remaining` can go negative, after which new holds are denied.
+- Spend that bypasses Libra hooks is not counted unless the authority's
+  `spent_other` includes it. Subagents are charged after the fact, not admitted.
+- Same-user trust boundary: a process of the same OS user can edit
+  `shared-budget.json`, the ledger or the connector, delete the block, clone the
+  state directory or stop the daemon. Digests catch connector drift, not an
+  attacker. Responses are not signed.
+- Amounts are Libra's list-price-equivalent estimates (or flat holds), not your
+  invoice.
+- An orphan expiry stays over-counted until amended. Libra cannot vouch for the
+  authority's own accounting.
 
-Libra settles **list-price-equivalent USD**, not your provider invoice. A
-company that budgets on invoices will see drift. In hooks mode a turn can
-cost more than its hold; the authority records the overrun as such and
-`remaining` can go negative, after which new holds are denied. Spend by
-processes that bypass Libra hooks is not counted unless the authority reports
-it in `spent_other`.
+**Not covered in v0.0.5.** Codex lanes: they keep the local path and never reach
+the authority (`a_codex_lane_stays_local_and_never_reaches_the_authority`).
+ADR-0027 says `doctor` should raise an Error when the Codex marker file and the
+block coexist; the code at `a36196d` does not, so it does not, and you must not
+rely on `doctor` to warn you. Also not covered: gateway mode (the combination is
+rejected), a hard cap, signed responses, token or request units, HTTP transport,
+more than one pool per installation. No real company authority has been
+exercised; evidence is limited to test fixtures and a loopback fake.
 
-## 9. What is not covered in v0.0.5
+## 7. Connector upgrade and rollback
 
-- **Codex.** The enterprise pool covers Claude Code sessions. Subagents are
-  charged after the fact, not admitted. Codex lanes stay ungated (R5) and
-  `doctor` raises an Error when the Codex marker and `enterprise` coexist.
-- **Gateway mode.** `enterprise` with `enforcement = "gateway"` is
-  `config_invalid`.
-- **Real-customer validation.** Nothing here has run against a real enterprise
-  budget service. Real auth, identity and pool membership, window and reset
-  semantics, time zone, whether the company accepts list-price-equivalent USD,
-  latency under load from a corporate network, whether `spent_other` is
-  reported, data-handling approval for the identifiers above, and a real
-  installed host are separate, unvalidated items. Evidence so far is limited to
-  test-owned fixtures and the sample's loopback fake authority.
-- Gauge-only enforcement, signed responses, token or request units, HTTP
-  transport, multiple pools per installation, and a hard cap.
+No rebuild or reinstall of `libra-governor` is involved; the connector is an
+external file.
 
-## See also
+1. Replace the connector (or a declared runtime file). From this moment every
+   prompt is denied `config_invalid` / `approval_drift`; `show` prints `drift:`.
+2. `corporate-budget approve <id>`, read the new digests, then `--yes --expect`.
+   Approval is re-measured before every connector spawn, so no daemon restart is
+   needed.
+3. Roll back by restoring the previous files; the old approval digests match
+   again only if the bytes are identical, otherwise approve again.
 
-- [Wire contract](contract.md): ops, idempotency, lease, error table, authority
-  conformance obligations.
-- [ADR-0027](../adr/0027-enterprise-budget-authority.md) and
-  [ADR-0026](../adr/0026-local-monthly-shared-budget.md).
-- [Acceptance matrix](../acceptance/ACCEPTANCE-ENTERPRISE.md).
-- [Release notes draft](../release-candidate-v0.0.5-enterprise-notes.md).
+The sample proof of "unchanged Core binary sha256 across upgrade and rollback"
+is planned (golden journey) and has not run.
+
+Upgrading Libra itself: restart the daemon, then confirm
+`shared-budget status --json` contains an `enterprise` object; `doctor` warns
+(`enterprise_runtime`) when the running daemon does not report enterprise state.
+Downgrading Libra while the ledger says enterprise mode is on has not been
+tested; remove the block first (section 3.7) and accept that spend booked while
+it is absent is not mirrored.
