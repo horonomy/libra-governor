@@ -509,6 +509,9 @@ fn age_text(secs: u64) -> String {
 /// backlog note and ` WARN` when the figure cannot be trusted as current.
 /// Fixed fields only: nothing the connector sent is echoed.
 fn enterprise_segment(e: &EnterpriseStatus) -> String {
+    if e.connector_state == "busy" {
+        return "budget company: unavailable WARN".to_string();
+    }
     if e.connector_state != "ready" {
         return "budget company: registration unusable WARN".to_string();
     }
@@ -1707,5 +1710,108 @@ mod tests {
             assert!(!line.chars().any(|c| c.is_control()), "{line:?}");
             assert!(line.chars().count() < 600, "unbounded line: {}", line.len());
         }
+    }
+
+    fn sorted_keys(v: &Value) -> Vec<&str> {
+        let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        keys
+    }
+
+    /// Golden for the no-block rendering. The expected literals are the field
+    /// and key names of the code as it was before the enterprise object was
+    /// added, written out by hand (not captured from a run), so a new key
+    /// leaking into a local setup fails here.
+    #[test]
+    fn a_status_without_a_block_keeps_exactly_the_pre_enterprise_wire_keys() {
+        let mut expected = vec![
+            "basis",
+            "guarantee",
+            "scope",
+            "config_state",
+            "config_invalid_reason",
+            "config_drift",
+            "config_changed_since_start",
+            "config_path",
+            "config_permissions_note",
+            "config",
+            "clock_anomaly",
+            "future_pool_detected",
+            "period",
+            "pool_exists",
+            "capacity_known",
+            "used_usd_cents",
+            "reserved_usd_cents",
+            "remaining_usd_cents",
+            "executors",
+            "warnings",
+            "unpriced_models",
+            "transcript_binding_mismatches",
+            "transcript_unverified",
+            "unmeasured_settlements",
+            "unmeasured_charges",
+            "id_less_records",
+            "foreign_lines",
+            "sweep_deferred_files",
+            "future_timestamp_settlements",
+            "enforcement",
+            "gateway_in_flight",
+            "truncated_settles",
+            "input_bound_violations",
+            "unrouted_sessions",
+            "orphans_booked",
+        ];
+        expected.sort_unstable();
+        let wire = serde_json::to_value(status()).unwrap();
+        assert_eq!(sorted_keys(&wire), expected);
+    }
+
+    #[test]
+    fn status_json_and_report_without_a_block_are_the_pre_enterprise_shape() {
+        let v = render_json(&Posture::Reported(Box::new(status())), None);
+        let mut expected = vec![
+            "schema",
+            "state",
+            "guarantee",
+            "usd_meaning",
+            "pricing_version",
+            "not_covered",
+            "state_dir",
+            "config",
+            "period",
+            "pool_exists",
+            "capacity_known",
+            "amounts_usd_cents",
+            "executors",
+            "reconciliation",
+            "soft_limits",
+            "flagged_settlements",
+            "clock_anomaly",
+            "future_pool_detected",
+        ];
+        expected.sort_unstable();
+        assert_eq!(sorted_keys(&v), expected);
+
+        let text = render_human(&Posture::Reported(Box::new(status())), None);
+        assert!(
+            text.starts_with(
+                "Shared budget (local, this host and OS user)\nGuarantee: admission-bounded \
+                 (cooperative)\nUnits: "
+            ),
+            "{text}"
+        );
+        // Nothing is inserted between the figures and the executor table.
+        assert!(
+            text.contains("Settled: $2.30   Held: $10.00\nRemaining: $487.70\nExecutors (3):\n"),
+            "{text}"
+        );
+        assert!(!text.contains("nterprise"), "{text}");
+        assert!(text.ends_with(&format!(
+            "Does NOT cover:\n{}",
+            NOT_COVERED
+                .iter()
+                .map(|item| format!("  - {item}\n"))
+                .collect::<String>()
+        )));
     }
 }
