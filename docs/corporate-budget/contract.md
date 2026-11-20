@@ -341,7 +341,10 @@ admission or reconcile held the runtime and the status read did not wait),
 read on this call), `max_staleness_secs`, `balance` (the authority's figures, its
 sanitized `window_id` and `as_of`, and `age_secs`), `unresolved_reserves`,
 `mirror_backlog` with the oldest age of its journalled items and a count of
-items not yet journalled (age unknown, never reported as young), `rejected_ops`, `orphan_expiries`, and
+items not yet journalled (age unknown, never reported as young), `rejected_ops`
+with `rejected_by_code` and `unsynced_conflict` (rejected `conflict` ops),
+`in_doubt_by_code`, `lease_lapsed_holds` (live acked holds whose local lease has
+elapsed; a daemon restart counts every lease as elapsed), `orphan_expiries`, and
 `not_covered` (the section 10 limits). It is read from the ledger and daemon
 memory and never calls the connector. `doctor` adds registration, identity-file
 mode, connector-digest (measured from disk, connector not run), breaker,
