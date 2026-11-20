@@ -199,17 +199,26 @@ fn a_zero_hold_is_never_sent() {
 }
 
 #[test]
-fn an_oversized_request_is_refused() {
-    // Schema-valid in every checked field, so only the size cap can refuse it.
-    let big_pool: Pool = serde_json::from_value(
-        json!({"account_fingerprint": "a".repeat(20_000), "pool_alias": "b"}),
-    )
-    .unwrap();
-    let request = Request::new(INSTALLATION_ID, big_pool, RequestBody::Balance);
-    assert!(matches!(
-        request.encode(),
-        Err(WireError::RequestTooLarge(_))
-    ));
+fn the_largest_schema_valid_request_fits_the_frame_cap_with_room_to_spare() {
+    // Every outgoing field is bounded by the request schema, so the size cap in
+    // `encode` is defence in depth that no valid request can reach. Pin that
+    // invariant: the biggest valid settle (128-char ids, i64::MAX amount) must
+    // stay far below the one-shot runner's request cap.
+    let long = "a".repeat(128);
+    let big_pool: Pool =
+        serde_json::from_value(json!({"account_fingerprint": long, "pool_alias": long})).unwrap();
+    let body = RequestBody::Settle {
+        request_id: RESERVE_ID.into(),
+        seq: i32::MAX as u32,
+        actual: Amount::parse(&i64::MAX.to_string()).unwrap(),
+        basis: Id::new(&long).unwrap(),
+        usage_known: true,
+        pricing_version: Id::new(&long).unwrap(),
+    };
+    let bytes = Request::new(INSTALLATION_ID, big_pool, body)
+        .encode()
+        .unwrap();
+    assert!(bytes.len() < oneshot_runner::MAX_REQUEST_BYTES / 4);
 }
 
 #[test]
