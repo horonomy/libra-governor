@@ -339,20 +339,27 @@ pub struct EnterpriseOrphanView {
 pub struct EnterpriseStatus {
     pub guarantee: String,
     pub registration_id: String,
-    /// `ready`, or `unusable` with the cause code in `connector_detail`.
+    /// `ready`; `unusable` with the cause code in `connector_detail`; or
+    /// `busy` when an admission or reconcile held the runtime and this status
+    /// read did not wait (nothing below was read on that call).
     pub connector_state: String,
     pub connector_detail: Option<String>,
     pub installation_id: Option<String>,
     pub breaker_open: bool,
     pub consecutive_failures: u32,
     /// `fresh`, `stale` (older than `max_staleness_secs`) or `unavailable`
-    /// (no balance cached since the daemon started).
+    /// (no balance cached since the daemon started, or, when
+    /// `connector_state` is `busy`, not read on this call).
     pub freshness: String,
     pub max_staleness_secs: Option<u64>,
     pub balance: Option<EnterpriseBalanceView>,
     pub unresolved_reserves: u64,
     pub mirror_backlog: u64,
     pub mirror_backlog_oldest_age_secs: Option<u64>,
+    /// Backlog items with no journalled op yet; their age is not recorded, so
+    /// `mirror_backlog_oldest_age_secs` covers only the other items.
+    #[serde(default)]
+    pub mirror_backlog_unjournalled: u64,
     pub rejected_ops: u64,
     pub orphan_expiries: EnterpriseOrphanView,
 }

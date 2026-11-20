@@ -1317,6 +1317,8 @@ pub struct EnterpriseSnapshot {
     /// Age of the oldest backlog item that already has a journalled op; an
     /// item not yet journalled has no recorded age.
     pub mirror_backlog_oldest_age_secs: Option<u64>,
+    /// Backlog items with no journalled op yet, whose age is not recorded.
+    pub mirror_backlog_unjournalled: usize,
     /// The registration's `max_staleness_secs`, when it could be resolved.
     pub max_staleness_secs: Option<u64>,
     /// Ops the authority refused for good (`unsynced_conflict`).
@@ -1357,6 +1359,7 @@ pub fn snapshot(
                 unresolved_reserves: 0,
                 mirror_backlog: 0,
                 mirror_backlog_oldest_age_secs: None,
+                mirror_backlog_unjournalled: 0,
                 max_staleness_secs: None,
                 rejected_ops: 0,
                 orphan_expiries: OrphanExpiries::default(),
@@ -1387,6 +1390,7 @@ pub fn snapshot(
             .len(),
         mirror_backlog: backlog.len(),
         mirror_backlog_oldest_age_secs: oldest,
+        mirror_backlog_unjournalled: backlog.iter().filter(|item| item.op.is_none()).count(),
         max_staleness_secs: Some(active.client.registration().binding.max_staleness_secs),
         rejected_ops: ledger.enterprise_rejected_ops(id)?.len(),
         orphan_expiries: ledger.enterprise_orphan_expiries(id, now)?,
@@ -1443,6 +1447,7 @@ pub fn status_view(
         unresolved_reserves: snap.unresolved_reserves as u64,
         mirror_backlog: snap.mirror_backlog as u64,
         mirror_backlog_oldest_age_secs: snap.mirror_backlog_oldest_age_secs,
+        mirror_backlog_unjournalled: snap.mirror_backlog_unjournalled as u64,
         rejected_ops: snap.rejected_ops as u64,
         orphan_expiries: EnterpriseOrphanView {
             count: snap.orphan_expiries.count,
@@ -1492,7 +1497,9 @@ pub fn doctor_checks(state_dir: &Path, registration_id: &str) -> Vec<DoctorCheck
                 "enterprise_registration",
                 CheckLevel::Error,
                 format!(
-                    "the registration directory is missing, unreadable or holds an invalid file,                      so every prompt is denied (config_invalid); fix or remove the bad file, or                      {REREGISTER_HINT}"
+                    "the registration directory is missing, unreadable or holds an invalid file, \
+                     so every prompt is denied (config_invalid); fix or remove the bad file, or \
+                     {REREGISTER_HINT}"
                 ),
             ));
             None
