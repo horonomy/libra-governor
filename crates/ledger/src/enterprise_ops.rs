@@ -1356,7 +1356,7 @@ impl LedgerStore {
                ON ro.reservation_id = r.id AND ro.op = 'reserve' AND ro.state = 'acked'
               AND ro.installation_id = ?1
              WHERE r.is_charge = 0 AND r.state = 'active'
-             ORDER BY r.created_at, r.id",
+             ORDER BY ro.request_id",
         )?;
         let rows = stmt
             .query_map([installation_id], |row| {
