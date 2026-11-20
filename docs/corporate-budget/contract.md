@@ -337,6 +337,26 @@ dir** duplicates `installation_id` and makes two hosts share an idempotency
 namespace; the operator rule is to run `corporate-budget` re-registration on the
 copy, which rotates the id. This is disclosed, not defended against.
 
+### Status surfaces
+
+`shared-budget status --json` gains an `enterprise` object only under the
+block (absent otherwise; every existing field is unchanged): `guarantee`
+(`admission-bounded-cooperative-authority-reserved`), `registration_id`,
+`connector_state` (`ready`; `unusable` with a cause code; or `busy` when an
+admission or reconcile held the runtime and the status read did not wait),
+`installation_id`,
+`breaker_open`, `consecutive_failures`, `freshness` (`fresh`, `stale`,
+`unavailable`: no balance cached since the daemon started, or, when `busy`, not
+read on this call), `max_staleness_secs`, `balance` (the authority's figures, its
+sanitized `window_id` and `as_of`, and `age_secs`), `unresolved_reserves`,
+`mirror_backlog` with the oldest age of its journalled items and a count of
+items not yet journalled (age unknown, never reported as young), `rejected_ops`, `orphan_expiries`, and
+`not_covered` (the section 10 limits). It is read from the ledger and daemon
+memory and never calls the connector. `doctor` adds registration, identity-file
+mode, connector-digest (measured from disk, connector not run), breaker,
+balance-age, backlog, rejected-op and orphan-expiry checks; a check that could
+not run is a warning that says so, never a pass.
+
 ## 9. Coordination rules
 
 **Single owner.** The authority owns `limit`, `spent_*`, `held_active` and

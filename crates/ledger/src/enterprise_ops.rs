@@ -1341,6 +1341,19 @@ impl LedgerStore {
         Ok(tagged)
     }
 
+    /// Installations whose enterprise mode is recorded as in force. Read-only:
+    /// doctor uses it to see mode left on after the `enterprise` block was
+    /// removed (the daemon switches it off on its next pass).
+    pub fn enterprise_mode_enabled_installations(&self) -> Result<Vec<String>, LedgerError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT installation_id FROM enterprise_charge_scan WHERE enabled = 1
+             ORDER BY installation_id",
+        )?;
+        let rows = stmt.query_map([], |row| row.get(0))?;
+        rows.collect::<rusqlite::Result<Vec<String>>>()
+            .map_err(LedgerError::from)
+    }
+
     /// Records that enterprise mode is now in force (`true`) or not
     /// (`false`) for this installation. Enabling when already enabled is a
     /// no-op, so a daemon restart never moves the boundary. Enabling from off

@@ -24,6 +24,10 @@ pub const SHARED_BUDGET_GUARANTEE: &str = "admission-bounded-cooperative";
 /// and it is not a provider-bill guarantee. Never say "hard cap" without both
 /// qualifiers "modelled worst case" and "gateway-routed".
 pub const SHARED_BUDGET_GUARANTEE_GATEWAY: &str = "gateway-reserved-modelled-worst-case";
+/// What kind of limit an enterprise budget authority gives (ADR-0027). Not a
+/// hard cap: in-turn overshoot and spend that bypasses Libra are not stopped.
+pub const SHARED_BUDGET_GUARANTEE_ENTERPRISE: &str =
+    "admission-bounded-cooperative-authority-reserved";
 /// The `enforcement` a [`SharedBudgetStatus`] reports when the hooks book spend.
 pub const SHARED_BUDGET_ENFORCEMENT_HOOKS: &str = "hooks";
 /// The `enforcement` a [`SharedBudgetStatus`] reports when the gateway books
@@ -335,6 +339,62 @@ pub struct SharedBudgetExecutorRow {
     pub reserved_usd_cents: u64,
 }
 
+/// The authority's last balance answer as the daemon holds it. Text is
+/// sanitised and bounded by the daemon (contract section 4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnterpriseBalanceView {
+    pub window_id: String,
+    pub limit: i64,
+    pub spent_settled: i64,
+    pub held_active: i64,
+    pub spent_other: i64,
+    pub remaining: i64,
+    pub version: i64,
+    pub as_of: String,
+    /// Whole seconds since the daemon received this answer.
+    pub age_secs: u64,
+}
+
+/// Expired holds the authority still counts at the hold amount.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnterpriseOrphanView {
+    pub count: u64,
+    pub oldest_age_secs: Option<i64>,
+    pub amount: u64,
+}
+
+/// The enterprise authority state (ADR-0027). Present on a [`SharedBudgetStatus`]
+/// only when the file carries an `enterprise` block; ledger and memory only,
+/// it never reflects a connector call made for the status read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnterpriseStatus {
+    pub guarantee: String,
+    pub registration_id: String,
+    /// `ready`; `unusable` with the cause code in `connector_detail`; or
+    /// `busy` when an admission or reconcile held the runtime and this status
+    /// read did not wait (nothing below was read on that call).
+    pub connector_state: String,
+    pub connector_detail: Option<String>,
+    pub installation_id: Option<String>,
+    pub breaker_open: bool,
+    pub consecutive_failures: u32,
+    /// `fresh`, `stale` (older than `max_staleness_secs`) or `unavailable`
+    /// (no balance cached since the daemon started, or, when
+    /// `connector_state` is `busy`, not read on this call).
+    pub freshness: String,
+    pub max_staleness_secs: Option<u64>,
+    pub balance: Option<EnterpriseBalanceView>,
+    pub unresolved_reserves: u64,
+    pub mirror_backlog: u64,
+    pub mirror_backlog_oldest_age_secs: Option<u64>,
+    /// Backlog items with no journalled op yet; their age is not recorded, so
+    /// `mirror_backlog_oldest_age_secs` covers only the other items.
+    #[serde(default)]
+    pub mirror_backlog_unjournalled: u64,
+    pub rejected_ops: u64,
+    pub orphan_expiries: EnterpriseOrphanView,
+}
+
 /// The `Status` report.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SharedBudgetStatus {
@@ -442,6 +502,9 @@ pub struct SharedBudgetStatus {
     /// booked at their reservation. Daemon memory, since start.
     #[serde(default)]
     pub orphans_booked: u64,
+    /// Absent (and omitted from the wire) without an `enterprise` block.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enterprise: Option<EnterpriseStatus>,
 }
 
 fn default_enforcement() -> String {
@@ -756,6 +819,7 @@ mod tests {
             input_bound_violations: 0,
             unrouted_sessions: 0,
             orphans_booked: 0,
+            enterprise: None,
         })
         .unwrap();
         let obj = status.as_object_mut().unwrap();

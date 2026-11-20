@@ -46,7 +46,10 @@ use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use libra_governor_protocol::SharedBudgetDenyReason;
+use libra_governor_protocol::{
+    EnterpriseBalanceView, EnterpriseOrphanView, EnterpriseStatus, SharedBudgetDenyReason,
+    SHARED_BUDGET_GUARANTEE_ENTERPRISE,
+};
 
 use crate::shared_budget::{SharedBudgetError, SharedBudgetRuntime};
 use crate::shared_budget_file::{EnterpriseSelector, SharedBudgetFileState};
@@ -441,6 +444,32 @@ pub(crate) fn prepare<'a>(
     selector: &EnterpriseSelector,
     create_identity: bool,
 ) -> Result<Guard<'a>, Denial> {
+    prepare_with(runtime, state_dir, selector, create_identity, true)
+}
+
+/// Cause code of a non-blocking [`prepare_with`] that found the runtime in use.
+const RUNTIME_BUSY: &str = "runtime_busy";
+
+/// [`prepare`], optionally refusing to wait for the runtime lock. An
+/// admission holds it across a connector call (up to the registration's
+/// timeout), so a status read must not queue behind it.
+fn prepare_with<'a>(
+    runtime: &'a EnterpriseRuntime,
+    state_dir: Option<&Path>,
+    selector: &EnterpriseSelector,
+    create_identity: bool,
+    blocking: bool,
+) -> Result<Guard<'a>, Denial> {
+    // Probe first so a busy runtime is reported as busy, not as whatever the
+    // registration files happen to say.
+    if !blocking
+        && matches!(
+            runtime.active.try_lock(),
+            Err(std::sync::TryLockError::WouldBlock)
+        )
+    {
+        return Err(Denial::unavailable(RUNTIME_BUSY));
+    }
     // The block is in force: a later removal must switch the mode off again.
     runtime.off_synced.store(false, Ordering::SeqCst);
     let dir = state_dir.ok_or_else(|| Denial::config("no_state_directory"))?;
@@ -457,7 +486,17 @@ pub(crate) fn prepare<'a>(
         return Err(Denial::config("registration_unapproved"));
     }
     let identity = load_identity(&home, create_identity)?;
-    let mut guard = runtime.active.lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = if blocking {
+        runtime.active.lock().unwrap_or_else(|e| e.into_inner())
+    } else {
+        match runtime.active.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                return Err(Denial::unavailable(RUNTIME_BUSY))
+            }
+        }
+    };
     let unchanged = guard.as_ref().is_some_and(|a| {
         a.client.registration() == &registration && a.installation_id == identity.installation_id
     });
@@ -1363,6 +1402,8 @@ pub enum ConnectorState {
     Ready,
     /// Missing, disabled, unapproved or unreadable; the cause code.
     Unusable(String),
+    /// An admission or reconcile holds the runtime; nothing was read.
+    Busy,
 }
 
 /// A read-only view for the status and CLI slices (P8, P9). Ledger and
@@ -1380,6 +1421,13 @@ pub struct EnterpriseSnapshot {
     pub unresolved_reserves: usize,
     /// Mirror ops (settle, release, charge) still owed to the authority.
     pub mirror_backlog: usize,
+    /// Age of the oldest backlog item that already has a journalled op; an
+    /// item not yet journalled has no recorded age.
+    pub mirror_backlog_oldest_age_secs: Option<u64>,
+    /// Backlog items with no journalled op yet, whose age is not recorded.
+    pub mirror_backlog_unjournalled: usize,
+    /// The registration's `max_staleness_secs`, when it could be resolved.
+    pub max_staleness_secs: Option<u64>,
     /// Ops the authority refused for good (`unsynced_conflict`).
     pub rejected_ops: usize,
     pub orphan_expiries: OrphanExpiries,
@@ -1394,26 +1442,46 @@ pub fn snapshot(
         return Ok(None);
     };
     let now = rt.now();
-    let guard = match prepare(rt.enterprise(), state_dir(rt).as_deref(), &selector, false) {
+    let guard = match prepare_with(
+        rt.enterprise(),
+        state_dir(rt).as_deref(),
+        &selector,
+        false,
+        false,
+    ) {
         Ok(guard) => guard,
         Err(denial) => {
+            let busy = denial.detail == RUNTIME_BUSY;
             return Ok(Some(EnterpriseSnapshot {
                 registration_id: selector.registration_id,
-                connector_state: ConnectorState::Unusable(denial.detail),
+                connector_state: if busy {
+                    ConnectorState::Busy
+                } else {
+                    ConnectorState::Unusable(denial.detail)
+                },
                 installation_id: None,
                 breaker_open: false,
                 consecutive_failures: 0,
                 balance: None,
                 unresolved_reserves: 0,
                 mirror_backlog: 0,
+                mirror_backlog_oldest_age_secs: None,
+                mirror_backlog_unjournalled: 0,
+                max_staleness_secs: None,
                 rejected_ops: 0,
                 orphan_expiries: OrphanExpiries::default(),
-            }))
+            }));
         }
     };
     let active = active_ref(&guard);
     let id = &active.installation_id;
     let horizon = now + time::Duration::days(3650);
+    let backlog = ledger.enterprise_mirror_backlog(id, horizon, usize::MAX)?;
+    let oldest = backlog
+        .iter()
+        .filter_map(|item| item.op.as_ref())
+        .map(|op| (now - op.created_at).whole_seconds().max(0) as u64)
+        .max();
     Ok(Some(EnterpriseSnapshot {
         registration_id: selector.registration_id,
         connector_state: ConnectorState::Ready,
@@ -1427,12 +1495,255 @@ pub fn snapshot(
         unresolved_reserves: ledger
             .enterprise_reserve_ops_in_state(id, EnterpriseOpState::InDoubt)?
             .len(),
-        mirror_backlog: ledger
-            .enterprise_mirror_backlog(id, horizon, usize::MAX)?
-            .len(),
+        mirror_backlog: backlog.len(),
+        mirror_backlog_oldest_age_secs: oldest,
+        mirror_backlog_unjournalled: backlog.iter().filter(|item| item.op.is_none()).count(),
+        max_staleness_secs: Some(active.client.registration().binding.max_staleness_secs),
         rejected_ops: ledger.enterprise_rejected_ops(id)?.len(),
         orphan_expiries: ledger.enterprise_orphan_expiries(id, now)?,
     }))
+}
+
+/// `fresh`, `stale` or `unavailable` for a cached balance of `age_secs`.
+fn freshness(age_secs: Option<u64>, max_staleness_secs: Option<u64>) -> &'static str {
+    match (age_secs, max_staleness_secs) {
+        (None, _) => "unavailable",
+        (Some(age), Some(max)) if age > max => "stale",
+        // Without a resolvable limit an answer cannot be called fresh.
+        (Some(_), None) => "stale",
+        _ => "fresh",
+    }
+}
+
+/// [`snapshot`] as the wire type `Status` carries. Every string that came
+/// from the connector or the operator's registration is sanitised and cut.
+pub fn status_view(
+    ledger: &LedgerStore,
+    rt: &SharedBudgetRuntime,
+) -> Result<Option<EnterpriseStatus>, SharedBudgetError> {
+    let Some(snap) = snapshot(ledger, rt)? else {
+        return Ok(None);
+    };
+    let (connector_state, connector_detail) = match &snap.connector_state {
+        ConnectorState::Ready => ("ready", None),
+        ConnectorState::Unusable(cause) => ("unusable", Some(sanitize(cause))),
+        ConnectorState::Busy => ("busy", None),
+    };
+    let age = snap.balance.as_ref().map(|(_, age)| *age);
+    Ok(Some(EnterpriseStatus {
+        guarantee: SHARED_BUDGET_GUARANTEE_ENTERPRISE.to_string(),
+        registration_id: sanitize(&snap.registration_id),
+        connector_state: connector_state.to_string(),
+        connector_detail,
+        installation_id: snap.installation_id.as_deref().map(sanitize),
+        breaker_open: snap.breaker_open,
+        consecutive_failures: snap.consecutive_failures,
+        freshness: freshness(age, snap.max_staleness_secs).to_string(),
+        max_staleness_secs: snap.max_staleness_secs,
+        balance: snap.balance.map(|(b, age_secs)| EnterpriseBalanceView {
+            window_id: sanitize(&b.window_id),
+            limit: b.limit,
+            spent_settled: b.spent_settled,
+            held_active: b.held_active,
+            spent_other: b.spent_other,
+            remaining: b.remaining,
+            version: b.version,
+            as_of: sanitize(&b.as_of),
+            age_secs,
+        }),
+        unresolved_reserves: snap.unresolved_reserves as u64,
+        mirror_backlog: snap.mirror_backlog as u64,
+        mirror_backlog_oldest_age_secs: snap.mirror_backlog_oldest_age_secs,
+        mirror_backlog_unjournalled: snap.mirror_backlog_unjournalled as u64,
+        rejected_ops: snap.rejected_ops as u64,
+        orphan_expiries: EnterpriseOrphanView {
+            count: snap.orphan_expiries.count,
+            oldest_age_secs: snap.orphan_expiries.oldest_age_secs,
+            amount: snap.orphan_expiries.amount,
+        },
+    }))
+}
+
+/// How bad one [`DoctorCheck`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckLevel {
+    Ok,
+    Warn,
+    Error,
+}
+
+/// One registration or identity check with the operator's next step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DoctorCheck {
+    pub id: &'static str,
+    pub level: CheckLevel,
+    pub message: String,
+}
+
+fn check(id: &'static str, level: CheckLevel, message: impl Into<String>) -> DoctorCheck {
+    DoctorCheck {
+        id,
+        level,
+        message: message.into(),
+    }
+}
+
+const REREGISTER_HINT: &str = "run `libra-governor corporate-budget` to register and approve it";
+
+/// Registration, identity-file and connector-digest checks for the block's
+/// registration. Files and metadata only: it never spawns the connector and
+/// never reads `lane_key` (only its mode). A check that cannot run says so
+/// with a warning rather than passing.
+pub fn doctor_checks(state_dir: &Path, registration_id: &str) -> Vec<DoctorCheck> {
+    use corporate_budget::identity::{verify_identity, IdentityError};
+    let mut out = Vec::new();
+    let home = state_dir.join(HOME_DIR_NAME);
+    let registration = match load_registrations(&home.join("registrations")) {
+        Err(_) => {
+            out.push(check(
+                "enterprise_registration",
+                CheckLevel::Error,
+                format!(
+                    "the registration directory is missing, unreadable or holds an invalid file, \
+                     so every prompt is denied (config_invalid); fix or remove the bad file, or \
+                     {REREGISTER_HINT}"
+                ),
+            ));
+            None
+        }
+        Ok(all) => match all
+            .into_iter()
+            .find(|r| r.registration_id.as_str() == registration_id)
+        {
+            None => {
+                out.push(check(
+                    "enterprise_registration",
+                    CheckLevel::Error,
+                    format!(
+                        "no registration \"{}\" in {}; every prompt is denied (config_invalid); \
+                         {REREGISTER_HINT}",
+                        sanitize(registration_id),
+                        home.join("registrations").display()
+                    ),
+                ));
+                None
+            }
+            Some(r) if !r.enabled => {
+                out.push(check(
+                    "enterprise_registration",
+                    CheckLevel::Error,
+                    "the registration is disabled, so every prompt is denied (config_invalid); \
+                     set \"enabled\": true and re-approve it",
+                ));
+                None
+            }
+            Some(r) if !r.approval.approved => {
+                out.push(check(
+                    "enterprise_registration",
+                    CheckLevel::Error,
+                    format!(
+                        "the registration is not approved, so every prompt is denied \
+                         (config_invalid); {REREGISTER_HINT}"
+                    ),
+                ));
+                None
+            }
+            Some(r) => {
+                out.push(check(
+                    "enterprise_registration",
+                    CheckLevel::Ok,
+                    "the registration is present, enabled and approved",
+                ));
+                Some(r)
+            }
+        },
+    };
+
+    out.push(match registration {
+        None => check(
+            "enterprise_connector_digest",
+            CheckLevel::Warn,
+            "not checked: there is no usable registration to measure",
+        ),
+        Some(r) => match verify_identity(&r) {
+            Ok(()) => check(
+                "enterprise_connector_digest",
+                CheckLevel::Ok,
+                "the connector executable, manifest, launch tuple and runtime files match the \
+                 approval (measured from disk; the connector was not run)",
+            ),
+            Err(IdentityError::Io(..) | IdentityError::FileTooLarge(_)) => check(
+                "enterprise_connector_digest",
+                CheckLevel::Error,
+                "the connector executable or a declared runtime file cannot be read, so every \
+                 prompt is denied (approval drift); restore it or re-approve the registration",
+            ),
+            Err(_) => check(
+                "enterprise_connector_digest",
+                CheckLevel::Error,
+                "the connector or its registration changed since approval, so every prompt is \
+                 denied (approval drift); review the change and re-approve the registration",
+            ),
+        },
+    });
+
+    out.extend(identity_checks(&home));
+    out
+}
+
+fn identity_checks(home: &Path) -> Vec<DoctorCheck> {
+    let mut out = Vec::new();
+    for (id, name, strict) in [
+        ("enterprise_installation_id", INSTALLATION_FILE, false),
+        ("enterprise_lane_key", LANE_KEY_FILE, true),
+    ] {
+        out.push(match std::fs::symlink_metadata(home.join(name)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => check(
+                id,
+                CheckLevel::Warn,
+                format!("{name} does not exist yet; it is created by the first admission"),
+            ),
+            Err(_) => check(
+                id,
+                CheckLevel::Error,
+                format!(
+                    "{name} cannot be inspected; check the permissions of {}",
+                    home.display()
+                ),
+            ),
+            Ok(meta) if !meta.is_file() => check(
+                id,
+                CheckLevel::Error,
+                format!("{name} is not a regular file; remove it and restart the daemon"),
+            ),
+            Ok(meta) if meta.permissions().mode() & 0o077 != 0 => check(
+                id,
+                // The daemon refuses a group- or world-readable lane key; for
+                // the installation id it is only a hygiene finding.
+                if strict {
+                    CheckLevel::Error
+                } else {
+                    CheckLevel::Warn
+                },
+                format!(
+                    "{name} mode is {:o}, readable by other users; run `chmod 600 {}`{}",
+                    meta.permissions().mode() & 0o777,
+                    home.join(name).display(),
+                    if strict {
+                        " (until then every prompt is denied)"
+                    } else {
+                        ""
+                    }
+                ),
+            ),
+            Ok(_) => check(
+                id,
+                CheckLevel::Ok,
+                format!("{name} exists with a private mode"),
+            ),
+        });
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1516,6 +1827,34 @@ mod tests {
         assert!(op.is_none());
         assert_eq!(report.refused, 1);
         assert_eq!(report.calls, 0);
+    }
+
+    #[test]
+    fn status_view_does_not_wait_for_a_busy_runtime() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("shared-budget.json"),
+            r#"{"schema_version":1,"monthly_cap_usd_cents":100000,"time_zone":"UTC","turn_hold_usd_cents":1000,"enterprise":{"registration_id":"acme"}}"#,
+        )
+        .unwrap();
+        let rt = SharedBudgetRuntime::load(dir.path());
+        let ledger = LedgerStore::open_in_memory().unwrap();
+        // What an admission holds across a connector call.
+        let _held = rt.enterprise().active.lock().unwrap();
+        let started = Instant::now();
+        let view = status_view(&ledger, &rt).unwrap().unwrap();
+        assert!(started.elapsed() < Duration::from_millis(500));
+        assert_eq!(view.connector_state, "busy");
+        assert_eq!(view.freshness, "unavailable");
+        assert!(view.balance.is_none());
+    }
+
+    #[test]
+    fn freshness_follows_the_registration_limit() {
+        assert_eq!(freshness(None, Some(300)), "unavailable");
+        assert_eq!(freshness(Some(300), Some(300)), "fresh");
+        assert_eq!(freshness(Some(301), Some(300)), "stale");
+        assert_eq!(freshness(Some(1), None), "stale");
     }
 
     #[test]
