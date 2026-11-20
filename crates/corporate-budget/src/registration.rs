@@ -323,7 +323,8 @@ pub fn load_registrations(directory: &Path) -> Result<Vec<Registration>, Registr
 /// Reads, parses and validates one registration file, refusing more than
 /// [`MAX_REGISTRATION_BYTES`].
 pub fn load_registration_file(path: &Path) -> Result<Registration, RegistrationError> {
-    let read_error = |e: std::io::Error| RegistrationError::FileRead(path.to_owned(), e.to_string());
+    let read_error =
+        |e: std::io::Error| RegistrationError::FileRead(path.to_owned(), e.to_string());
     let mut raw = Vec::new();
     File::open(path)
         .map_err(read_error)?
