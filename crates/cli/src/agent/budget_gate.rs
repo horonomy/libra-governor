@@ -863,7 +863,10 @@ mod tests {
                 panic!("{reason:?} must block");
             };
             assert!(text.contains("circuit_open"), "{text}");
-            assert!(decide_check(&outcome).is_some(), "{reason:?} must deny Check");
+            assert!(
+                decide_check(&outcome).is_some(),
+                "{reason:?} must deny Check"
+            );
         }
     }
 

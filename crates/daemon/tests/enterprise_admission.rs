@@ -10,9 +10,9 @@
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::time::Duration;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use corporate_budget::identity;
 use corporate_budget::registration::Registration;
@@ -618,7 +618,11 @@ fn a_new_turn_reuses_an_acked_hold_and_a_restart_expires_it_never_releases_it() 
     // The old hold carried p1 and p2: it is expired, not released, and its
     // prompt rows survive for a late Stop.
     let principal = PrincipalId(LOCAL_BUDGET_OWNER.to_string());
-    let old = node.ledger.get_shared_reservation(first.id).unwrap().unwrap();
+    let old = node
+        .ledger
+        .get_shared_reservation(first.id)
+        .unwrap()
+        .unwrap();
     assert_eq!(old.state, ReservationState::Expired);
     assert_eq!(
         node.ledger
@@ -640,7 +644,10 @@ fn a_new_turn_reuses_an_acked_hold_and_a_restart_expires_it_never_releases_it() 
         .unwrap()
         .unwrap();
     assert_eq!(
-        (snapshot.orphan_expiries.count, snapshot.orphan_expiries.amount),
+        (
+            snapshot.orphan_expiries.count,
+            snapshot.orphan_expiries.amount
+        ),
         (1, 1_000)
     );
 }
