@@ -59,7 +59,7 @@ use libra_governor_gateway::cost::{
 };
 use libra_governor_gateway::usage::ObservedUsage;
 use libra_governor_ledger::{
-    CapacitySource, ExecutorAttribution, LedgerError, LedgerStore, MeteredReserveOutcome,
+    CapacitySource, EnterpriseOpError, EnterpriseReserveOutcome, ExecutorAttribution, LedgerError, LedgerStore, MeteredReserveOutcome,
     MeteredReserveRequest, SettleWatermark, SharedPoolChargeOutcome, SharedPoolChargeRequest,
     SharedPoolExecutorReport, SharedPoolReleaseOutcome, SharedPoolRenewOutcome,
     SharedPoolReserveRequest, SharedPoolSettleOutcome,
@@ -72,6 +72,7 @@ use libra_governor_protocol::{
     SHARED_BUDGET_GUARANTEE, SHARED_BUDGET_GUARANTEE_GATEWAY, SHARED_BUDGET_SCOPE,
 };
 
+use crate::enterprise_budget::{self, Denial, EnterpriseRuntime, Renewal};
 use crate::shared_budget_file::{
     ConfigDrift, Enforcement, LoadedSharedBudget, SharedBudgetConfig, SharedBudgetFileState,
     SoftLimits,
@@ -189,6 +190,9 @@ pub struct SharedBudgetRuntime {
     /// `generation << 2 | run`: the generation counts gateway starts so a
     /// stale thread's exit cannot clear a newer gateway's state.
     gateway_run: std::sync::atomic::AtomicU64,
+    /// The enterprise authority client, breaker and cached balance
+    /// (ADR-0027). Empty until the first request under an `enterprise` block.
+    enterprise: EnterpriseRuntime,
 }
 
 const RUN_MASK: u64 = 0b11;
@@ -288,7 +292,13 @@ impl SharedBudgetRuntime {
             telemetry: Mutex::new(Telemetry::default()),
             sweep_seen: Mutex::new(std::collections::HashMap::new()),
             gateway_run: std::sync::atomic::AtomicU64::new(0),
+            enterprise: EnterpriseRuntime::default(),
         }
+    }
+
+    /// The enterprise authority state; see [`crate::enterprise_budget`].
+    pub fn enterprise(&self) -> &EnterpriseRuntime {
+        &self.enterprise
     }
 
     fn note(&self, f: impl FnOnce(&mut Telemetry)) {
@@ -571,6 +581,21 @@ fn admission_lane(
         return Err(SharedBudgetOutcome::NotConfigured);
     }
     Ok((kind, lane))
+}
+
+/// An enterprise denial as the wire outcome. The remaining shown is the
+/// authority's last answer, never a number this installation derived.
+fn enterprise_denied(
+    denial: Denial,
+    remaining: Option<i64>,
+    period_end: OffsetDateTime,
+) -> SharedBudgetOutcome {
+    denied(
+        denial.reason,
+        remaining,
+        Some(period_end),
+        Some(denial.detail),
+    )
 }
 
 fn refused(reason: SharedBudgetRefusal) -> SharedBudgetOutcome {
@@ -974,6 +999,17 @@ pub fn admit(
             period_end: rfc(period.end),
         });
     }
+    // ADR-0027: under an `enterprise` block a Claude lane also needs the
+    // authority's grant. Codex lanes keep the local path (R5: Codex is not
+    // gated by the enterprise budget).
+    let mut enterprise = None;
+    if let Some(selector) = cfg.enterprise.as_ref().filter(|_| is_claude_provider(provider)) {
+        match enterprise_budget::prepare_for_admit(rt, ledger, selector)? {
+            Ok(guard) => enterprise = Some(guard),
+            Err(denial) => return Ok(enterprise_denied(denial, None, period.end)),
+        }
+    }
+    let local_ceiling = enterprise.is_some().then(|| "local_ceiling".to_string());
     ensure_period_pool(ledger, &period.pool_id, cfg, now)?;
     ledger.expire_stale_shared_pool_reservations(now)?;
 
@@ -1034,19 +1070,45 @@ pub fn admit(
                     SharedBudgetDenyReason::CapExhausted,
                     Some(remaining),
                     Some(period.end),
-                    None,
+                    local_ceiling,
                 ));
             }
         }
-        if let SharedPoolRenewOutcome::Renewed(renewed) = ledger.renew_shared_for_prompt(
-            existing.id,
-            &principal(),
-            session_id,
-            now,
-            HOLD_TTL_SECS,
-            renewing,
-        )? {
-            return allowed(ledger, cfg, &period, &renewed, true, now);
+        // A hold the authority has not acknowledged, or whose lease lapsed,
+        // is never reused: it is released and a fresh reserve follows.
+        let mut reusable = true;
+        if let Some(guard) = enterprise.as_mut() {
+            match enterprise_budget::renewal_decision(
+                enterprise_budget::active_mut(guard),
+                ledger,
+                &existing,
+                new_turn,
+                cfg.turn_hold_usd_cents,
+            )? {
+                Renewal::Reuse => {}
+                Renewal::ReleaseAndReserve => {
+                    ledger.release_and_forget_unstarted_shared(existing.id, now)?;
+                    reusable = false;
+                }
+                Renewal::Deny(denial) => {
+                    let remaining = enterprise_budget::cached_remaining(
+                        enterprise_budget::active_ref(guard),
+                    );
+                    return Ok(enterprise_denied(denial, remaining, period.end));
+                }
+            }
+        }
+        if reusable {
+            if let SharedPoolRenewOutcome::Renewed(renewed) = ledger.renew_shared_for_prompt(
+                existing.id,
+                &principal(),
+                session_id,
+                now,
+                HOLD_TTL_SECS,
+                renewing,
+            )? {
+                return allowed(ledger, cfg, &period, &renewed, true, now);
+            }
         }
     }
 
@@ -1062,26 +1124,58 @@ pub fn admit(
     let main_prompt = prompt_id
         .filter(|p| !p.trim().is_empty())
         .filter(|_| agent_id.is_none());
+    // An open circuit denies before anything is held or journalled.
+    if let Some(guard) = enterprise.as_ref() {
+        if let Err(denial) = enterprise_budget::precheck_circuit(enterprise_budget::active_ref(guard)) {
+            let remaining = enterprise_budget::cached_remaining(enterprise_budget::active_ref(guard));
+            return Ok(enterprise_denied(denial, remaining, period.end));
+        }
+    }
     for attempt in 0..2 {
-        let outcome = ledger.reserve_shared_metered_for_prompt(
-            MeteredReserveRequest {
-                base: SharedPoolReserveRequest {
-                    pool_id: &period.pool_id,
-                    principal_id: &principal(),
-                    session_id,
-                    amount: cfg.turn_hold_usd_cents,
-                    unit: &QuotaUnit::UsdCents,
-                    idempotency_key: &key,
-                    now,
-                    ttl_secs: HOLD_TTL_SECS,
-                    attribution: attribution_for(agent_id, ChargeSource::TurnHold),
-                },
-                session_cap: None,
-                capacity_source: source(cfg),
+        let request = MeteredReserveRequest {
+            base: SharedPoolReserveRequest {
+                pool_id: &period.pool_id,
+                principal_id: &principal(),
+                session_id,
+                amount: cfg.turn_hold_usd_cents,
+                unit: &QuotaUnit::UsdCents,
+                idempotency_key: &key,
+                now,
+                ttl_secs: HOLD_TTL_SECS,
+                attribution: attribution_for(agent_id, ChargeSource::TurnHold),
             },
-            main_prompt,
-        );
-        let outcome = match outcome {
+            session_cap: None,
+            capacity_source: source(cfg),
+        };
+        // Under the block the local hold and its `pending` reserve op are
+        // one transaction (a hold without an op row cannot exist).
+        let reserved = match enterprise.as_ref() {
+            None => ledger
+                .reserve_shared_metered_for_prompt(request, main_prompt)
+                .map(|outcome| (outcome, None)),
+            Some(guard) => {
+                let active = enterprise_budget::active_ref(guard);
+                let request_id = enterprise_budget::new_request_id(active);
+                match ledger.reserve_shared_with_enterprise_op(
+                    request,
+                    main_prompt,
+                    &active.installation_id,
+                    &request_id,
+                ) {
+                    Ok(EnterpriseReserveOutcome::Granted { reservation, op }) => {
+                        Ok((MeteredReserveOutcome::Granted(reservation), Some(*op)))
+                    }
+                    Ok(EnterpriseReserveOutcome::NotGranted(outcome)) => Ok((outcome, None)),
+                    Err(EnterpriseOpError::Ledger(e)) => Err(e),
+                    Err(_) => {
+                        return Err(SharedBudgetError::Internal(
+                            "the enterprise op journal refused a reserve",
+                        ))
+                    }
+                }
+            }
+        };
+        let (outcome, journalled) = match reserved {
             Ok(o) => o,
             Err(LedgerError::QuotaUnitMismatch { .. }) => {
                 return Ok(refused(SharedBudgetRefusal::PoolUnitMismatch))
@@ -1093,6 +1187,15 @@ pub fn admit(
         };
         match outcome {
             MeteredReserveOutcome::Granted(hold) => {
+                if let (Some(op), Some(guard)) = (journalled.as_ref(), enterprise.as_mut()) {
+                    let active = enterprise_budget::active_mut(guard);
+                    if let Err(denial) =
+                        enterprise_budget::authority_reserve(active, ledger, &hold, op, now)?
+                    {
+                        let remaining = enterprise_budget::cached_remaining(active);
+                        return Ok(enterprise_denied(denial, remaining, period.end));
+                    }
+                }
                 return allowed(ledger, cfg, &period, &hold, false, now);
             }
             MeteredReserveOutcome::AlreadyGranted(hold) => {
@@ -1116,7 +1219,7 @@ pub fn admit(
                     SharedBudgetDenyReason::CapExhausted,
                     Some(admission.remaining()),
                     Some(period.end),
-                    None,
+                    local_ceiling,
                 ))
             }
             MeteredReserveOutcome::NoPool => {
@@ -1187,6 +1290,30 @@ pub fn check(
         kind,
         now,
     )?;
+    // ADR-0027: under the block a lane is admitted only by a live hold the
+    // authority acknowledged. There is no local-only admit, even when the
+    // authority is healthy; the daemon-unreachable hook rule only continues
+    // a turn that was already admitted.
+    if let Some(selector) = cfg.enterprise.as_ref().filter(|_| is_claude_provider(provider)) {
+        let guard = match enterprise_budget::prepare_for_check(rt, selector) {
+            Ok(guard) => guard,
+            Err(denial) => return Ok(enterprise_denied(denial, None, period.end)),
+        };
+        let active = enterprise_budget::active_ref(&guard);
+        if !enterprise_budget::lane_hold_is_acked(active, ledger, lane_hold.as_ref())? {
+            let shown = enterprise_budget::cached_remaining(active);
+            return Ok(enterprise_denied(
+                Denial::no_acked_hold(),
+                shown,
+                period.end,
+            ));
+        }
+        return Ok(SharedBudgetOutcome::Checked {
+            state: SharedBudgetCheckState::Admitted,
+            remaining_usd_cents: remaining,
+            period_end: rfc(period.end),
+        });
+    }
     let state = if lane_hold.is_some() {
         SharedBudgetCheckState::Admitted
     } else if remaining < i64::try_from(cfg.turn_hold_usd_cents).unwrap_or(i64::MAX) {

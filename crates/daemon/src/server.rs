@@ -469,6 +469,12 @@ pub fn serve(listener: UnixListener, config: &DaemonConfig) -> Result<(), Daemon
 
     reconcile_stale_reservations(&mut ledger, config);
 
+    // ADR-0027: before the socket accepts, a `pending` enterprise op becomes
+    // `in_doubt` (its local hold released) and one bounded drain runs.
+    for note in crate::enterprise_budget::startup(&mut ledger, &config.shared_budget) {
+        log::append_line(&config.log_path, &note);
+    }
+
     // Started AFTER reconciliation so the gateway's first request sees a
     // budget from which crashed predecessors' capacity has already been
     // reclaimed. The handle is kept alive for the life of `serve`; when
@@ -895,6 +901,15 @@ pub(crate) fn dispatch(
         Request::SharedBudget { shared_budget } => {
             use libra_governor_protocol::{SharedBudgetOutcome, SharedBudgetRequest};
             let rt = &config.shared_budget;
+            // A request that finishes work (settle, charge, tail) is followed
+            // by one bounded reconciler call. Admit makes at most one
+            // connector call of its own, so it is never followed by one.
+            let reconcile_after = !matches!(
+                shared_budget,
+                SharedBudgetRequest::Admit { .. }
+                    | SharedBudgetRequest::Check { .. }
+                    | SharedBudgetRequest::Status {}
+            );
             let outcome = match shared_budget {
                 SharedBudgetRequest::Admit {
                     session_id,
@@ -1023,6 +1038,11 @@ pub(crate) fn dispatch(
                     .map(|status| SharedBudgetOutcome::Status(Box::new(status)))
                 }
             };
+            if reconcile_after {
+                if let Err(e) = crate::enterprise_budget::reconcile(ledger, rt, 1) {
+                    log::append_line(&config.log_path, &format!("enterprise reconcile error: {e}"));
+                }
+            }
             match outcome {
                 Ok(outcome) => Response::SharedBudget(Box::new(outcome)),
                 Err(e) => {

@@ -737,6 +737,7 @@ name = "libra-governor-daemon"
 version = "0.0.5"
 dependencies = [
  "bytes",
+ "corporate-budget",
  "http-body-util",
  "hyper",
  "hyper-util",
