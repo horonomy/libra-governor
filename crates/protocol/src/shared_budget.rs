@@ -157,8 +157,19 @@ pub enum SharedBudgetRequest {
     Status {},
     /// One bounded enterprise reconciler pass (contract section 5): the
     /// answer is [`SharedBudgetOutcome::Reconciled`], or `NotConfigured`
-    /// when no `enterprise` block is in force.
-    Reconcile {},
+    /// when no `enterprise` block is in force. With no limits given the pass
+    /// may make up to 8 connector calls with no wall-clock bound, so it can
+    /// hold the daemon's serial accept loop for as long as they take; the
+    /// periodic tick passes small limits. The daemon clamps `max_calls` to
+    /// 1..=8 and `wall_ms` to 30 s.
+    Reconcile {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_calls: Option<u32>,
+        /// Stop starting new calls after this long; a call already running
+        /// finishes, and the first call is always allowed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        wall_ms: Option<u64>,
+    },
 }
 
 /// What one enterprise reconciler pass did and what it left owed.
@@ -178,12 +189,14 @@ pub struct EnterpriseReconcileReport {
     pub refused: u64,
     /// Why the pass stopped early (`circuit_open` or a registration cause).
     pub paused: Option<String>,
-    /// `in_doubt` reserves still unresolved after the pass. Zero while the
-    /// registration is unusable (nothing could be read).
+    /// `in_doubt` reserves still unresolved after the pass. Meaningless (zero)
+    /// when `paused` names an unusable registration: nothing could be read.
     pub in_doubt: u64,
     /// Every `rejected` op on the journal (an operator-visible conflict).
+    /// Meaningless (zero) when `paused` names an unusable registration.
     pub rejected_total: u64,
     /// Mirror ops still owed to the authority, due or backing off.
+    /// Meaningless (zero) when `paused` names an unusable registration.
     pub backlog: u64,
     pub breaker_open: bool,
 }
@@ -614,7 +627,23 @@ mod tests {
     #[test]
     fn reconcile_round_trips_with_its_report() {
         let request: SharedBudgetRequest = serde_json::from_str(r#"{"op":"reconcile"}"#).unwrap();
-        assert_eq!(request, SharedBudgetRequest::Reconcile {});
+        assert_eq!(
+            request,
+            SharedBudgetRequest::Reconcile {
+                max_calls: None,
+                wall_ms: None
+            }
+        );
+        let limited = SharedBudgetRequest::Reconcile {
+            max_calls: Some(2),
+            wall_ms: Some(3_000),
+        };
+        let json = serde_json::to_value(&limited).unwrap();
+        assert_eq!(json["max_calls"], 2);
+        assert_eq!(
+            serde_json::from_value::<SharedBudgetRequest>(json).unwrap(),
+            limited
+        );
         let out = SharedBudgetOutcome::Reconciled(Box::new(EnterpriseReconcileReport {
             calls: 2,
             paused: Some("circuit_open".into()),

@@ -1176,6 +1176,8 @@ fn fast_tick() -> libra_governor_daemon::enterprise_tick::TickConfig {
     libra_governor_daemon::enterprise_tick::TickConfig {
         interval: Duration::from_millis(50),
         max_backoff: Duration::from_millis(400),
+        max_calls: 2,
+        wall_budget: Duration::from_secs(3),
     }
 }
 
@@ -1331,6 +1333,8 @@ fn the_reconcile_request_returns_the_pass_report() {
     let slow = libra_governor_daemon::enterprise_tick::TickConfig {
         interval: Duration::from_secs(3_600),
         max_backoff: Duration::from_secs(3_600),
+        max_calls: 2,
+        wall_budget: Duration::from_secs(3),
     };
     let serving = Serving::start(&node, slow);
     let hold = allowed(
@@ -1344,7 +1348,10 @@ fn the_reconcile_request_returns_the_pass_report() {
     let envelope = libra_governor_protocol::RequestEnvelope {
         protocol_version: libra_governor_protocol::PROTOCOL_VERSION,
         request: Request::SharedBudget {
-            shared_budget: SharedBudgetRequest::Reconcile {},
+            shared_budget: SharedBudgetRequest::Reconcile {
+                max_calls: None,
+                wall_ms: None,
+            },
         },
     };
     libra_governor_protocol::wire::write_message(&stream, &envelope).unwrap();
