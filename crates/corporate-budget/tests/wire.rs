@@ -200,7 +200,12 @@ fn a_zero_hold_is_never_sent() {
 
 #[test]
 fn an_oversized_request_is_refused() {
-    let request = Request::new("x".repeat(20_000), pool(), RequestBody::Balance);
+    // Schema-valid in every checked field, so only the size cap can refuse it.
+    let big_pool: Pool = serde_json::from_value(
+        json!({"account_fingerprint": "a".repeat(20_000), "pool_alias": "b"}),
+    )
+    .unwrap();
+    let request = Request::new(INSTALLATION_ID, big_pool, RequestBody::Balance);
     assert!(matches!(
         request.encode(),
         Err(WireError::RequestTooLarge(_))
