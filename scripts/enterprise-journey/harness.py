@@ -55,6 +55,12 @@ def find_python():
     return found
 
 
+def company_segment(line):
+    """The `budget company ...` part of a statusline, so unrelated segments cannot add a WARN."""
+    i = line.find("budget company")
+    return line[i:] if i >= 0 else ""
+
+
 def now_iso(delta_ms=0):
     t = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(milliseconds=delta_ms)
     return t.strftime("%Y-%m-%dT%H:%M:%S.") + "%03dZ" % (t.microsecond // 1000)
@@ -234,9 +240,10 @@ class Node:
     # -- registration flow (the real operator surface) ----------------------
     def register_args(self):
         w = self.world
+        # -I -S: isolated, fast start-up (the connector call has a 1.5 s deadline)
         return ["register", "--registration-id", REG_ID, "--connector-id", "org.journey.connector",
                 "--connector-version", "1.0.0", "--executable", w.python,
-                "--arg", w.wrapper, "--arg", "--config", "--arg", w.connector_json,
+                "--arg", "-I", "--arg", "-S", "--arg", w.wrapper, "--arg", "--config", "--arg", w.connector_json,
                 "--arg", "--control", "--arg", w.control_path, "--arg", "--log", "--arg", w.call_log,
                 "--runtime-file", w.wrapper, "--runtime-file", w.connector_py,
                 "--runtime-file", w.connector_json,
@@ -366,7 +373,8 @@ class Node:
     def nudge(self):
         """A SessionEnd for an unused lane: a request that finishes work, so the daemon runs one
         bounded reconciler call after it (server.rs `reconcile_after`)."""
-        return self.hook("session-end", {"session_id": "jrn-nudge", "hook_event_name": "SessionEnd"})
+        return self.hook("session-end", {"session_id": "jrn-nudge", "hook_event_name": "SessionEnd",
+                                         "transcript_path": self.world.empty_transcript})
 
     # -- reads ---------------------------------------------------------------
     def status(self):
@@ -464,6 +472,10 @@ class World:
         self.control_path = os.path.join(self.root, "control.json")
         self.call_log = os.path.join(self.root, "calls.jsonl")
         self.token_file = os.path.join(self.install, "token")
+        # SessionEnd without a transcript_path never reaches the daemon; an empty one books nothing
+        # for a never-admitted lane and still triggers the post-request reconcile call.
+        self.empty_transcript = os.path.join(self.root, "empty.jsonl")
+        open(self.empty_transcript, "w").close()
         shutil.copyfile(os.path.join(HERE, "journey_connector.py"), self.wrapper)
         shutil.copyfile(os.path.join(SAMPLE, "connector.py"), self.connector_py)
         os.chmod(self.wrapper, 0o644)
