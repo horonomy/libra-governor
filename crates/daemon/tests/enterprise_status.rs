@@ -102,6 +102,10 @@ impl Fixture {
     }
 }
 
+fn message<'a>(checks: &'a [DoctorCheck], id: &str) -> &'a str {
+    &checks.iter().find(|c| c.id == id).unwrap().message
+}
+
 fn level(checks: &[DoctorCheck], id: &str) -> CheckLevel {
     checks
         .iter()
@@ -277,4 +281,44 @@ fn a_ready_registration_with_no_answer_yet_reports_unavailable() {
         ),
         (0, 0, 0)
     );
+}
+
+#[test]
+fn doctor_fix_text_names_the_real_corporate_budget_commands() {
+    let missing = Fixture::new(None, true).checks();
+    assert!(message(&missing, "enterprise_registration")
+        .contains("corporate-budget approve acme-ai-budget"));
+
+    let unapproved = Fixture::new(Some(false), true).checks();
+    assert!(message(&unapproved, "enterprise_registration")
+        .contains("corporate-budget approve acme-ai-budget"));
+
+    let disabled = Fixture::new(Some(true), true);
+    let mut reg = registration(&disabled.connector, true);
+    reg.enabled = false;
+    fs::write(
+        disabled
+            .dir
+            .path()
+            .join("corporate-budget/registrations/acme.json"),
+        serde_json::to_string(&reg).unwrap(),
+    )
+    .unwrap();
+    let checks = disabled.checks();
+    assert_eq!(level(&checks, "enterprise_registration"), CheckLevel::Error);
+    let text = message(&checks, "enterprise_registration");
+    assert!(
+        text.contains("corporate-budget enable acme-ai-budget"),
+        "{text}"
+    );
+    assert!(
+        text.contains("corporate-budget approve acme-ai-budget"),
+        "{text}"
+    );
+    assert!(!text.contains("\"enabled\""), "{text}");
+
+    let drift = Fixture::new(Some(true), true);
+    fs::write(&drift.connector, "#!/bin/sh\necho drifted\n").unwrap();
+    assert!(message(&drift.checks(), "enterprise_connector_digest")
+        .contains("corporate-budget approve acme-ai-budget"));
 }

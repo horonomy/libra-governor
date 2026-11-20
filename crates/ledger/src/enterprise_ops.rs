@@ -1341,6 +1341,37 @@ impl LedgerStore {
         Ok(tagged)
     }
 
+    /// Request ids of acked `reserve` ops whose local hold is still active
+    /// (neither settled, released nor expired) at `now`: the lanes a lease
+    /// lapse can affect. Read-only.
+    pub fn enterprise_live_acked_reserve_ids(
+        &self,
+        installation_id: &str,
+        now: OffsetDateTime,
+    ) -> Result<Vec<String>, LedgerError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT ro.request_id, r.expires_at
+             FROM shared_pool_reservations r
+             JOIN enterprise_budget_ops ro
+               ON ro.reservation_id = r.id AND ro.op = 'reserve' AND ro.state = 'acked'
+              AND ro.installation_id = ?1
+             WHERE r.is_charge = 0 AND r.state = 'active'
+             ORDER BY r.created_at, r.id",
+        )?;
+        let rows = stmt
+            .query_map([installation_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut ids = Vec::new();
+        for (request_id, expires_at) in rows {
+            if parse_time(&expires_at)? > now {
+                ids.push(request_id);
+            }
+        }
+        Ok(ids)
+    }
+
     /// Installations whose enterprise mode is recorded as in force. Read-only:
     /// doctor uses it to see mode left on after the `enterprise` block was
     /// removed (the daemon switches it off on its next pass).

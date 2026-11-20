@@ -301,7 +301,21 @@ fn enterprise_findings(
             message: c.message,
         })
         .collect();
-    let finding = |id, severity, message: String| Finding {
+    let codex_marker =
+        std::fs::symlink_metadata(state_dir.join(budget_gate::CODEX_MARKER_FILE_NAME))
+            .is_ok_and(|m| m.is_file());
+    if codex_marker {
+        findings.push(Finding {
+            id: "enterprise_codex_unsupported",
+            severity: Severity::Error,
+            message: "the Codex marker and an `enterprise` block are both present, but Codex \
+                      lanes and gateway mode are excluded from the enterprise budget: Codex \
+                      sessions stay ungated by the authority. Remove the Codex marker or the \
+                      `enterprise` block"
+                .to_string(),
+        });
+    }
+    let finding = |id, severity: Severity, message: String| Finding {
         id,
         severity,
         message,
@@ -341,6 +355,16 @@ fn enterprise_findings(
     ));
     findings
 }
+
+/// Authority error classes the contract (section 5) marks as doctor Errors.
+const ALARM_CODES: [&str; 6] = [
+    "conflict",
+    "wrong_pool",
+    "request_fenced",
+    "unauthenticated",
+    "invalid",
+    "incompatible",
+];
 
 fn enterprise_runtime_findings(e: &libra_governor_protocol::EnterpriseStatus) -> Vec<Finding> {
     if e.connector_state == "busy" {
@@ -434,14 +458,35 @@ fn enterprise_runtime_findings(e: &libra_governor_protocol::EnterpriseStatus) ->
             }
         },
     );
+    let classes = |counts: &std::collections::BTreeMap<String, u64>| {
+        if counts.is_empty() {
+            return "no code recorded".to_string();
+        }
+        counts
+            .iter()
+            .map(|(code, n)| format!("{code}={n}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let alarming = |counts: &std::collections::BTreeMap<String, u64>| {
+        counts.keys().any(|c| ALARM_CODES.contains(&c.as_str()))
+    };
     findings.push(if e.rejected_ops > 0 {
         Finding {
             id: "enterprise_rejected",
-            severity: Severity::Warn,
+            // Contract section 5: these code classes are doctor Errors.
+            severity: if alarming(&e.rejected_by_code) {
+                Severity::Error
+            } else {
+                Severity::Warn
+            },
             message: format!(
-                "{} op(s) were refused for good by the authority, so the pool does not reflect \
-                 them; review them with the authority's operator",
-                e.rejected_ops
+                "{} op(s) were refused for good by the authority ({}; {} unsynced_conflict), so \
+                 the pool does not reflect them and they are never retried; review them with \
+                 the authority's operator",
+                e.rejected_ops,
+                classes(&e.rejected_by_code),
+                e.unsynced_conflict
             ),
         }
     } else {
@@ -451,6 +496,30 @@ fn enterprise_runtime_findings(e: &libra_governor_protocol::EnterpriseStatus) ->
             message: "no op was refused for good by the authority".to_string(),
         }
     });
+    if alarming(&e.in_doubt_by_code) {
+        findings.push(Finding {
+            id: "enterprise_authority_error",
+            severity: Severity::Error,
+            message: format!(
+                "in-doubt reserve(s) last failed with an authority error class that needs the \
+                 operator ({}); recovery (get, then release) stalls while it persists and an \
+                 orphan grant stays a provisional charge. Fix the connector or its credential",
+                classes(&e.in_doubt_by_code)
+            ),
+        });
+    }
+    if e.lease_lapsed_holds > 0 {
+        findings.push(Finding {
+            id: "enterprise_lease_lapsed",
+            severity: Severity::Warn,
+            message: format!(
+                "{} lane(s) hold a lease_lapsed hold: the authority counts the full hold \
+                 provisionally until a settle replaces it (a daemon restart also counts every \
+                 lease as elapsed); no action unless it persists",
+                e.lease_lapsed_holds
+            ),
+        });
+    }
     findings.push(if e.orphan_expiries.count > 0 {
         Finding {
             id: "enterprise_orphan_expiries",
@@ -2465,6 +2534,96 @@ mod tests {
         let ok = runtime_finding(|e| e.mirror_backlog = 0, "enterprise_backlog");
         assert_eq!(ok.severity, Severity::Ok);
         assert!(!ok.message.contains("900"), "{}", ok.message);
+    }
+
+    fn runtime_findings(
+        edit: impl FnOnce(&mut libra_governor_protocol::EnterpriseStatus),
+    ) -> Vec<Finding> {
+        let mut e = shared_budget_view::fixtures::sample_enterprise();
+        edit(&mut e);
+        enterprise_runtime_findings(&e)
+    }
+
+    #[test]
+    fn rejected_ops_follow_the_contract_severity_by_code_class() {
+        for code in [
+            "conflict",
+            "request_fenced",
+            "wrong_pool",
+            "unauthenticated",
+        ] {
+            let findings = runtime_findings(|e| {
+                e.rejected_ops = 1;
+                e.rejected_by_code.insert(code.into(), 1);
+                e.unsynced_conflict = u64::from(code == "conflict");
+            });
+            let f = find(&findings, "enterprise_rejected");
+            assert_eq!(f.severity, Severity::Error, "{code}");
+            assert!(f.message.contains(&format!("{code}=1")), "{}", f.message);
+        }
+        let findings = runtime_findings(|e| {
+            e.rejected_ops = 1;
+            e.rejected_by_code.insert("not_authorized".into(), 1);
+        });
+        assert_eq!(
+            find(&findings, "enterprise_rejected").severity,
+            Severity::Warn
+        );
+        let findings = runtime_findings(|e| {
+            e.rejected_ops = 2;
+            e.rejected_by_code.insert("conflict".into(), 2);
+            e.unsynced_conflict = 2;
+        });
+        assert!(find(&findings, "enterprise_rejected")
+            .message
+            .contains("2 unsynced_conflict"));
+    }
+
+    #[test]
+    fn alarming_in_doubt_codes_are_errors_and_ordinary_ones_are_not() {
+        let findings = runtime_findings(|e| {
+            e.unresolved_reserves = 1;
+            e.in_doubt_by_code.insert("wrong_pool".into(), 1);
+        });
+        assert_eq!(
+            find(&findings, "enterprise_authority_error").severity,
+            Severity::Error
+        );
+        let findings = runtime_findings(|e| {
+            e.unresolved_reserves = 1;
+            e.in_doubt_by_code.insert("unavailable".into(), 1);
+        });
+        assert!(findings
+            .iter()
+            .all(|f| f.id != "enterprise_authority_error"));
+    }
+
+    #[test]
+    fn lease_lapsed_holds_are_flagged_only_when_present() {
+        let findings = runtime_findings(|e| e.lease_lapsed_holds = 2);
+        assert_eq!(
+            find(&findings, "enterprise_lease_lapsed").severity,
+            Severity::Warn
+        );
+        let findings = runtime_findings(|_| {});
+        assert!(findings.iter().all(|f| f.id != "enterprise_lease_lapsed"));
+    }
+
+    #[test]
+    fn the_codex_marker_with_an_enterprise_block_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let down = enterprise_down();
+        let without = enterprise_findings("acme", dir.path(), &down);
+        assert!(without
+            .iter()
+            .all(|f| f.id != "enterprise_codex_unsupported"));
+        std::fs::write(dir.path().join(budget_gate::CODEX_MARKER_FILE_NAME), b"").unwrap();
+        let with = enterprise_findings("acme", dir.path(), &down);
+        let f = find(&with, "enterprise_codex_unsupported");
+        assert_eq!(f.severity, Severity::Error);
+        assert!(f
+            .message
+            .contains("Remove the Codex marker or the `enterprise` block"));
     }
 
     #[test]

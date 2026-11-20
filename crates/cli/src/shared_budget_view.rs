@@ -878,6 +878,10 @@ fn render_enterprise(out: &mut String, e: &EnterpriseStatus) {
             String::new()
         }
     ));
+    out.push_str(&format!(
+        "  Alarms: {} unsynced_conflict op(s) (never retried); {} lease_lapsed hold(s)\n",
+        e.unsynced_conflict, e.lease_lapsed_holds
+    ));
     out.push_str("  Enterprise limits:\n");
     for item in ENTERPRISE_NOT_COVERED {
         out.push_str(&format!("    - {item}\n"));
@@ -1156,6 +1160,10 @@ pub(crate) mod fixtures {
             mirror_backlog_oldest_age_secs: None,
             mirror_backlog_unjournalled: 0,
             rejected_ops: 0,
+            rejected_by_code: Default::default(),
+            in_doubt_by_code: Default::default(),
+            unsynced_conflict: 0,
+            lease_lapsed_holds: 0,
             orphan_expiries: EnterpriseOrphanView {
                 count: 0,
                 oldest_age_secs: None,
@@ -1638,6 +1646,7 @@ mod tests {
         );
         assert!(text.contains("no hard cap"), "{text}");
         assert!(text.contains("not the company balance"), "{text}");
+        assert!(text.contains("0 unsynced_conflict op(s)"), "{text}");
     }
 
     fn segment(edit: impl FnOnce(&mut libra_governor_protocol::EnterpriseStatus)) -> String {
