@@ -861,6 +861,16 @@ fn rotate(args: &[String]) -> Outcome<()> {
         return Err(usage("rotate-installation-id takes no arguments"));
     }
     let state_dir = state_dir()?;
+    let socket = libra_governor_daemon::paths::socket_path()
+        .map_err(|e| fail("no_state_directory", e.to_string()))?;
+    // This process opens the ledger itself; a live daemon would hold the old
+    // installation id in memory and keep admitting under it.
+    if std::os::unix::net::UnixStream::connect(&socket).is_ok() {
+        return Err(fail(
+            "rotate_refused_daemon_running",
+            "the daemon is running; stop it first with `libra-governor daemon stop`",
+        ));
+    }
     let ledger_path = libra_governor_daemon::paths::ledger_path()
         .map_err(|e| fail("no_state_directory", e.to_string()))?;
     if !ledger_path.exists() {
