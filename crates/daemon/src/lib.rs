@@ -10,6 +10,7 @@
 pub mod config_file;
 pub mod contract;
 pub mod enterprise_budget;
+pub mod enterprise_tick;
 mod execution_owner;
 pub mod extension_authority;
 pub mod features;
@@ -33,7 +34,7 @@ pub mod usage;
 
 pub use server::{
     begin_gateway, bind_or_detect_running, default_admission_policy, handle_connection,
-    legacy_bounded_policy, serve, DaemonConfig, DaemonError, GatewayStartup,
+    legacy_bounded_policy, serve, serve_with_tick, DaemonConfig, DaemonError, GatewayStartup,
     DEFAULT_PROGRESSIVE_INTERVAL_SECS,
 };
 

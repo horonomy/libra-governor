@@ -245,8 +245,8 @@ pub(crate) struct Active {
     pub(crate) installation_id: String,
     lane_key: Vec<u8>,
     /// Reserve request id to the monotonic instant its lease elapses. One
-    /// entry per acked reserve and never pruned (L3, tracked: the map is
-    /// process memory, bounded by the reserves one daemon run makes).
+    /// entry per acked reserve; [`prune_leases`] drops it once the hold is
+    /// no longer active (L3), after which the lease reads as elapsed.
     leases: HashMap<String, Instant>,
     balance: Option<CachedBalance>,
     mode_on: bool,
@@ -327,6 +327,13 @@ impl EnterpriseRuntime {
                 *deadline = deadline.checked_sub(by).unwrap_or_else(Instant::now);
             }
         }
+    }
+
+    /// Test seam: how many leases are tracked.
+    #[doc(hidden)]
+    pub fn lease_count(&self) -> usize {
+        let guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        guard.as_ref().map_or(0, |active| active.leases.len())
     }
 }
 
@@ -1092,8 +1099,8 @@ fn reconcile_active(
     Ok(report)
 }
 
-/// A bounded reconciler pass (P7 schedules it; admission and the request
-/// handlers call it with one call, start-up with
+/// A bounded reconciler pass (the tick and `Reconcile` use [`reconcile_pass`];
+/// the request handlers call it with one call, start-up with
 /// [`STARTUP_DRAIN_CALLS`]). Does nothing without a valid `enterprise`
 /// block, and pauses (no spawn) while the registration is unusable.
 pub fn reconcile(
@@ -1120,7 +1127,96 @@ pub fn reconcile(
     let now = rt.now();
     let active = active_mut(&mut guard);
     ensure_mode(active, ledger, now)?;
-    reconcile_active(active, ledger, now, max_calls)
+    let report = reconcile_active(active, ledger, now, max_calls)?;
+    prune_leases(active, ledger);
+    Ok(report)
+}
+
+/// Drops the lease of every hold that is no longer active. A lookup error
+/// keeps the entry: a lease is forgotten only once its hold is provably
+/// final, and a forgotten lease reads as elapsed (the conservative side).
+fn prune_leases(active: &mut Active, ledger: &LedgerStore) {
+    active
+        .leases
+        .retain(|request_id, _| match ledger.enterprise_op(request_id) {
+            Ok(Some(op)) => match op
+                .reservation_id
+                .map(|id| ledger.get_shared_reservation(id))
+            {
+                Some(Ok(Some(hold))) => hold.state == ReservationState::Active,
+                Some(Err(_)) => true,
+                _ => false,
+            },
+            Ok(None) => false,
+            Err(_) => true,
+        });
+}
+
+/// Calls a scheduled or explicit pass may make (contract section 5).
+pub const PASS_CALLS: usize = 8;
+
+/// What a scheduled or explicit pass did, and what it left owed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PassReport {
+    pub report: ReconcileReport,
+    pub in_doubt: usize,
+    pub rejected_total: usize,
+    pub backlog: usize,
+    pub breaker_open: bool,
+}
+
+/// The wire form of a pass, for the `Reconcile` answer.
+pub fn wire_report(pass: &PassReport) -> libra_governor_protocol::EnterpriseReconcileReport {
+    let n = |v: usize| u64::try_from(v).unwrap_or(u64::MAX);
+    libra_governor_protocol::EnterpriseReconcileReport {
+        calls: n(pass.report.calls),
+        acked: n(pass.report.acked),
+        resolved: n(pass.report.resolved),
+        rejected: n(pass.report.rejected),
+        failed: n(pass.report.failed),
+        refused: n(pass.report.refused),
+        paused: pass.report.paused.clone(),
+        in_doubt: n(pass.in_doubt),
+        rejected_total: n(pass.rejected_total),
+        backlog: n(pass.backlog),
+        breaker_open: pass.breaker_open,
+    }
+}
+
+/// Whether a valid `enterprise` block is in force right now.
+pub fn block_in_force(rt: &SharedBudgetRuntime) -> bool {
+    selector_of(&rt.effective().state).is_some()
+}
+
+/// The heartbeat and `Reconcile` pass: a TTL sweep first, so a hold that
+/// lapsed with no traffic is expired locally (and then carried or left to
+/// the authority's provisional charge by the reconciler, never released),
+/// then up to `max_calls` connector calls. `None` without an `enterprise`
+/// block, in which case nothing is swept.
+pub fn reconcile_pass(
+    ledger: &mut LedgerStore,
+    rt: &SharedBudgetRuntime,
+    max_calls: usize,
+) -> Result<Option<PassReport>, SharedBudgetError> {
+    let in_force = block_in_force(rt);
+    if in_force {
+        ledger.expire_stale_shared_pool_reservations(rt.now())?;
+    }
+    let report = reconcile(ledger, rt, max_calls)?;
+    if !in_force {
+        return Ok(None);
+    }
+    let mut pass = PassReport {
+        report,
+        ..PassReport::default()
+    };
+    if let Some(snapshot) = snapshot(ledger, rt)? {
+        pass.in_doubt = snapshot.unresolved_reserves;
+        pass.rejected_total = snapshot.rejected_ops;
+        pass.backlog = snapshot.mirror_backlog;
+        pass.breaker_open = snapshot.breaker_open;
+    }
+    Ok(Some(pass))
 }
 
 /// Daemon start, before the socket accepts: every `pending` op becomes
