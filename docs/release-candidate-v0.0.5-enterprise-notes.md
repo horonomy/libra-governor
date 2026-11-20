@@ -6,9 +6,10 @@ publishing is a separate founder decision. Paste into
 `docs/release-procedure-v0.0.5.md` is met at the final SHA and each sentence is
 re-checked against the evidence in
 [`ACCEPTANCE-ENTERPRISE.md`](acceptance/ACCEPTANCE-ENTERPRISE.md). At the time
-of writing the feature is implemented on the integration branch, its slice
-tests passed on earlier heads, the integration run failed on its first head
-and has not been re-run, and no end-to-end journey has run.
+of writing the feature is implemented on the integration branch (`02b6613`),
+the whole workspace passed locally at that head, an eight-scenario journey
+passed against one unchanged binary, and hosted CI has not run
+(`CI_UNAVAILABLE_EXTERNAL`: the org Actions budget is exhausted).
 
 ## Enterprise shared budget (preview)
 
@@ -31,7 +32,7 @@ denies new holds.
 ### New for operators
 
 - `libra-governor corporate-budget register | approve | list | show | enable |
-  disable | test | rotate-installation-id`. `approve` measures the connector
+  disable | test | verify | rotate-installation-id`. `approve` measures the connector
   itself and requires `--yes --expect <fingerprint>` from the preview.
 - An `enterprise: { "registration_id": ... }` block in `shared-budget.json`.
 - Authority figures, freshness, breaker, backlog, rejected ops and orphan
@@ -62,8 +63,8 @@ See the [operator guide](corporate-budget/operator-guide.md).
 ### Not covered in this release
 
 - **Codex.** Codex lanes keep the local path and never reach the authority.
-  `doctor` does not currently warn when the Codex marker and the `enterprise`
-  block coexist.
+  `doctor` reports an Error (`enterprise_codex_unsupported`) when the Codex
+  marker and the `enterprise` block coexist.
 - **Gateway mode.** `enterprise` with `enforcement = "gateway"` is an invalid
   config and denies every prompt.
 - A hard cap, signed responses, token or request units, HTTP transport, more
@@ -75,13 +76,19 @@ See the [operator guide](corporate-budget/operator-guide.md).
 
 Nothing below may be claimed beyond this list.
 
-- Per-slice suites (admission, reconciler, status/doctor, CLI) passed on
-  earlier heads, against a loopback fake authority. They have not passed
-  together at the integration head.
-- Integration run at `b340bec`: failed to build (a merge defect in a test
-  file, since repaired, not re-run).
-- Not run: golden journey with two installations, upgrade and rollback with an
-  unchanged binary, no-`enterprise` byte-identical goldens, Admit latency.
+- Whole workspace at `02b6613`: fmt, clippy `-D warnings`, compile and tests
+  all exit 0 (180 targets, 3514 passed, 0 failed, 40 ignored), local run.
+- Golden journey, eight scenarios, two daemons and one fictional USD 500
+  pool, against a loopback fake authority and one binary (sha256 unchanged):
+  concurrent admission, settle and charge once, crash recovery, lease lapse,
+  fail-closed faults, block removal and rotation, upgrade and rollback. All
+  scenarios passed; the driver exited 1 on a summary-writer bug and a
+  clean-exit rerun is pending.
+- Not covered by the journey: settle `seq` amend and a release mirror outside
+  recovery.
+- Not run: hosted CI, byte-identical no-`enterprise` goldens, Admit latency,
+  independent review of the final heads (earlier heads passed), any real
+  authority.
 
 Related: [operator guide](corporate-budget/operator-guide.md),
 [contract](corporate-budget/contract.md),
