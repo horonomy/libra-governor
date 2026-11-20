@@ -208,6 +208,12 @@ impl Rig {
         assert_eq!(out.code, 0, "{}", out.stderr);
     }
 
+    /// Approves an already registered registration.
+    fn approved_after_register(&self) {
+        let out = self.approve_yes();
+        assert_eq!(out.code, 0, "{}", out.stderr);
+    }
+
     /// The fingerprint a preview prints (approve exits 3 without `--yes`).
     fn fingerprint(&self) -> String {
         let out = self.sandbox.run(&["approve", REG]);
@@ -473,6 +479,59 @@ fn test_sends_describe_and_balance_only() {
     let human = rig.sandbox.run(&["test", REG]);
     assert_eq!(human.code, 0);
     assert!(human.stdout.contains("balance ok"));
+}
+
+#[test]
+fn verify_rechecks_identity_and_sends_describe_only() {
+    let rig = Rig::new();
+    rig.approved();
+    let before = rig.requests().len();
+    // verify needs no balance, unlike test.
+    fs::remove_file(rig.dir.path().join("balance.json")).unwrap();
+
+    let doc = rig.sandbox.json(&["verify", REG, "--json"]);
+    assert_eq!(doc["ok"], true);
+    assert_eq!(doc["identity"], "ok");
+    assert_eq!(doc["registration_id"], REG);
+    assert!(doc.get("balance").is_none());
+    assert_eq!(doc["describe"]["capabilities"]["get"], true);
+    assert_eq!(doc["describe"]["max_hold"], "100000");
+
+    let ops: Vec<_> = rig.requests()[before..]
+        .iter()
+        .map(|r| r["op"].clone())
+        .collect();
+    assert_eq!(ops, [json!("describe")]);
+    let human = rig.sandbox.run(&["verify", REG]);
+    assert_eq!(human.code, 0);
+    assert!(human.stdout.contains("identity ok"));
+
+    let tested = rig.sandbox.run(&["test", REG]);
+    assert_eq!(tested.code, 1);
+}
+
+#[test]
+fn verify_describe_section_matches_test() {
+    let rig = Rig::new();
+    rig.approved();
+    let verified = rig.sandbox.json(&["verify", REG, "--json"]);
+    let tested = rig.sandbox.json(&["test", REG, "--json"]);
+    assert_eq!(verified["describe"], tested["describe"]);
+}
+
+#[test]
+fn verify_fails_closed_on_drift_and_when_not_approved() {
+    let rig = Rig::new();
+    assert_eq!(rig.register().code, 0);
+    let out = rig.sandbox.run(&["verify", REG]);
+    assert_eq!(out.code, 1);
+    assert!(out.stderr.contains("error: call_failed:"), "{}", out.stderr);
+
+    rig.approved_after_register();
+    rig.tamper();
+    let out = rig.sandbox.run(&["verify", REG]);
+    assert_eq!(out.code, 1);
+    assert!(out.stderr.contains("error: call_failed:"), "{}", out.stderr);
 }
 
 #[test]
