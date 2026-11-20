@@ -437,6 +437,32 @@ pub(crate) fn prepare<'a>(
     selector: &EnterpriseSelector,
     create_identity: bool,
 ) -> Result<Guard<'a>, Denial> {
+    prepare_with(runtime, state_dir, selector, create_identity, true)
+}
+
+/// Cause code of a non-blocking [`prepare_with`] that found the runtime in use.
+const RUNTIME_BUSY: &str = "runtime_busy";
+
+/// [`prepare`], optionally refusing to wait for the runtime lock. An
+/// admission holds it across a connector call (up to the registration's
+/// timeout), so a status read must not queue behind it.
+fn prepare_with<'a>(
+    runtime: &'a EnterpriseRuntime,
+    state_dir: Option<&Path>,
+    selector: &EnterpriseSelector,
+    create_identity: bool,
+    blocking: bool,
+) -> Result<Guard<'a>, Denial> {
+    // Probe first so a busy runtime is reported as busy, not as whatever the
+    // registration files happen to say.
+    if !blocking
+        && matches!(
+            runtime.active.try_lock(),
+            Err(std::sync::TryLockError::WouldBlock)
+        )
+    {
+        return Err(Denial::unavailable(RUNTIME_BUSY));
+    }
     // The block is in force: a later removal must switch the mode off again.
     runtime.off_synced.store(false, Ordering::SeqCst);
     let dir = state_dir.ok_or_else(|| Denial::config("no_state_directory"))?;
@@ -453,7 +479,17 @@ pub(crate) fn prepare<'a>(
         return Err(Denial::config("registration_unapproved"));
     }
     let identity = load_identity(&home, create_identity)?;
-    let mut guard = runtime.active.lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = if blocking {
+        runtime.active.lock().unwrap_or_else(|e| e.into_inner())
+    } else {
+        match runtime.active.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                return Err(Denial::unavailable(RUNTIME_BUSY))
+            }
+        }
+    };
     let unchanged = guard.as_ref().is_some_and(|a| {
         a.client.registration() == &registration && a.installation_id == identity.installation_id
     });
@@ -1259,6 +1295,8 @@ pub enum ConnectorState {
     Ready,
     /// Missing, disabled, unapproved or unreadable; the cause code.
     Unusable(String),
+    /// An admission or reconcile holds the runtime; nothing was read.
+    Busy,
 }
 
 /// A read-only view for the status and CLI slices (P8, P9). Ledger and
@@ -1295,12 +1333,23 @@ pub fn snapshot(
         return Ok(None);
     };
     let now = rt.now();
-    let guard = match prepare(rt.enterprise(), state_dir(rt).as_deref(), &selector, false) {
+    let guard = match prepare_with(
+        rt.enterprise(),
+        state_dir(rt).as_deref(),
+        &selector,
+        false,
+        false,
+    ) {
         Ok(guard) => guard,
         Err(denial) => {
+            let busy = denial.detail == RUNTIME_BUSY;
             return Ok(Some(EnterpriseSnapshot {
                 registration_id: selector.registration_id,
-                connector_state: ConnectorState::Unusable(denial.detail),
+                connector_state: if busy {
+                    ConnectorState::Busy
+                } else {
+                    ConnectorState::Unusable(denial.detail)
+                },
                 installation_id: None,
                 breaker_open: false,
                 consecutive_failures: 0,
@@ -1311,7 +1360,7 @@ pub fn snapshot(
                 max_staleness_secs: None,
                 rejected_ops: 0,
                 orphan_expiries: OrphanExpiries::default(),
-            }))
+            }));
         }
     };
     let active = active_ref(&guard);
@@ -1367,6 +1416,7 @@ pub fn status_view(
     let (connector_state, connector_detail) = match &snap.connector_state {
         ConnectorState::Ready => ("ready", None),
         ConnectorState::Unusable(cause) => ("unusable", Some(sanitize(cause))),
+        ConnectorState::Busy => ("busy", None),
     };
     let age = snap.balance.as_ref().map(|(_, age)| *age);
     Ok(Some(EnterpriseStatus {
@@ -1585,6 +1635,26 @@ fn identity_checks(home: &Path) -> Vec<DoctorCheck> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn status_view_does_not_wait_for_a_busy_runtime() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("shared-budget.json"),
+            r#"{"schema_version":1,"monthly_cap_usd_cents":100000,"time_zone":"UTC","turn_hold_usd_cents":1000,"enterprise":{"registration_id":"acme"}}"#,
+        )
+        .unwrap();
+        let rt = SharedBudgetRuntime::load(dir.path());
+        let ledger = LedgerStore::open_in_memory().unwrap();
+        // What an admission holds across a connector call.
+        let _held = rt.enterprise().active.lock().unwrap();
+        let started = Instant::now();
+        let view = status_view(&ledger, &rt).unwrap().unwrap();
+        assert!(started.elapsed() < Duration::from_millis(500));
+        assert_eq!(view.connector_state, "busy");
+        assert_eq!(view.freshness, "unavailable");
+        assert!(view.balance.is_none());
+    }
 
     #[test]
     fn freshness_follows_the_registration_limit() {
