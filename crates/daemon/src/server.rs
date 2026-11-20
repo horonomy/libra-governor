@@ -464,6 +464,19 @@ pub(crate) fn reconcile_stale_reservations(ledger: &mut LedgerStore, config: &Da
 /// connection; per-connection errors are caught and logged, never
 /// propagated (one bad request must not take the daemon down).
 pub fn serve(listener: UnixListener, config: &DaemonConfig) -> Result<(), DaemonError> {
+    serve_with_tick(
+        listener,
+        config,
+        crate::enterprise_tick::TickConfig::default(),
+    )
+}
+
+/// [`serve`] with an explicit cadence for the enterprise reconcile tick.
+pub fn serve_with_tick(
+    listener: UnixListener,
+    config: &DaemonConfig,
+    tick: crate::enterprise_tick::TickConfig,
+) -> Result<(), DaemonError> {
     let mut ledger = LedgerStore::open(&config.ledger_path)?;
     let mut current_task: Option<TaskSummary> = None;
 
@@ -491,6 +504,8 @@ pub fn serve(listener: UnixListener, config: &DaemonConfig) -> Result<(), Daemon
     // `_` pattern would drop it immediately and stop the dispatcher the
     // instant it started.
     let _extension_dispatcher = start_extensions(config);
+    // Same `let _x` discipline: dropping the handle stops the tick.
+    let _enterprise_tick = crate::enterprise_tick::start(&listener, config, tick);
 
     for incoming in listener.incoming() {
         let stream = match incoming {
