@@ -1,0 +1,632 @@
+//! End-to-end tests of `libra-governor corporate-budget` (HORO-2570 P9):
+//! the real binary against an isolated `LIBRA_GOVERNOR_STATE_DIR` and a
+//! fictional shell connector (`tests/fixtures/corporate_budget/connector.sh`).
+//! Nothing here touches a network or a real credential.
+
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use corporate_budget::identity;
+use corporate_budget::registration::Registration;
+use libra_governor_daemon::shared_budget::{self, SharedBudgetRuntime};
+use libra_governor_ledger::LedgerStore;
+use libra_governor_protocol::SharedBudgetOutcome;
+use serde_json::{json, Value};
+
+const REG: &str = "acme-ai-budget";
+
+fn bin() -> &'static str {
+    env!("CARGO_BIN_EXE_libra-governor")
+}
+
+struct Out {
+    code: i32,
+    stdout: String,
+    stderr: String,
+}
+
+struct Sandbox {
+    _dir: tempfile::TempDir,
+    state_dir: PathBuf,
+}
+
+impl Sandbox {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let state_dir = dir.path().join("state");
+        Self {
+            _dir: dir,
+            state_dir,
+        }
+    }
+
+    fn run(&self, args: &[&str]) -> Out {
+        let mut full = vec!["corporate-budget"];
+        full.extend_from_slice(args);
+        let output = Command::new(bin())
+            .args(&full)
+            .env("LIBRA_GOVERNOR_STATE_DIR", &self.state_dir)
+            .output()
+            .unwrap();
+        Out {
+            code: output.status.code().unwrap(),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        }
+    }
+
+    fn home(&self) -> PathBuf {
+        self.state_dir.join("corporate-budget")
+    }
+
+    fn registration_file(&self) -> PathBuf {
+        self.home().join(format!("registrations/{REG}.json"))
+    }
+
+    fn json(&self, args: &[&str]) -> Value {
+        let out = self.run(args);
+        assert_eq!(out.code, 0, "{args:?}: {}", out.stderr);
+        serde_json::from_str(&out.stdout).unwrap()
+    }
+}
+
+fn mode(path: &Path) -> u32 {
+    fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+fn envelope(with_balance: bool, display: &str) -> Value {
+    let mut envelope = json!({
+        "authority_id": "example-budget-api",
+        "pool": {"account_fingerprint": "example-eng", "pool_alias": "ai-coding-usd"},
+        "scope": {"kind": "team", "id": "eng", "display": display},
+        "principal": "installation-a",
+        "unit": "usd_cents",
+        "window": {"id": "2026-11", "kind": "calendar_month"},
+        "as_of": "2026-11-16T12:00:00Z"
+    });
+    if with_balance {
+        envelope["balance"] = json!({
+            "limit": "50000", "spent_settled": "12000", "held_active": "3000",
+            "spent_other": "500", "remaining": "34500", "version": "812"
+        });
+    }
+    envelope
+}
+
+fn describe_frame(display: &str, get: bool) -> Value {
+    json!({
+        "contract_version": "libra.corporate-budget/0.1",
+        "ok": true,
+        "op": "describe",
+        "envelope": envelope(false, display),
+        "result": {
+            "capabilities": {"reserve": true, "settle": true, "release": true,
+                             "charge": true, "get": get},
+            "accepted_bases": ["libra-list-price-equivalent-usd"],
+            "max_hold": "100000"
+        }
+    })
+}
+
+fn balance_frame() -> Value {
+    json!({
+        "contract_version": "libra.corporate-budget/0.1",
+        "ok": true,
+        "op": "balance",
+        "envelope": envelope(true, "Engineering"),
+        "result": {}
+    })
+}
+
+/// A fictional connector directory plus its sandbox.
+struct Rig {
+    sandbox: Sandbox,
+    dir: tempfile::TempDir,
+    script: PathBuf,
+}
+
+impl Rig {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("connector.sh");
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/corporate_budget/connector.sh"),
+            &script,
+        )
+        .unwrap();
+        let rig = Rig {
+            sandbox: Sandbox::new(),
+            dir,
+            script,
+        };
+        rig.frame("describe", &describe_frame("Engineering", true));
+        rig.frame("balance", &balance_frame());
+        rig
+    }
+
+    fn frame(&self, op: &str, value: &Value) {
+        fs::write(
+            self.dir.path().join(format!("{op}.json")),
+            serde_json::to_vec(value).unwrap(),
+        )
+        .unwrap();
+    }
+
+    fn capture(&self) -> PathBuf {
+        self.dir.path().join("capture.txt")
+    }
+
+    fn register(&self) -> Out {
+        self.register_as(REG, "ai-coding-usd")
+    }
+
+    fn register_as(&self, id: &str, alias: &str) -> Out {
+        let dir = self.dir.path().to_str().unwrap();
+        let capture = self.capture();
+        self.sandbox.run(&[
+            "register",
+            "--registration-id",
+            id,
+            "--connector-id",
+            "com.example.budget-connector",
+            "--connector-version",
+            "1.2.0",
+            "--executable",
+            self.script.to_str().unwrap(),
+            "--arg",
+            dir,
+            "--arg",
+            capture.to_str().unwrap(),
+            "--authority-id",
+            "example-budget-api",
+            "--pool-fingerprint",
+            "example-eng",
+            "--pool-alias",
+            alias,
+            "--amount-basis",
+            "libra-list-price-equivalent-usd",
+            "--endpoint-owner",
+            "Example FinOps",
+            "--consented-by",
+            "operator",
+            "--consent-reference",
+            "ticket-1",
+        ])
+    }
+
+    fn approved(&self) {
+        assert_eq!(self.register().code, 0);
+        let out = self.sandbox.run(&["approve", REG, "--yes"]);
+        assert_eq!(out.code, 0, "{}", out.stderr);
+    }
+
+    fn requests(&self) -> Vec<Value> {
+        fs::read_to_string(self.capture())
+            .unwrap_or_default()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+}
+
+fn sha256_of(path: &Path) -> String {
+    let out = Command::new("shasum")
+        .args(["-a", "256"])
+        .arg(path)
+        .output()
+        .unwrap();
+    String::from_utf8(out.stdout)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn register_writes_private_files_and_refuses_to_overwrite() {
+    let rig = Rig::new();
+    let out = rig.register();
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(mode(&rig.sandbox.registration_file()), 0o600);
+    assert_eq!(mode(&rig.sandbox.home().join("installation_id")), 0o600);
+    let before = fs::read(rig.sandbox.registration_file()).unwrap();
+
+    let again = rig.register();
+    assert_eq!(again.code, 1);
+    assert!(
+        again.stderr.contains("error: registration_exists:"),
+        "{}",
+        again.stderr
+    );
+    assert_eq!(fs::read(rig.sandbox.registration_file()).unwrap(), before);
+
+    // A second enabled registration for the same pool is refused too.
+    let clash = rig.register_as("other", "ai-coding-usd");
+    assert_eq!(clash.code, 1);
+    assert!(clash.stderr.contains("registration_conflict"));
+    assert!(!rig.sandbox.home().join("registrations/other.json").exists());
+}
+
+#[test]
+fn register_rejects_a_bad_registration_without_writing() {
+    let rig = Rig::new();
+    let out = rig.register_as("bad/id", "ai-coding-usd");
+    assert_eq!(out.code, 2);
+    assert!(out.stderr.contains("error: usage:"));
+    assert!(!rig.sandbox.state_dir.join("corporate-budget").exists());
+
+    let out = rig.sandbox.run(&["register", "--registration-id", "x"]);
+    assert_eq!(out.code, 2);
+    assert!(out.stderr.contains("is required"));
+}
+
+#[test]
+fn approve_without_confirmation_shows_the_measurement_and_writes_nothing() {
+    let rig = Rig::new();
+    assert_eq!(rig.register().code, 0);
+    let before = fs::read(rig.sandbox.registration_file()).unwrap();
+
+    let out = rig.sandbox.run(&["approve", REG]);
+    assert_eq!(out.code, 3);
+    assert!(
+        out.stderr.contains("error: confirmation_required:"),
+        "{}",
+        out.stderr
+    );
+    assert!(
+        out.stdout.contains(&sha256_of(&rig.script)),
+        "{}",
+        out.stdout
+    );
+    assert!(out.stdout.contains("capability gate: PASS"));
+    assert_eq!(fs::read(rig.sandbox.registration_file()).unwrap(), before);
+    assert_eq!(
+        rig.sandbox.json(&["show", REG, "--json"])["state"],
+        "unapproved"
+    );
+}
+
+#[test]
+fn approve_with_confirmation_binds_the_measured_digests() {
+    let rig = Rig::new();
+    assert_eq!(rig.register().code, 0);
+    let out = rig.sandbox.run(&["approve", REG, "--yes"]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(mode(&rig.sandbox.registration_file()), 0o600);
+
+    let shown = rig.sandbox.json(&["show", REG, "--json"]);
+    assert_eq!(shown["state"], "approved");
+    assert_eq!(shown["identity_check"], "ok");
+    assert_eq!(
+        shown["registration"]["approval"]["executable_sha256"],
+        sha256_of(&rig.script)
+    );
+    // Only a describe was sent for approval.
+    let ops: Vec<_> = rig.requests().iter().map(|r| r["op"].clone()).collect();
+    assert_eq!(ops, [json!("describe")]);
+}
+
+#[test]
+fn approve_refuses_when_describe_fails() {
+    let rig = Rig::new();
+    assert_eq!(rig.register().code, 0);
+    fs::remove_file(rig.dir.path().join("describe.json")).unwrap();
+    let before = fs::read(rig.sandbox.registration_file()).unwrap();
+
+    let out = rig.sandbox.run(&["approve", REG, "--yes"]);
+    assert_eq!(out.code, 1);
+    assert!(
+        out.stderr.contains("error: describe_failed:"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(fs::read(rig.sandbox.registration_file()).unwrap(), before);
+}
+
+#[test]
+fn approve_refuses_when_the_capability_gate_fails() {
+    let rig = Rig::new();
+    assert_eq!(rig.register().code, 0);
+    rig.frame("describe", &describe_frame("Engineering", false));
+    let before = fs::read(rig.sandbox.registration_file()).unwrap();
+
+    let out = rig.sandbox.run(&["approve", REG, "--yes"]);
+    assert_eq!(out.code, 1);
+    assert!(
+        out.stderr.contains("error: capability_gate_failed:"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(fs::read(rig.sandbox.registration_file()).unwrap(), before);
+}
+
+#[test]
+fn a_connector_change_after_approval_is_drift_and_fails_closed() {
+    let rig = Rig::new();
+    rig.approved();
+    let mut script = fs::OpenOptions::new()
+        .append(true)
+        .open(&rig.script)
+        .unwrap();
+    script.write_all(b"\n# tampered\n").unwrap();
+
+    let shown = rig.sandbox.json(&["show", REG, "--json"]);
+    assert!(
+        shown["identity_check"]
+            .as_str()
+            .unwrap()
+            .starts_with("drift:"),
+        "{shown}"
+    );
+    let out = rig.sandbox.run(&["test", REG]);
+    assert_eq!(out.code, 1);
+    assert!(out.stderr.contains("error: call_failed:"), "{}", out.stderr);
+}
+
+#[test]
+fn test_sends_describe_and_balance_only() {
+    let rig = Rig::new();
+    rig.approved();
+    let before = rig.requests().len();
+
+    let doc = rig.sandbox.json(&["test", REG, "--json"]);
+    assert_eq!(doc["ok"], true);
+    assert_eq!(doc["registration_id"], REG);
+    assert_eq!(doc["describe"]["capabilities"]["reserve"], true);
+    assert_eq!(doc["describe"]["max_hold"], "100000");
+    assert_eq!(doc["balance"]["remaining"], "34500");
+    assert_eq!(doc["balance"]["window"]["id"], "2026-11");
+    assert_eq!(doc["balance"]["scope"]["display"], "Engineering");
+
+    let ops: Vec<_> = rig.requests()[before..]
+        .iter()
+        .map(|r| r["op"].clone())
+        .collect();
+    assert_eq!(ops, [json!("describe"), json!("balance")]);
+
+    let human = rig.sandbox.run(&["test", REG]);
+    assert_eq!(human.code, 0);
+    assert!(human.stdout.contains("balance ok"));
+}
+
+#[test]
+fn list_and_show_json_shapes_carry_no_secrets() {
+    let rig = Rig::new();
+    rig.approved();
+    let list = rig.sandbox.json(&["list", "--json"]);
+    let entry = &list["registrations"][0];
+    assert_eq!(entry["registration_id"], REG);
+    assert_eq!(entry["state"], "approved");
+    assert_eq!(entry["pool"], "example-eng/ai-coding-usd");
+    assert_eq!(list["invalid"], json!([]));
+
+    let human = rig.sandbox.run(&["list"]);
+    assert!(human.stdout.starts_with(REG));
+
+    let shown = rig.sandbox.json(&["show", REG, "--json"]);
+    assert_eq!(shown["registration"]["registration_id"], REG);
+    assert_eq!(
+        shown["registration"]["capability"],
+        "corporate_budget_authority"
+    );
+}
+
+#[test]
+fn unreadable_and_oversized_files_are_reported_not_trusted() {
+    let rig = Rig::new();
+    assert_eq!(rig.register().code, 0);
+    let path = rig.sandbox.registration_file();
+
+    fs::write(&path, "{").unwrap();
+    let out = rig.sandbox.run(&["show", REG]);
+    assert_eq!(out.code, 1);
+    assert!(out.stderr.contains("error: registration_unreadable:"));
+    let listed = rig.sandbox.run(&["list", "--json"]);
+    assert_eq!(listed.code, 1);
+    let doc: Value = serde_json::from_str(&listed.stdout).unwrap();
+    assert_eq!(doc["invalid"].as_array().unwrap().len(), 1);
+
+    fs::write(&path, vec![b' '; 70_000]).unwrap();
+    let out = rig.sandbox.run(&["show", REG]);
+    assert_eq!(out.code, 1);
+    assert!(out.stderr.contains("exceeds"), "{}", out.stderr);
+
+    let missing = rig.sandbox.run(&["show", "nope"]);
+    assert_eq!(missing.code, 1);
+    assert!(missing.stderr.contains("error: registration_missing:"));
+}
+
+#[test]
+fn disable_and_enable_clear_the_approval() {
+    let rig = Rig::new();
+    rig.approved();
+
+    let out = rig.sandbox.run(&["disable", REG]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(mode(&rig.sandbox.registration_file()), 0o600);
+    let shown = rig.sandbox.json(&["show", REG, "--json"]);
+    assert_eq!(shown["state"], "disabled");
+    assert_eq!(shown["registration"]["approval"]["approved"], false);
+    assert_eq!(shown["registration"]["approval"]["manifest_sha256"], "");
+    assert_eq!(rig.sandbox.run(&["test", REG]).code, 1);
+    // Approving a disabled registration is refused.
+    let refused = rig.sandbox.run(&["approve", REG, "--yes"]);
+    assert!(refused.stderr.contains("registration_disabled"));
+
+    assert_eq!(rig.sandbox.run(&["enable", REG]).code, 0);
+    assert_eq!(
+        rig.sandbox.json(&["show", REG, "--json"])["state"],
+        "unapproved"
+    );
+    assert_eq!(rig.sandbox.run(&["approve", REG, "--yes"]).code, 0);
+    assert_eq!(
+        rig.sandbox.json(&["show", REG, "--json"])["state"],
+        "approved"
+    );
+
+    // Enabling an already enabled registration keeps its approval.
+    assert_eq!(rig.sandbox.run(&["enable", REG]).code, 0);
+    assert_eq!(
+        rig.sandbox.json(&["show", REG, "--json"])["state"],
+        "approved"
+    );
+}
+
+#[test]
+fn hostile_connector_text_is_sanitized_and_bounded() {
+    let rig = Rig::new();
+    assert_eq!(rig.register().code, 0);
+    let hostile = "\u{1b}[31mEVIL\u{1b}[0m\u{7}\r\nowned";
+    rig.frame("describe", &describe_frame(hostile, true));
+
+    let out = rig.sandbox.run(&["approve", REG]);
+    assert_eq!(out.code, 3);
+    assert!(!out.stdout.contains('\u{1b}'));
+    assert!(!out.stdout.contains('\u{7}'));
+    assert!(!out.stdout.contains('\r'));
+    assert!(out.stdout.contains("EVILowned"), "{}", out.stdout);
+
+    // A failure caused by connector-controlled text stays on one clean line.
+    let mut bad = describe_frame("x", true);
+    bad["contract_version"] = json!(format!("\u{1b}[31m{}\nsecond line", "v".repeat(500)));
+    rig.frame("describe", &bad);
+    let out = rig.sandbox.run(&["approve", REG, "--yes"]);
+    assert_eq!(out.code, 1);
+    assert!(!out.stderr.contains('\u{1b}'));
+    assert_eq!(out.stderr.trim_end().lines().count(), 1, "{}", out.stderr);
+    assert!(out.stderr.len() < 400);
+}
+
+#[test]
+fn rotate_refuses_without_a_ledger_or_an_enterprise_block() {
+    let sandbox = Sandbox::new();
+    let out = sandbox.run(&["rotate-installation-id"]);
+    assert_eq!(out.code, 1);
+    assert!(
+        out.stderr.contains("error: ledger_missing:"),
+        "{}",
+        out.stderr
+    );
+
+    fs::create_dir_all(&sandbox.state_dir).unwrap();
+    LedgerStore::open(sandbox.state_dir.join("ledger.sqlite3")).unwrap();
+    let out = sandbox.run(&["rotate-installation-id"]);
+    assert_eq!(out.code, 1);
+    assert!(
+        out.stderr.contains("error: rotate_refused_not_enterprise:"),
+        "{}",
+        out.stderr
+    );
+}
+
+fn python() -> String {
+    for candidate in [
+        "/opt/homebrew/bin/python3",
+        "/usr/local/bin/python3",
+        "/Library/Developer/CommandLineTools/usr/bin/python3",
+        "/usr/bin/python3",
+    ] {
+        if Path::new(candidate).is_file() {
+            return candidate.to_string();
+        }
+    }
+    panic!("python3 is required by this test and was not found")
+}
+
+#[test]
+fn rotate_refuses_while_a_hold_is_active_and_prints_the_reason() {
+    let sandbox = Sandbox::new();
+    let root = tempfile::tempdir().unwrap();
+    let authority =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../daemon/tests/fixtures/fake_authority.py");
+    let wrapper = root.path().join("connector.sh");
+    fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\nexec \"{}\" -I -S \"{}\" \"$@\"\n",
+            python(),
+            authority.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    let state_file = root.path().join("authority.json");
+    let control_file = root.path().join("control.json");
+
+    fs::create_dir_all(&sandbox.state_dir).unwrap();
+    fs::write(
+        sandbox.state_dir.join("shared-budget.json"),
+        format!(
+            r#"{{"schema_version":1,"monthly_cap_usd_cents":100000,"time_zone":"UTC","turn_hold_usd_cents":1000,"enterprise":{{"registration_id":"{REG}"}}}}"#
+        ),
+    )
+    .unwrap();
+    let registration: Registration = serde_json::from_value(json!({
+        "capability": "corporate_budget_authority",
+        "contract_version": "libra.corporate-budget/0.1",
+        "registration_id": REG,
+        "connector_id": "com.example.budget-connector",
+        "connector_version": "1.2.0",
+        "enabled": true,
+        "transport": {
+            "kind": "oneshot_stdio",
+            "executable": wrapper.to_str().unwrap(),
+            "args": [state_file.to_str().unwrap(), control_file.to_str().unwrap()],
+            "environment": {"LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"}
+        },
+        "timeout_ms": 1500,
+        "binding": {
+            "authority_id": "example-budget-api",
+            "pool": {"account_fingerprint": "example-eng", "pool_alias": "ai-coding-usd"},
+            "unit": "usd_cents",
+            "amount_basis": "libra-list-price-equivalent-usd",
+            "max_staleness_secs": 300,
+            "lease_secs": 7200
+        },
+        "trust_mode": "budget_authority",
+        "approval": {
+            "approved": false, "revision": "1",
+            "executable_sha256": "", "manifest_sha256": "", "launch_tuple_sha256": "",
+            "runtime_files": [],
+            "endpoint_owner": "Example FinOps",
+            "consent": {"consented_by": "operator", "recorded_at_reference": "ticket-1"}
+        }
+    }))
+    .unwrap();
+    let measured = identity::measure_identity(&registration).unwrap();
+    let approved = identity::approve(registration, measured).unwrap();
+    let registrations = sandbox.home().join("registrations");
+    fs::create_dir_all(&registrations).unwrap();
+    fs::write(
+        registrations.join(format!("{REG}.json")),
+        serde_json::to_string_pretty(&approved).unwrap(),
+    )
+    .unwrap();
+
+    // A real admission books a hold under the current installation id.
+    let runtime = SharedBudgetRuntime::load(&sandbox.state_dir);
+    let mut ledger = LedgerStore::open(sandbox.state_dir.join("ledger.sqlite3")).unwrap();
+    let admitted =
+        shared_budget::admit(&mut ledger, &runtime, "s1", None, Some("p1"), None).unwrap();
+    assert!(
+        matches!(admitted, SharedBudgetOutcome::Allowed { .. }),
+        "{admitted:?}"
+    );
+    let id_file = sandbox.home().join("installation_id");
+    let old = fs::read_to_string(&id_file).unwrap();
+
+    let out = sandbox.run(&["rotate-installation-id"]);
+    assert_eq!(out.code, 1, "{}", out.stdout);
+    assert!(
+        out.stderr
+            .contains("error: rotate_refused_undrained: an active hold"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(fs::read_to_string(&id_file).unwrap(), old);
+}
