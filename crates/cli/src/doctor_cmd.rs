@@ -152,10 +152,204 @@ fn shared_budget_findings() -> Vec<Finding> {
     let state_dir = libra_governor_daemon::paths::state_dir().ok();
     let codex_enrolled = shared_budget_view::codex_enrolled_in(&posture, state_dir.as_deref());
     let mut findings = budget_findings_with(&posture, settings.as_ref(), codex_enrolled);
+    findings.extend(enterprise_findings_for_host(&posture, state_dir.as_deref()));
     if shared_budget_view::gateway_enforced(&posture) {
         let probe = shared_budget_view::probe_gateway(shared_budget_view::REPORT_BUDGET);
         findings.extend(gateway_enforcement_findings(&probe, settings.as_ref()));
     }
+    findings
+}
+
+/// Enterprise authority checks (HORO-2570, ADR-0027) when the budget file
+/// carries an `enterprise` block; nothing otherwise, so a local setup's report
+/// is unchanged. The file and registration checks need no daemon.
+fn enterprise_findings_for_host(
+    posture: &shared_budget_view::Posture,
+    state_dir: Option<&Path>,
+) -> Vec<Finding> {
+    use libra_governor_daemon::shared_budget_file::{LoadedSharedBudget, SharedBudgetFileState};
+    let Some(dir) = state_dir else {
+        return Vec::new();
+    };
+    let loaded = LoadedSharedBudget::load(dir);
+    let SharedBudgetFileState::Valid(cfg) = &loaded.state else {
+        return Vec::new();
+    };
+    match &cfg.enterprise {
+        Some(selector) => enterprise_findings(&selector.registration_id, dir, posture),
+        None => Vec::new(),
+    }
+}
+
+fn enterprise_findings(
+    registration_id: &str,
+    state_dir: &Path,
+    posture: &shared_budget_view::Posture,
+) -> Vec<Finding> {
+    use libra_governor_daemon::enterprise_budget::{doctor_checks, CheckLevel};
+    use shared_budget_view::Posture;
+    let mut findings: Vec<Finding> = doctor_checks(state_dir, registration_id)
+        .into_iter()
+        .map(|c| Finding {
+            id: c.id,
+            severity: match c.level {
+                CheckLevel::Ok => Severity::Ok,
+                CheckLevel::Warn => Severity::Warn,
+                CheckLevel::Error => Severity::Error,
+            },
+            message: c.message,
+        })
+        .collect();
+    let finding = |id, severity, message: String| Finding {
+        id,
+        severity,
+        message,
+    };
+    match posture {
+        Posture::Reported(s) => match &s.enterprise {
+            Some(e) => findings.extend(enterprise_runtime_findings(e)),
+            None => findings.push(finding(
+                "enterprise_runtime",
+                Severity::Warn,
+                "the daemon did not report enterprise state, so the breaker, balance age, \
+                 backlog, rejected ops and orphan expiries were not checked; restart the daemon \
+                 after upgrading"
+                    .to_string(),
+            )),
+        },
+        _ => findings.push(finding(
+            "enterprise_runtime",
+            Severity::Warn,
+            "the daemon did not answer, so the breaker, balance age, backlog, rejected ops and \
+             orphan expiries were not checked; they are checked once it runs"
+                .to_string(),
+        )),
+    }
+    findings.push(finding(
+        "enterprise_limits",
+        Severity::Ok,
+        format!(
+            "guarantee: {}. The enterprise budget does NOT give: {}",
+            libra_governor_protocol::SHARED_BUDGET_GUARANTEE_ENTERPRISE,
+            shared_budget_view::ENTERPRISE_NOT_COVERED
+                .iter()
+                .map(|item| format!("({item})"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        ),
+    ));
+    findings
+}
+
+fn enterprise_runtime_findings(e: &libra_governor_protocol::EnterpriseStatus) -> Vec<Finding> {
+    let mut findings = vec![if e.breaker_open {
+        Finding {
+            id: "enterprise_breaker",
+            severity: Severity::Error,
+            message: format!(
+                "the connector circuit breaker is open after {} consecutive failure(s): new \
+                 prompts are denied (authority_unavailable) until it recovers; check the \
+                 connector and the authority endpoint",
+                e.consecutive_failures
+            ),
+        }
+    } else {
+        Finding {
+            id: "enterprise_breaker",
+            severity: Severity::Ok,
+            message: "the connector circuit breaker is closed".to_string(),
+        }
+    }];
+    findings.push(match (&e.balance, e.freshness.as_str()) {
+        (Some(b), "stale") => Finding {
+            id: "enterprise_balance",
+            severity: Severity::Warn,
+            message: format!(
+                "the cached authority balance is {}s old, past the {}s limit: renewals ask the \
+                 authority again; if prompts are denied, check the connector",
+                b.age_secs,
+                e.max_staleness_secs.unwrap_or(0)
+            ),
+        },
+        (Some(b), _) => Finding {
+            id: "enterprise_balance",
+            severity: Severity::Ok,
+            message: format!(
+                "the cached authority balance is {}s old (fresh)",
+                b.age_secs
+            ),
+        },
+        (None, _) => Finding {
+            id: "enterprise_balance",
+            severity: Severity::Warn,
+            message: "no authority balance has been cached since the daemon started (normal \
+                      before the first admission); freshness is not checked"
+                .to_string(),
+        },
+    });
+    let oldest = e.mirror_backlog_oldest_age_secs;
+    let backlog_old = oldest.is_some_and(|a| a > shared_budget_view::BACKLOG_WARN_AGE_SECS);
+    findings.push(if backlog_old || e.unresolved_reserves > 0 {
+        Finding {
+            id: "enterprise_backlog",
+            severity: Severity::Warn,
+            message: format!(
+                "{} settlement/release/charge op(s) (oldest {}s) and {} in-doubt reserve(s) are \
+                 still owed to the authority; the reconciler retries them, so check the \
+                 connector and the breaker",
+                e.mirror_backlog,
+                oldest.unwrap_or(0),
+                e.unresolved_reserves
+            ),
+        }
+    } else {
+        Finding {
+            id: "enterprise_backlog",
+            severity: Severity::Ok,
+            message: format!(
+                "{} mirror op(s) waiting, none older than {}s",
+                e.mirror_backlog,
+                shared_budget_view::BACKLOG_WARN_AGE_SECS
+            ),
+        }
+    });
+    findings.push(if e.rejected_ops > 0 {
+        Finding {
+            id: "enterprise_rejected",
+            severity: Severity::Warn,
+            message: format!(
+                "{} op(s) were refused for good by the authority, so the pool does not reflect \
+                 them; review them with the authority's operator",
+                e.rejected_ops
+            ),
+        }
+    } else {
+        Finding {
+            id: "enterprise_rejected",
+            severity: Severity::Ok,
+            message: "no op was refused for good by the authority".to_string(),
+        }
+    });
+    findings.push(if e.orphan_expiries.count > 0 {
+        Finding {
+            id: "enterprise_orphan_expiries",
+            severity: Severity::Warn,
+            message: format!(
+                "{} expired hold(s) hold {} at the authority (oldest {}s); Libra sends nothing \
+                 for them, so they stay over-counted (the safe direction) until a later record \
+                 re-measures them or the authority amends them",
+                e.orphan_expiries.count,
+                shared_budget_view::usd_u(e.orphan_expiries.amount),
+                e.orphan_expiries.oldest_age_secs.unwrap_or(0)
+            ),
+        }
+    } else {
+        Finding {
+            id: "enterprise_orphan_expiries",
+            severity: Severity::Ok,
+            message: "no orphan expiry".to_string(),
+        }
+    });
     findings
 }
 
@@ -1894,6 +2088,145 @@ mod tests {
             find(&findings, "shared_budget_reconciliation").severity,
             Severity::Error
         );
+    }
+
+    fn enterprise_down() -> shared_budget_view::Posture {
+        shared_budget_view::Posture::DaemonUnreachable {
+            file: Box::new(
+                libra_governor_daemon::shared_budget_file::LoadedSharedBudget::from_bytes(
+                    None,
+                    br#"{"schema_version":1,"monthly_cap_usd_cents":50000,"time_zone":"UTC"}"#,
+                ),
+            ),
+            reason: "connection refused".into(),
+        }
+    }
+
+    fn runtime_finding(
+        edit: impl FnOnce(&mut libra_governor_protocol::EnterpriseStatus),
+        id: &str,
+    ) -> Finding {
+        let mut e = shared_budget_view::fixtures::sample_enterprise();
+        edit(&mut e);
+        find(&enterprise_runtime_findings(&e), id).clone()
+    }
+
+    #[test]
+    fn a_healthy_enterprise_runtime_passes_every_check() {
+        let e = shared_budget_view::fixtures::sample_enterprise();
+        let findings = enterprise_runtime_findings(&e);
+        assert_eq!(findings.len(), 5);
+        assert!(
+            findings.iter().all(|f| f.severity == Severity::Ok),
+            "{findings:?}"
+        );
+    }
+
+    #[test]
+    fn an_open_breaker_is_an_error_and_a_stale_or_missing_balance_a_warning() {
+        let breaker = runtime_finding(|e| e.breaker_open = true, "enterprise_breaker");
+        assert_eq!(breaker.severity, Severity::Error);
+        let stale = runtime_finding(
+            |e| {
+                e.freshness = "stale".into();
+                e.balance.as_mut().unwrap().age_secs = 900;
+            },
+            "enterprise_balance",
+        );
+        assert_eq!(stale.severity, Severity::Warn);
+        let none = runtime_finding(
+            |e| {
+                e.freshness = "unavailable".into();
+                e.balance = None;
+            },
+            "enterprise_balance",
+        );
+        assert_eq!(none.severity, Severity::Warn);
+        assert!(none.message.contains("not checked"), "{}", none.message);
+    }
+
+    #[test]
+    fn old_backlog_in_doubt_reserves_rejected_ops_and_orphans_warn() {
+        let young = runtime_finding(
+            |e| {
+                e.mirror_backlog = 2;
+                e.mirror_backlog_oldest_age_secs = Some(30);
+            },
+            "enterprise_backlog",
+        );
+        assert_eq!(young.severity, Severity::Ok);
+        let old = runtime_finding(
+            |e| {
+                e.mirror_backlog = 2;
+                e.mirror_backlog_oldest_age_secs =
+                    Some(shared_budget_view::BACKLOG_WARN_AGE_SECS + 1);
+            },
+            "enterprise_backlog",
+        );
+        assert_eq!(old.severity, Severity::Warn);
+        let in_doubt = runtime_finding(|e| e.unresolved_reserves = 1, "enterprise_backlog");
+        assert_eq!(in_doubt.severity, Severity::Warn);
+        let rejected = runtime_finding(|e| e.rejected_ops = 1, "enterprise_rejected");
+        assert_eq!(rejected.severity, Severity::Warn);
+        let orphan = runtime_finding(
+            |e| {
+                e.orphan_expiries.count = 2;
+                e.orphan_expiries.amount = 2_000;
+            },
+            "enterprise_orphan_expiries",
+        );
+        assert_eq!(orphan.severity, Severity::Warn);
+        assert!(orphan.message.contains("$20.00"), "{}", orphan.message);
+    }
+
+    #[test]
+    fn an_unreachable_daemon_leaves_runtime_checks_not_checked_and_states_the_label() {
+        let dir = tempfile::tempdir().unwrap();
+        let findings = enterprise_findings("acme", dir.path(), &enterprise_down());
+        let runtime = find(&findings, "enterprise_runtime");
+        assert_eq!(runtime.severity, Severity::Warn);
+        assert!(
+            runtime.message.contains("not checked"),
+            "{}",
+            runtime.message
+        );
+        // No registration exists in the empty dir: an Error, not a pass.
+        assert_eq!(
+            find(&findings, "enterprise_registration").severity,
+            Severity::Error
+        );
+        let limits = find(&findings, "enterprise_limits");
+        assert!(limits
+            .message
+            .contains("admission-bounded-cooperative-authority-reserved"));
+        assert!(limits.message.contains("no hard cap"));
+    }
+
+    #[test]
+    fn a_reported_status_without_enterprise_state_is_not_claimed_checked() {
+        use shared_budget_view::{fixtures::sample_status, Posture};
+        let dir = tempfile::tempdir().unwrap();
+        let findings = enterprise_findings(
+            "acme",
+            dir.path(),
+            &Posture::Reported(Box::new(sample_status())),
+        );
+        assert_eq!(
+            find(&findings, "enterprise_runtime").severity,
+            Severity::Warn
+        );
+    }
+
+    #[test]
+    fn no_enterprise_findings_without_a_block() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("shared-budget.json"),
+            r#"{"schema_version":1,"monthly_cap_usd_cents":50000,"time_zone":"UTC"}"#,
+        )
+        .unwrap();
+        assert!(enterprise_findings_for_host(&enterprise_down(), Some(dir.path())).is_empty());
+        assert!(enterprise_findings_for_host(&enterprise_down(), None).is_empty());
     }
 
     #[test]
