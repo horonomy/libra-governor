@@ -36,7 +36,7 @@ pub use metered_pool::{
     MeteredPoolStatus, MeteredRefusal, METERED_POOL_ENFORCEMENT_SCOPE,
 };
 pub use shared_budget::{
-    SharedBudgetCheckState, SharedBudgetConfigDrift, SharedBudgetConfigState,
+    EnterpriseReconcileReport, SharedBudgetCheckState, SharedBudgetConfigDrift, SharedBudgetConfigState,
     SharedBudgetConfigView, SharedBudgetDenyReason, SharedBudgetExecutorRow, SharedBudgetOutcome,
     SharedBudgetPeriod, SharedBudgetRefusal, SharedBudgetRequest, SharedBudgetStatus,
     SoftLimitScope, SoftLimitWarning, SHARED_BUDGET_BASIS, SHARED_BUDGET_ENFORCEMENT_GATEWAY,
@@ -309,4 +309,8 @@ pub use messages::{
 /// `orphans_booked`, all defaulted when absent. A v24 decoder cannot parse
 /// the new outcome, and the envelope version check fails a v24 hook against
 /// a v25 daemon (and the reverse) closed at prompt admission.
+///
+/// Still v25 (HORO-2570, P7): `SharedBudgetRequest` gained `Reconcile` and
+/// `SharedBudgetOutcome` gained `Reconciled`, the enterprise reconciler
+/// pass and its report.
 pub const PROTOCOL_VERSION: u32 = 25;

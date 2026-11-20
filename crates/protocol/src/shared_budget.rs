@@ -155,6 +155,37 @@ pub enum SharedBudgetRequest {
     },
     /// Read-only budget posture.
     Status {},
+    /// One bounded enterprise reconciler pass (contract section 5): the
+    /// answer is [`SharedBudgetOutcome::Reconciled`], or `NotConfigured`
+    /// when no `enterprise` block is in force.
+    Reconcile {},
+}
+
+/// What one enterprise reconciler pass did and what it left owed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnterpriseReconcileReport {
+    /// Connector calls the pass made.
+    pub calls: u64,
+    /// Mirror ops the authority acknowledged.
+    pub acked: u64,
+    /// In-doubt reserves resolved by `get` (and `release` when granted).
+    pub resolved: u64,
+    /// Mirror ops finally refused in this pass.
+    pub rejected: u64,
+    /// Calls that failed and were left to back off.
+    pub failed: u64,
+    /// Mirror ops the journal refused to record.
+    pub refused: u64,
+    /// Why the pass stopped early (`circuit_open` or a registration cause).
+    pub paused: Option<String>,
+    /// `in_doubt` reserves still unresolved after the pass. Zero while the
+    /// registration is unusable (nothing could be read).
+    pub in_doubt: u64,
+    /// Every `rejected` op on the journal (an operator-visible conflict).
+    pub rejected_total: u64,
+    /// Mirror ops still owed to the authority, due or backing off.
+    pub backlog: u64,
+    pub breaker_open: bool,
 }
 
 /// Why an `Admit` or `Check` was denied (nothing is charged).
@@ -540,6 +571,8 @@ pub enum SharedBudgetOutcome {
         disposition: String,
     },
     Status(Box<SharedBudgetStatus>),
+    /// Answer to `Reconcile` under an `enterprise` block.
+    Reconciled(Box<EnterpriseReconcileReport>),
 }
 
 #[cfg(test)]
@@ -576,6 +609,21 @@ mod tests {
         );
         let status: SharedBudgetRequest = serde_json::from_str(r#"{"op":"status"}"#).unwrap();
         assert_eq!(status, SharedBudgetRequest::Status {});
+    }
+
+    #[test]
+    fn reconcile_round_trips_with_its_report() {
+        let request: SharedBudgetRequest = serde_json::from_str(r#"{"op":"reconcile"}"#).unwrap();
+        assert_eq!(request, SharedBudgetRequest::Reconcile {});
+        let out = SharedBudgetOutcome::Reconciled(Box::new(EnterpriseReconcileReport {
+            calls: 2,
+            paused: Some("circuit_open".into()),
+            ..EnterpriseReconcileReport::default()
+        }));
+        let json = serde_json::to_value(&out).unwrap();
+        assert_eq!(json["outcome"], "reconciled");
+        let back: SharedBudgetOutcome = serde_json::from_value(json).unwrap();
+        assert_eq!(back, out);
     }
 
     #[test]
