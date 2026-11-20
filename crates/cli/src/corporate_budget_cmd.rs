@@ -1,4 +1,4 @@
-//! `libra-governor corporate-budget <register|approve|list|show|enable|disable|test|rotate-installation-id>`
+//! `libra-governor corporate-budget <register|approve|list|show|enable|disable|test|verify|rotate-installation-id>`
 //! (HORO-2570, `docs/corporate-budget/contract.md`) — the operator flow for
 //! the enterprise budget authority connector.
 //!
@@ -22,6 +22,7 @@ use corporate_budget::identity::{self, MeasuredIdentity};
 use corporate_budget::registration::{
     check_uniqueness, load_registration_file, load_registrations, Registration,
 };
+use corporate_budget::wire::{DescribeResult, Frame};
 use libra_governor_daemon::enterprise_budget::{
     rotate_installation_id, RotateError, HOME_DIR_NAME,
 };
@@ -40,11 +41,13 @@ const HELP: &str = "Usage:\n  \
     libra-governor corporate-budget enable <registration-id>\n  \
     libra-governor corporate-budget disable <registration-id>\n  \
     libra-governor corporate-budget test <registration-id> [--json]\n  \
+    libra-governor corporate-budget verify <registration-id> [--json]\n  \
     libra-governor corporate-budget rotate-installation-id\n\n\
     approve measures the connector, runs one describe, prints what it would bind and writes \
     the approval only with --yes and the fingerprint the preview printed. enable and disable clear the approval (the manifest digest \
-    covers `enabled`), so run approve again after enable. test sends one describe and one \
-    balance, never a reserve.";
+    covers `enabled`), so run approve again after enable. verify re-measures the approved identity \
+    and sends one describe (contract s2), nothing else. test sends one describe and one \
+    balance. Neither ever sends a reserve.";
 
 const DISPLAY_CHARS: usize = 64;
 const ERROR_CHARS: usize = 240;
@@ -190,6 +193,7 @@ pub fn run(args: &[String]) -> i32 {
         "enable" => set_enabled(rest, true),
         "disable" => set_enabled(rest, false),
         "test" => probe(rest),
+        "verify" => verify(rest),
         "rotate-installation-id" => rotate(rest),
         other => Err(usage(format!("unknown operation {}", sanitize(other, 40)))),
     };
@@ -360,7 +364,12 @@ fn installation_id(home: &Path, create: bool) -> Outcome<String> {
             }
             read().map_err(|(_, e)| fail("identity_unreadable", e))?
         }
-        Err((true, _)) => return Err(fail("installation_unregistered", "run register first")),
+        Err((true, _)) => {
+            return Err(fail(
+                "installation_unregistered",
+                "run `libra-governor corporate-budget register` first",
+            ))
+        }
         Err((false, e)) => return Err(fail("identity_unreadable", e)),
     };
     if uuid::Uuid::parse_str(&id).is_err() {
@@ -487,7 +496,10 @@ fn register(args: &[String]) -> Outcome<()> {
         }
         Err(e) => return Err(fail("registration_unwritable", e.to_string())),
     }
-    println!("registered {id} (unapproved); next: libra-governor corporate-budget approve {id}");
+    println!(
+        "registered {id} (unapproved); next: libra-governor corporate-budget approve {id} \
+         (preview), then approve {id} --yes --expect <fingerprint>"
+    );
     Ok(())
 }
 
@@ -515,7 +527,10 @@ fn approve(args: &[String]) -> Outcome<()> {
     let home = home()?;
     let (path, registration) = load_one(&home, id)?;
     if !registration.enabled {
-        return Err(fail("registration_disabled", "enable it before approving"));
+        return Err(fail(
+            "registration_disabled",
+            format!("run `libra-governor corporate-budget enable {id}` first"),
+        ));
     }
     if let Some(why) = untrusted(&registration) {
         return Err(fail("executable_untrusted", why));
@@ -891,7 +906,10 @@ fn set_enabled(args: &[String], enabled: bool) -> Outcome<()> {
     replace(&path, &render(&registration))
         .map_err(|e| fail("registration_unwritable", e.to_string()))?;
     if enabled {
-        println!("enabled {id} (unapproved); next: libra-governor corporate-budget approve {id}");
+        println!(
+            "enabled {id} (unapproved); next: libra-governor corporate-budget approve {id} \
+             (preview), then approve {id} --yes --expect <fingerprint>"
+        );
     } else {
         println!("disabled {id}");
     }
@@ -902,6 +920,48 @@ fn set_enabled(args: &[String], enabled: bool) -> Outcome<()> {
 
 fn call_failure(error: &CallError) -> Fail {
     fail("call_failed", error.to_string())
+}
+
+fn describe_json(described: &Frame<DescribeResult>) -> Value {
+    let capabilities = &described.result.capabilities;
+    json!({
+        "capabilities": {
+            "reserve": capabilities.reserve,
+            "settle": capabilities.settle,
+            "release": capabilities.release,
+            "charge": capabilities.charge,
+            "get": capabilities.get,
+        },
+        "accepted_bases": described.result.accepted_bases.iter().map(|b| clean(b.as_str())).collect::<Vec<_>>(),
+        "max_hold": described.result.max_hold.as_str(),
+    })
+}
+
+/// Contract s2 `verify`: the approved identity is re-measured (the client
+/// refuses on drift) and one `describe` applies the capability gate. No
+/// balance call, so it also works for a pool the authority has closed.
+fn verify(args: &[String]) -> Outcome<()> {
+    let opts = Opts::parse(args, &[], &["json"])?;
+    let id = opts.id()?;
+    let home = home()?;
+    let (_, registration) = load_one(&home, id)?;
+    let mut client = Client::new(registration, installation_id(&home, false)?);
+    let described = client.describe().map_err(|e| call_failure(&e))?;
+    if opts.switches.contains("json") {
+        let doc = json!({
+            "ok": true,
+            "registration_id": id,
+            "identity": "ok",
+            "describe": describe_json(&described),
+        });
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&doc).expect("json serializes")
+        );
+    } else {
+        println!("identity ok; describe ok: all capabilities present");
+    }
+    Ok(())
 }
 
 fn probe(args: &[String]) -> Outcome<()> {
@@ -918,21 +978,10 @@ fn probe(args: &[String]) -> Outcome<()> {
         .balance
         .as_ref()
         .ok_or_else(|| fail("call_failed", "balance response carried no balance"))?;
-    let capabilities = &described.result.capabilities;
     let doc = json!({
         "ok": true,
         "registration_id": id,
-        "describe": {
-            "capabilities": {
-                "reserve": capabilities.reserve,
-                "settle": capabilities.settle,
-                "release": capabilities.release,
-                "charge": capabilities.charge,
-                "get": capabilities.get,
-            },
-            "accepted_bases": described.result.accepted_bases.iter().map(|b| clean(b.as_str())).collect::<Vec<_>>(),
-            "max_hold": described.result.max_hold.as_str(),
-        },
+        "describe": describe_json(&described),
         "balance": {
             "authority_id": clean(balance.envelope.authority_id.as_str()),
             "scope": {
