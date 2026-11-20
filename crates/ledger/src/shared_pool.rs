@@ -62,7 +62,7 @@ use time::OffsetDateTime;
 
 use crate::{store::LedgerStore, transaction::begin, LedgerError};
 
-fn rfc3339(t: OffsetDateTime) -> Result<String, LedgerError> {
+pub(crate) fn rfc3339(t: OffsetDateTime) -> Result<String, LedgerError> {
     t.format(&Rfc3339)
         .map_err(|e| LedgerError::Sqlite(rusqlite::Error::ToSqlConversionFailure(Box::new(e))))
 }
@@ -89,12 +89,12 @@ fn watermark_columns(
     Ok((at, ids))
 }
 
-fn parse_time(s: &str) -> Result<OffsetDateTime, LedgerError> {
+pub(crate) fn parse_time(s: &str) -> Result<OffsetDateTime, LedgerError> {
     OffsetDateTime::parse(s, &Rfc3339)
         .map_err(|_| LedgerError::Sqlite(rusqlite::Error::InvalidQuery))
 }
 
-fn invalid() -> LedgerError {
+pub(crate) fn invalid() -> LedgerError {
     LedgerError::Sqlite(rusqlite::Error::InvalidQuery)
 }
 
@@ -114,7 +114,7 @@ pub(crate) const MAX_TTL_SECS: u64 = 100 * 365 * 24 * 3600;
 /// outright via `try_from` rather than saturated: a caller-supplied
 /// amount this large is never legitimate input, so there is no sensible
 /// value to clamp to — only a request to refuse.
-fn checked_i64(value: u64) -> Result<i64, LedgerError> {
+pub(crate) fn checked_i64(value: u64) -> Result<i64, LedgerError> {
     i64::try_from(value).map_err(|_| invalid())
 }
 
@@ -1743,27 +1743,38 @@ impl LedgerStore {
         let Some(prompt) = prompt_id else {
             return self.reserve_shared_metered(req);
         };
-        let principal = req.base.principal_id.clone();
-        let session = req.base.session_id.to_string();
         // One outer transaction (rollback on error or failed COMMIT, panic
         // safe): the reserve's own `begin` nests as a savepoint, so the grant
         // and its prompt row commit or roll back together.
         self.with_immediate_transaction(|store| {
-            let outcome = store.reserve_shared_metered(req)?;
-            let hold = match &outcome {
-                MeteredReserveOutcome::Granted(h) => Some(h),
-                MeteredReserveOutcome::AlreadyGranted(h)
-                    if h.state == ReservationState::Active && h.session_id == session =>
-                {
-                    Some(h)
-                }
-                _ => None,
-            };
-            if let Some(h) = hold {
-                Self::record_hold_prompt_tx(&store.conn, &principal, &session, prompt, h.id)?;
-            }
-            Ok::<_, LedgerError>(outcome)
+            store.reserve_shared_metered_recording_prompt(req, prompt)
         })
+    }
+
+    /// The body of [`Self::reserve_shared_metered_for_prompt`] for a caller
+    /// that already holds the outer transaction (the enterprise journal
+    /// writes its op row in that same transaction).
+    pub(crate) fn reserve_shared_metered_recording_prompt(
+        &mut self,
+        req: MeteredReserveRequest<'_>,
+        prompt: &str,
+    ) -> Result<MeteredReserveOutcome, LedgerError> {
+        let principal = req.base.principal_id.clone();
+        let session = req.base.session_id.to_string();
+        let outcome = self.reserve_shared_metered(req)?;
+        let hold = match &outcome {
+            MeteredReserveOutcome::Granted(h) => Some(h),
+            MeteredReserveOutcome::AlreadyGranted(h)
+                if h.state == ReservationState::Active && h.session_id == session =>
+            {
+                Some(h)
+            }
+            _ => None,
+        };
+        if let Some(h) = hold {
+            Self::record_hold_prompt_tx(&self.conn, &principal, &session, prompt, h.id)?;
+        }
+        Ok(outcome)
     }
 
     /// Shared reserve mechanics for both [`Self::reserve_shared`] (no

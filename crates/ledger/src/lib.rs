@@ -24,7 +24,13 @@
 //! guarantee this rests on.
 
 mod economic_truth;
+mod enterprise_ops;
 mod execution_owner;
+pub use enterprise_ops::{
+    backoff_delay, next_attempt_at, EnterpriseOp, EnterpriseOpError, EnterpriseOpKind,
+    EnterpriseOpState, EnterpriseReserveOutcome, MirrorBacklogItem, NewMirrorOp, OpDetail,
+    OrphanExpiries, RecoveredOp, BACKOFF_BASE_SECS, BACKOFF_CAP_SECS, EXPIRY_BASIS,
+};
 pub use execution_owner::ExecutionLookup;
 mod extension;
 mod gateway;
