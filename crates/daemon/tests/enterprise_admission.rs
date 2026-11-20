@@ -1041,250 +1041,6 @@ fn removing_the_block_live_switches_the_mode_off_and_tags_the_charges() {
     assert!(node.charge_scan_enabled(&installation));
 }
 
-/// The three identity-invalid payloads the budget refuses today.
-fn bad_identities() -> Vec<(&'static str, Option<&'static str>)> {
-    vec![
-        ("", None),
-        ("execution-owner-v1:abc", None),
-        ("s1", Some("")),
-    ]
-}
-
-#[test]
-fn an_invalid_identity_is_denied_never_refused_under_the_block() {
-    let rig = Rig::new();
-    let mut node = Node::new(&rig, 100_000, 1_000);
-    for (session, agent) in bad_identities() {
-        let admit =
-            shared_budget::admit(&mut node.ledger, &node.rt, session, agent, Some("p"), None)
-                .unwrap();
-        let (reason, detail) = denied(admit);
-        assert_eq!(reason, SharedBudgetDenyReason::ConfigInvalid, "{session:?}");
-        assert!(
-            detail
-                .as_deref()
-                .is_some_and(|d| d.starts_with("identity_invalid:")),
-            "{detail:?}"
-        );
-        let check = shared_budget::check(&node.ledger, &node.rt, session, agent, None).unwrap();
-        let (reason, _) = denied(check);
-        assert_eq!(reason, SharedBudgetDenyReason::ConfigInvalid, "{session:?}");
-    }
-    // Nothing was held, journalled or sent.
-    assert_eq!(rig.calls("reserve") + rig.calls("balance"), 0);
-    assert_eq!(node.sql_count("shared_pool_reservations"), 0);
-    assert_eq!(node.sql_count("enterprise_budget_ops"), 0);
-}
-
-#[test]
-fn an_invalid_identity_is_still_refused_without_the_block_or_for_codex() {
-    let rig = Rig::new();
-    // No block: exactly today's Refused answers.
-    let mut plain = Node::build(&rig, 100_000, 1_000, false, true);
-    for (session, agent) in bad_identities() {
-        let admit = shared_budget::admit(
-            &mut plain.ledger,
-            &plain.rt,
-            session,
-            agent,
-            Some("p"),
-            None,
-        )
-        .unwrap();
-        assert!(
-            matches!(admit, SharedBudgetOutcome::Refused { .. }),
-            "{admit:?}"
-        );
-        let check = shared_budget::check(&plain.ledger, &plain.rt, session, agent, None).unwrap();
-        assert!(
-            matches!(check, SharedBudgetOutcome::Refused { .. }),
-            "{check:?}"
-        );
-    }
-    // Block present, but a Codex lane: unchanged.
-    let mut node = Node::new(&rig, 100_000, 1_000);
-    let admit = shared_budget::admit(
-        &mut node.ledger,
-        &node.rt,
-        "",
-        None,
-        Some("t"),
-        Some("codex"),
-    )
-    .unwrap();
-    assert!(
-        matches!(admit, SharedBudgetOutcome::Refused { .. }),
-        "{admit:?}"
-    );
-    assert_eq!(rig.calls("reserve"), 0);
-}
-
-/// Identity payloads that fail validation, including whitespace-only ones.
-fn all_bad_identities() -> Vec<(&'static str, Option<&'static str>)> {
-    let mut all = bad_identities();
-    all.push(("   ", None));
-    all.push(("s1", Some("  ")));
-    all
-}
-
-#[test]
-fn an_explicit_claude_code_provider_is_denied_like_the_default_under_the_block() {
-    let rig = Rig::new();
-    let mut node = Node::new(&rig, 100_000, 1_000);
-    let mut plain = Node::build(&rig, 100_000, 1_000, false, true);
-    let provider = Some("claude-code");
-    for (session, agent) in all_bad_identities() {
-        let admit = shared_budget::admit(
-            &mut node.ledger,
-            &node.rt,
-            session,
-            agent,
-            Some("p"),
-            provider,
-        )
-        .unwrap();
-        let (reason, detail) = denied(admit);
-        assert_eq!(reason, SharedBudgetDenyReason::ConfigInvalid, "{session:?}");
-        assert!(detail.is_some_and(|d| d.starts_with("identity_invalid:")));
-        let check = shared_budget::check(&node.ledger, &node.rt, session, agent, provider).unwrap();
-        let (reason, _) = denied(check);
-        assert_eq!(reason, SharedBudgetDenyReason::ConfigInvalid, "{session:?}");
-
-        // The block-less path is unchanged.
-        let check =
-            shared_budget::check(&plain.ledger, &plain.rt, session, agent, provider).unwrap();
-        assert!(
-            matches!(check, SharedBudgetOutcome::Refused { .. }),
-            "{check:?}"
-        );
-        let admit = shared_budget::admit(
-            &mut plain.ledger,
-            &plain.rt,
-            session,
-            agent,
-            Some("p"),
-            provider,
-        )
-        .unwrap();
-        assert!(
-            matches!(admit, SharedBudgetOutcome::Refused { .. }),
-            "{admit:?}"
-        );
-    }
-    assert_eq!(rig.calls("reserve") + rig.calls("balance"), 0);
-    assert_eq!(node.sql_count("shared_pool_reservations"), 0);
-}
-
-/// Asserts the lane `session` has no hold and no acked op, and that Check
-/// denies it: nothing proceeds without an acknowledged authority hold.
-fn assert_no_turn_without_an_acked_hold(node: &Node, session: &str, rows_before: i64) {
-    assert_eq!(node.sql_count("shared_pool_reservations"), rows_before);
-    let check = shared_budget::check(&node.ledger, &node.rt, session, None, None).unwrap();
-    let (reason, _) = denied(check);
-    assert_eq!(reason, SharedBudgetDenyReason::AuthorityUnavailable);
-}
-
-#[test]
-fn a_prompt_replay_is_denied_never_refused_under_the_block() {
-    let rig = Rig::new();
-    let mut node = Node::new(&rig, 100_000, 1_000);
-    let mut plain = Node::build(&rig, 100_000, 1_000, false, true);
-    for n in [&mut node, &mut plain] {
-        let hold = allowed(n.admit("s1", Some("p1")));
-        // The turn ends; a delayed Admit for the same prompt then replays.
-        let now = n.rt.now();
-        n.ledger.settle_shared(hold.id, Some(100), now).unwrap();
-    }
-    let rows = node.sql_count("shared_pool_reservations");
-
-    let replay = node.admit("s1", Some("p1"));
-    let (reason, detail) = denied(replay);
-    assert_eq!(reason, SharedBudgetDenyReason::ConfigInvalid);
-    assert_eq!(detail.as_deref(), Some("prompt_replay"));
-    assert_eq!(rig.calls("reserve"), 1, "the replay asked nobody");
-    assert_no_turn_without_an_acked_hold(&node, "s1", rows);
-
-    // Without the block the same replay is the Refused it always was.
-    let refused = plain.admit("s1", Some("p1"));
-    assert!(
-        matches!(refused, SharedBudgetOutcome::Refused { .. }),
-        "{refused:?}"
-    );
-}
-
-#[test]
-fn a_pool_in_another_unit_is_denied_never_refused_under_the_block() {
-    let rig = Rig::new();
-    // Learn the month's pool id from a block-less probe.
-    let mut probe = Node::build(&rig, 100_000, 1_000, false, true);
-    let pool_id = allowed(probe.admit("probe", Some("p"))).pool_id;
-
-    let mut node = Node::new(&rig, 100_000, 1_000);
-    let mut plain = Node::build(&rig, 100_000, 1_000, false, true);
-    for n in [&mut node, &mut plain] {
-        let now = n.rt.now();
-        n.ledger
-            .ensure_pool(&PoolId(pool_id.clone()), &QuotaUnit::Tokens, 1_000, now)
-            .unwrap();
-    }
-
-    let (reason, detail) = denied(node.admit("s1", Some("p1")));
-    assert_eq!(reason, SharedBudgetDenyReason::ConfigInvalid);
-    assert_eq!(detail.as_deref(), Some("pool_unit_mismatch"));
-    assert_eq!(rig.calls("reserve"), 0);
-    assert_eq!(node.sql_count("enterprise_budget_ops"), 0);
-    // No hold of any kind was created. (Check is not asked here: it reads
-    // the pool's remaining first, which a foreign-unit pool cannot answer.)
-    assert_eq!(node.sql_count("shared_pool_reservations"), 0);
-
-    let refused = plain.admit("s1", Some("p1"));
-    assert!(
-        matches!(refused, SharedBudgetOutcome::Refused { .. }),
-        "{refused:?}"
-    );
-}
-
-#[test]
-fn a_key_conflict_is_denied_never_refused_under_the_block() {
-    let rig = Rig::new();
-    let mut node = Node::new(&rig, 100_000, 1_000);
-    let mut plain = Node::build(&rig, 100_000, 1_000, false, true);
-    for n in [&mut node, &mut plain] {
-        // Another session creates the month's pool.
-        let seed = allowed(n.admit("seed", Some("p0")));
-        // A charge row squats on the idempotency key the next hold would use
-        // (the daemon's own key spaces are disjoint; the ledger's is shared).
-        let now = n.rt.now();
-        let principal = PrincipalId(LOCAL_BUDGET_OWNER.to_string());
-        n.ledger
-            .charge_shared(libra_governor_ledger::SharedPoolChargeRequest {
-                pool_id: &PoolId(seed.pool_id),
-                principal_id: &principal,
-                session_id: "s1",
-                amount: 10,
-                unit: &QuotaUnit::UsdCents,
-                idempotency_key: "hold:2:s1|-|p2:p1",
-                now,
-                attribution: ExecutorAttribution::main_executor(Some(ChargeSource::TurnHold)),
-                capacity_source: CapacitySource::LocalConfigured { cap: 100_000 },
-                usage_known: true,
-            })
-            .unwrap();
-    }
-    let rows = node.sql_count("shared_pool_reservations");
-
-    let (reason, detail) = denied(node.admit("s1", Some("p1")));
-    assert_eq!(reason, SharedBudgetDenyReason::ConfigInvalid);
-    assert_eq!(detail.as_deref(), Some("pool_key_conflict"));
-    assert_eq!(rig.calls("reserve"), 1, "only the seed reserve was sent");
-    assert_no_turn_without_an_acked_hold(&node, "s1", rows);
-
-    let refused = plain.admit("s1", Some("p1"));
-    assert!(
-        matches!(refused, SharedBudgetOutcome::Refused { .. }),
-        "{refused:?}"
-    );
-
 // ---- P7: the reconcile pass, the periodic tick and the Reconcile request ----
 
 #[test]
@@ -1604,4 +1360,249 @@ fn the_reconcile_request_returns_the_pass_report() {
     assert_eq!(report.paused, None);
     assert_eq!(rig.holds_in("settled").len(), 1);
     serving.stop();
+}
+
+/// The three identity-invalid payloads the budget refuses today.
+fn bad_identities() -> Vec<(&'static str, Option<&'static str>)> {
+    vec![
+        ("", None),
+        ("execution-owner-v1:abc", None),
+        ("s1", Some("")),
+    ]
+}
+
+#[test]
+fn an_invalid_identity_is_denied_never_refused_under_the_block() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    for (session, agent) in bad_identities() {
+        let admit =
+            shared_budget::admit(&mut node.ledger, &node.rt, session, agent, Some("p"), None)
+                .unwrap();
+        let (reason, detail) = denied(admit);
+        assert_eq!(reason, SharedBudgetDenyReason::ConfigInvalid, "{session:?}");
+        assert!(
+            detail
+                .as_deref()
+                .is_some_and(|d| d.starts_with("identity_invalid:")),
+            "{detail:?}"
+        );
+        let check = shared_budget::check(&node.ledger, &node.rt, session, agent, None).unwrap();
+        let (reason, _) = denied(check);
+        assert_eq!(reason, SharedBudgetDenyReason::ConfigInvalid, "{session:?}");
+    }
+    // Nothing was held, journalled or sent.
+    assert_eq!(rig.calls("reserve") + rig.calls("balance"), 0);
+    assert_eq!(node.sql_count("shared_pool_reservations"), 0);
+    assert_eq!(node.sql_count("enterprise_budget_ops"), 0);
+}
+
+#[test]
+fn an_invalid_identity_is_still_refused_without_the_block_or_for_codex() {
+    let rig = Rig::new();
+    // No block: exactly today's Refused answers.
+    let mut plain = Node::build(&rig, 100_000, 1_000, false, true);
+    for (session, agent) in bad_identities() {
+        let admit = shared_budget::admit(
+            &mut plain.ledger,
+            &plain.rt,
+            session,
+            agent,
+            Some("p"),
+            None,
+        )
+        .unwrap();
+        assert!(
+            matches!(admit, SharedBudgetOutcome::Refused { .. }),
+            "{admit:?}"
+        );
+        let check = shared_budget::check(&plain.ledger, &plain.rt, session, agent, None).unwrap();
+        assert!(
+            matches!(check, SharedBudgetOutcome::Refused { .. }),
+            "{check:?}"
+        );
+    }
+    // Block present, but a Codex lane: unchanged.
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    let admit = shared_budget::admit(
+        &mut node.ledger,
+        &node.rt,
+        "",
+        None,
+        Some("t"),
+        Some("codex"),
+    )
+    .unwrap();
+    assert!(
+        matches!(admit, SharedBudgetOutcome::Refused { .. }),
+        "{admit:?}"
+    );
+    assert_eq!(rig.calls("reserve"), 0);
+}
+
+/// Identity payloads that fail validation, including whitespace-only ones.
+fn all_bad_identities() -> Vec<(&'static str, Option<&'static str>)> {
+    let mut all = bad_identities();
+    all.push(("   ", None));
+    all.push(("s1", Some("  ")));
+    all
+}
+
+#[test]
+fn an_explicit_claude_code_provider_is_denied_like_the_default_under_the_block() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    let mut plain = Node::build(&rig, 100_000, 1_000, false, true);
+    let provider = Some("claude-code");
+    for (session, agent) in all_bad_identities() {
+        let admit = shared_budget::admit(
+            &mut node.ledger,
+            &node.rt,
+            session,
+            agent,
+            Some("p"),
+            provider,
+        )
+        .unwrap();
+        let (reason, detail) = denied(admit);
+        assert_eq!(reason, SharedBudgetDenyReason::ConfigInvalid, "{session:?}");
+        assert!(detail.is_some_and(|d| d.starts_with("identity_invalid:")));
+        let check = shared_budget::check(&node.ledger, &node.rt, session, agent, provider).unwrap();
+        let (reason, _) = denied(check);
+        assert_eq!(reason, SharedBudgetDenyReason::ConfigInvalid, "{session:?}");
+
+        // The block-less path is unchanged.
+        let check =
+            shared_budget::check(&plain.ledger, &plain.rt, session, agent, provider).unwrap();
+        assert!(
+            matches!(check, SharedBudgetOutcome::Refused { .. }),
+            "{check:?}"
+        );
+        let admit = shared_budget::admit(
+            &mut plain.ledger,
+            &plain.rt,
+            session,
+            agent,
+            Some("p"),
+            provider,
+        )
+        .unwrap();
+        assert!(
+            matches!(admit, SharedBudgetOutcome::Refused { .. }),
+            "{admit:?}"
+        );
+    }
+    assert_eq!(rig.calls("reserve") + rig.calls("balance"), 0);
+    assert_eq!(node.sql_count("shared_pool_reservations"), 0);
+}
+
+/// Asserts the lane `session` has no hold and no acked op, and that Check
+/// denies it: nothing proceeds without an acknowledged authority hold.
+fn assert_no_turn_without_an_acked_hold(node: &Node, session: &str, rows_before: i64) {
+    assert_eq!(node.sql_count("shared_pool_reservations"), rows_before);
+    let check = shared_budget::check(&node.ledger, &node.rt, session, None, None).unwrap();
+    let (reason, _) = denied(check);
+    assert_eq!(reason, SharedBudgetDenyReason::AuthorityUnavailable);
+}
+
+#[test]
+fn a_prompt_replay_is_denied_never_refused_under_the_block() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    let mut plain = Node::build(&rig, 100_000, 1_000, false, true);
+    for n in [&mut node, &mut plain] {
+        let hold = allowed(n.admit("s1", Some("p1")));
+        // The turn ends; a delayed Admit for the same prompt then replays.
+        let now = n.rt.now();
+        n.ledger.settle_shared(hold.id, Some(100), now).unwrap();
+    }
+    let rows = node.sql_count("shared_pool_reservations");
+
+    let replay = node.admit("s1", Some("p1"));
+    let (reason, detail) = denied(replay);
+    assert_eq!(reason, SharedBudgetDenyReason::ConfigInvalid);
+    assert_eq!(detail.as_deref(), Some("prompt_replay"));
+    assert_eq!(rig.calls("reserve"), 1, "the replay asked nobody");
+    assert_no_turn_without_an_acked_hold(&node, "s1", rows);
+
+    // Without the block the same replay is the Refused it always was.
+    let refused = plain.admit("s1", Some("p1"));
+    assert!(
+        matches!(refused, SharedBudgetOutcome::Refused { .. }),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_pool_in_another_unit_is_denied_never_refused_under_the_block() {
+    let rig = Rig::new();
+    // Learn the month's pool id from a block-less probe.
+    let mut probe = Node::build(&rig, 100_000, 1_000, false, true);
+    let pool_id = allowed(probe.admit("probe", Some("p"))).pool_id;
+
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    let mut plain = Node::build(&rig, 100_000, 1_000, false, true);
+    for n in [&mut node, &mut plain] {
+        let now = n.rt.now();
+        n.ledger
+            .ensure_pool(&PoolId(pool_id.clone()), &QuotaUnit::Tokens, 1_000, now)
+            .unwrap();
+    }
+
+    let (reason, detail) = denied(node.admit("s1", Some("p1")));
+    assert_eq!(reason, SharedBudgetDenyReason::ConfigInvalid);
+    assert_eq!(detail.as_deref(), Some("pool_unit_mismatch"));
+    assert_eq!(rig.calls("reserve"), 0);
+    assert_eq!(node.sql_count("enterprise_budget_ops"), 0);
+    // No hold of any kind was created. (Check is not asked here: it reads
+    // the pool's remaining first, which a foreign-unit pool cannot answer.)
+    assert_eq!(node.sql_count("shared_pool_reservations"), 0);
+
+    let refused = plain.admit("s1", Some("p1"));
+    assert!(
+        matches!(refused, SharedBudgetOutcome::Refused { .. }),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_key_conflict_is_denied_never_refused_under_the_block() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    let mut plain = Node::build(&rig, 100_000, 1_000, false, true);
+    for n in [&mut node, &mut plain] {
+        // Another session creates the month's pool.
+        let seed = allowed(n.admit("seed", Some("p0")));
+        // A charge row squats on the idempotency key the next hold would use
+        // (the daemon's own key spaces are disjoint; the ledger's is shared).
+        let now = n.rt.now();
+        let principal = PrincipalId(LOCAL_BUDGET_OWNER.to_string());
+        n.ledger
+            .charge_shared(libra_governor_ledger::SharedPoolChargeRequest {
+                pool_id: &PoolId(seed.pool_id),
+                principal_id: &principal,
+                session_id: "s1",
+                amount: 10,
+                unit: &QuotaUnit::UsdCents,
+                idempotency_key: "hold:2:s1|-|p2:p1",
+                now,
+                attribution: ExecutorAttribution::main_executor(Some(ChargeSource::TurnHold)),
+                capacity_source: CapacitySource::LocalConfigured { cap: 100_000 },
+                usage_known: true,
+            })
+            .unwrap();
+    }
+    let rows = node.sql_count("shared_pool_reservations");
+
+    let (reason, detail) = denied(node.admit("s1", Some("p1")));
+    assert_eq!(reason, SharedBudgetDenyReason::ConfigInvalid);
+    assert_eq!(detail.as_deref(), Some("pool_key_conflict"));
+    assert_eq!(rig.calls("reserve"), 1, "only the seed reserve was sent");
+    assert_no_turn_without_an_acked_hold(&node, "s1", rows);
+
+    let refused = plain.admit("s1", Some("p1"));
+    assert!(
+        matches!(refused, SharedBudgetOutcome::Refused { .. }),
+        "{refused:?}"
+    );
 }
