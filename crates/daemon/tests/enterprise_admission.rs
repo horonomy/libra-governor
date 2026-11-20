@@ -1033,3 +1033,81 @@ fn removing_the_block_live_switches_the_mode_off_and_tags_the_charges() {
     allowed(node.admit("s4", Some("p4")));
     assert!(node.charge_scan_enabled(&installation));
 }
+
+/// The three identity-invalid payloads the budget refuses today.
+fn bad_identities() -> Vec<(&'static str, Option<&'static str>)> {
+    vec![
+        ("", None),
+        ("execution-owner-v1:abc", None),
+        ("s1", Some("")),
+    ]
+}
+
+#[test]
+fn an_invalid_identity_is_denied_never_refused_under_the_block() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    for (session, agent) in bad_identities() {
+        let admit =
+            shared_budget::admit(&mut node.ledger, &node.rt, session, agent, Some("p"), None)
+                .unwrap();
+        let (reason, detail) = denied(admit);
+        assert_eq!(reason, SharedBudgetDenyReason::ConfigInvalid, "{session:?}");
+        assert!(
+            detail
+                .as_deref()
+                .is_some_and(|d| d.starts_with("identity_invalid:")),
+            "{detail:?}"
+        );
+        let check = shared_budget::check(&node.ledger, &node.rt, session, agent, None).unwrap();
+        let (reason, _) = denied(check);
+        assert_eq!(reason, SharedBudgetDenyReason::ConfigInvalid, "{session:?}");
+    }
+    // Nothing was held, journalled or sent.
+    assert_eq!(rig.calls("reserve") + rig.calls("balance"), 0);
+    assert_eq!(node.sql_count("shared_pool_reservations"), 0);
+    assert_eq!(node.sql_count("enterprise_budget_ops"), 0);
+}
+
+#[test]
+fn an_invalid_identity_is_still_refused_without_the_block_or_for_codex() {
+    let rig = Rig::new();
+    // No block: exactly today's Refused answers.
+    let mut plain = Node::build(&rig, 100_000, 1_000, false, true);
+    for (session, agent) in bad_identities() {
+        let admit = shared_budget::admit(
+            &mut plain.ledger,
+            &plain.rt,
+            session,
+            agent,
+            Some("p"),
+            None,
+        )
+        .unwrap();
+        assert!(
+            matches!(admit, SharedBudgetOutcome::Refused { .. }),
+            "{admit:?}"
+        );
+        let check = shared_budget::check(&plain.ledger, &plain.rt, session, agent, None).unwrap();
+        assert!(
+            matches!(check, SharedBudgetOutcome::Refused { .. }),
+            "{check:?}"
+        );
+    }
+    // Block present, but a Codex lane: unchanged.
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    let admit = shared_budget::admit(
+        &mut node.ledger,
+        &node.rt,
+        "",
+        None,
+        Some("t"),
+        Some("codex"),
+    )
+    .unwrap();
+    assert!(
+        matches!(admit, SharedBudgetOutcome::Refused { .. }),
+        "{admit:?}"
+    );
+    assert_eq!(rig.calls("reserve"), 0);
+}

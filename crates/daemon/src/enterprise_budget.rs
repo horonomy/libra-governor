@@ -1343,6 +1343,85 @@ pub fn snapshot(
 mod tests {
     use super::*;
 
+    use libra_governor_domain::{ChargeSource, PoolId, PrincipalId, QuotaUnit, LOCAL_BUDGET_OWNER};
+    use libra_governor_ledger::{
+        CapacitySource, EnterpriseReserveOutcome, ExecutorAttribution, MeteredReserveRequest,
+        SharedPoolReserveRequest,
+    };
+
+    const INSTALLATION: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
+
+    #[test]
+    fn a_refused_journal_entry_is_counted_and_nothing_is_sent() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ledger = LedgerStore::open(dir.path().join("ledger.sqlite3")).unwrap();
+        let now = OffsetDateTime::UNIX_EPOCH + time::Duration::days(20_000);
+        let pool = PoolId("metered:local-budget/monthly-2026-11".to_string());
+        ledger
+            .ensure_pool(&pool, &QuotaUnit::UsdCents, 100_000, now)
+            .unwrap();
+        let principal = PrincipalId(LOCAL_BUDGET_OWNER.to_string());
+        let request_id = format!("{INSTALLATION}:{}", Uuid::new_v4());
+        let EnterpriseReserveOutcome::Granted { reservation, .. } = ledger
+            .reserve_shared_with_enterprise_op(
+                MeteredReserveRequest {
+                    base: SharedPoolReserveRequest {
+                        pool_id: &pool,
+                        principal_id: &principal,
+                        session_id: "s1",
+                        amount: 1_000,
+                        unit: &QuotaUnit::UsdCents,
+                        idempotency_key: "k1",
+                        now,
+                        ttl_secs: 3_600,
+                        attribution: ExecutorAttribution::main_executor(Some(
+                            ChargeSource::TurnHold,
+                        )),
+                    },
+                    session_cap: None,
+                    capacity_source: CapacitySource::LocalConfigured { cap: 100_000 },
+                },
+                None,
+                INSTALLATION,
+                &request_id,
+            )
+            .unwrap()
+        else {
+            panic!("expected a journalled grant");
+        };
+        // A settle for 300 is already journalled and unfinished ...
+        ledger
+            .ensure_enterprise_mirror_op(
+                NewMirrorOp {
+                    request_id: "journal-first",
+                    installation_id: INSTALLATION,
+                    kind: EnterpriseOpKind::Settle,
+                    reservation_id: reservation.id,
+                    amount: 300,
+                    basis: None,
+                },
+                now,
+            )
+            .unwrap();
+        // ... so a backlog item claiming 400 with no op is refused by the
+        // journal: counted, and no op is returned to send.
+        let item = MirrorBacklogItem {
+            kind: EnterpriseOpKind::Settle,
+            reservation_id: reservation.id,
+            reserve_request_id: Some(request_id),
+            amount: 400,
+            usage_known: Some(true),
+            op: None,
+            seq: Some(2),
+            basis: None,
+        };
+        let mut report = ReconcileReport::default();
+        let op = journal_mirror_op(&mut ledger, INSTALLATION, &item, now, &mut report).unwrap();
+        assert!(op.is_none());
+        assert_eq!(report.refused, 1);
+        assert_eq!(report.calls, 0);
+    }
+
     #[test]
     fn hmac_matches_the_rfc_4231_vector() {
         let mac = hmac_sha256(&[0x0b; 20], b"Hi There");
