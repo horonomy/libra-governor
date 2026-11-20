@@ -599,6 +599,29 @@ fn enterprise_denied(
     )
 }
 
+/// An `Admit` refusal that fails open in the hooks must not stand under an
+/// active enterprise block (ADR-0027 item 6, contract section 8): the same
+/// condition is a `config_invalid` denial with a fixed, bounded detail, so no
+/// Claude turn proceeds without an acknowledged authority hold. With no
+/// block, and for Codex, it stays the refusal it always was.
+fn refusal_or_denial(
+    enterprise_active: bool,
+    reason: SharedBudgetRefusal,
+    detail: &'static str,
+    period_end: OffsetDateTime,
+) -> SharedBudgetOutcome {
+    if enterprise_active {
+        denied(
+            SharedBudgetDenyReason::ConfigInvalid,
+            None,
+            Some(period_end),
+            Some(detail.to_string()),
+        )
+    } else {
+        refused(reason)
+    }
+}
+
 fn refused(reason: SharedBudgetRefusal) -> SharedBudgetOutcome {
     SharedBudgetOutcome::Refused { reason }
 }
@@ -1072,7 +1095,12 @@ pub fn admit(
     {
         if let Some(accepted) = ledger.hold_for_prompt(&principal(), session_id, p)? {
             if live_hold.as_ref().is_none_or(|h| h.id != accepted) {
-                return Ok(refused(SharedBudgetRefusal::KeyConflict));
+                return Ok(refusal_or_denial(
+                    enterprise.is_some(),
+                    SharedBudgetRefusal::KeyConflict,
+                    "prompt_replay",
+                    period.end,
+                ));
             }
         }
     }
@@ -1229,10 +1257,20 @@ pub fn admit(
         let (outcome, journalled) = match reserved {
             Ok(o) => o,
             Err(LedgerError::QuotaUnitMismatch { .. }) => {
-                return Ok(refused(SharedBudgetRefusal::PoolUnitMismatch))
+                return Ok(refusal_or_denial(
+                    enterprise.is_some(),
+                    SharedBudgetRefusal::PoolUnitMismatch,
+                    "pool_unit_mismatch",
+                    period.end,
+                ))
             }
             Err(LedgerError::SharedPoolKeyConflict) => {
-                return Ok(refused(SharedBudgetRefusal::KeyConflict))
+                return Ok(refusal_or_denial(
+                    enterprise.is_some(),
+                    SharedBudgetRefusal::KeyConflict,
+                    "pool_key_conflict",
+                    period.end,
+                ))
             }
             Err(e) => return Err(e.into()),
         };
