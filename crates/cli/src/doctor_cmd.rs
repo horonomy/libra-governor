@@ -202,14 +202,23 @@ fn enterprise_mode_finding_for_host(state_dir: Option<&Path>) -> Option<Finding>
         SharedBudgetFileState::Invalid(_) => BlocklessConfig::Invalid,
         SharedBudgetFileState::Absent => BlocklessConfig::Absent,
     };
-    enterprise_mode_finding(&dir.join("ledger.sqlite3"), config)
+    // Evidence the enterprise path was ever set up here; without it an
+    // unreadable ledger is not this check's business.
+    let used = dir
+        .join(libra_governor_daemon::enterprise_budget::HOME_DIR_NAME)
+        .exists();
+    enterprise_mode_finding(&dir.join("ledger.sqlite3"), config, used)
 }
 
 /// Only a valid file without the block is a FAIL: there the daemon admits on
 /// the local path while the ledger still says enterprise. An invalid file
 /// denies every prompt, and an absent one means "not configured" (the daemon
 /// switches the mode off at its next start); both are warnings.
-fn enterprise_mode_finding(ledger_path: &Path, config: BlocklessConfig) -> Option<Finding> {
+fn enterprise_mode_finding(
+    ledger_path: &Path,
+    config: BlocklessConfig,
+    enterprise_used: bool,
+) -> Option<Finding> {
     if !ledger_path.exists() {
         return None;
     }
@@ -218,6 +227,8 @@ fn enterprise_mode_finding(ledger_path: &Path, config: BlocklessConfig) -> Optio
         .and_then(|ledger| ledger.enterprise_mode_enabled_installations());
     let enabled = match enabled {
         Ok(enabled) => enabled,
+        // A setup that never used enterprise must see no new line.
+        Err(_) if !enterprise_used => return None,
         Err(_) => {
             return Some(Finding {
                 id,
@@ -2431,6 +2442,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         assert!(enterprise_mode_finding_for_host(Some(dir.path())).is_none());
         std::fs::write(dir.path().join("ledger.sqlite3"), b"this is not a database").unwrap();
+        // No block and no enterprise files: an unopenable ledger stays silent.
+        assert!(enterprise_mode_finding_for_host(Some(dir.path())).is_none());
+        std::fs::create_dir_all(dir.path().join("corporate-budget")).unwrap();
         let f = enterprise_mode_finding_for_host(Some(dir.path())).expect("a warning");
         assert_eq!(f.severity, Severity::Warn);
         assert!(f.message.contains("not checked"), "{}", f.message);
