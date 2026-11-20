@@ -1128,7 +1128,10 @@ fn prune_leases(active: &mut Active, ledger: &LedgerStore) {
     active
         .leases
         .retain(|request_id, _| match ledger.enterprise_op(request_id) {
-            Ok(Some(op)) => match op.reservation_id.map(|id| ledger.get_shared_reservation(id)) {
+            Ok(Some(op)) => match op
+                .reservation_id
+                .map(|id| ledger.get_shared_reservation(id))
+            {
                 Some(Ok(Some(hold))) => hold.state == ReservationState::Active,
                 Some(Err(_)) => true,
                 _ => false,
@@ -1149,6 +1152,24 @@ pub struct PassReport {
     pub rejected_total: usize,
     pub backlog: usize,
     pub breaker_open: bool,
+}
+
+/// The wire form of a pass, for the `Reconcile` answer.
+pub fn wire_report(pass: &PassReport) -> libra_governor_protocol::EnterpriseReconcileReport {
+    let n = |v: usize| u64::try_from(v).unwrap_or(u64::MAX);
+    libra_governor_protocol::EnterpriseReconcileReport {
+        calls: n(pass.report.calls),
+        acked: n(pass.report.acked),
+        resolved: n(pass.report.resolved),
+        rejected: n(pass.report.rejected),
+        failed: n(pass.report.failed),
+        refused: n(pass.report.refused),
+        paused: pass.report.paused.clone(),
+        in_doubt: n(pass.in_doubt),
+        rejected_total: n(pass.rejected_total),
+        backlog: n(pass.backlog),
+        breaker_open: pass.breaker_open,
+    }
 }
 
 /// Whether a valid `enterprise` block is in force right now.

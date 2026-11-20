@@ -909,6 +909,7 @@ pub(crate) fn dispatch(
                 SharedBudgetRequest::Admit { .. }
                     | SharedBudgetRequest::Check { .. }
                     | SharedBudgetRequest::Status {}
+                    | SharedBudgetRequest::Reconcile {}
             );
             let outcome = match shared_budget {
                 SharedBudgetRequest::Admit {
@@ -1024,6 +1025,17 @@ pub(crate) fn dispatch(
                         log::append_line(&config.log_path, &label);
                     }
                     outcome
+                }),
+                SharedBudgetRequest::Reconcile {} => crate::enterprise_budget::reconcile_pass(
+                    ledger,
+                    rt,
+                    crate::enterprise_budget::PASS_CALLS,
+                )
+                .map(|pass| match pass {
+                    Some(pass) => SharedBudgetOutcome::Reconciled(Box::new(
+                        crate::enterprise_budget::wire_report(&pass),
+                    )),
+                    None => SharedBudgetOutcome::NotConfigured,
                 }),
                 SharedBudgetRequest::Status {} => {
                     let gateway = config.gateway_stats.snapshot();
