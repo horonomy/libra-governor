@@ -136,6 +136,7 @@ name = "corporate-budget"
 version = "0.0.5"
 dependencies = [
  "jsonschema",
+ "libc",
  "libra-governor-quota-observation",
  "oneshot-runner",
  "serde",

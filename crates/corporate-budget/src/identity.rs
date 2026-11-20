@@ -64,7 +64,8 @@ fn digest_file(path: &Path) -> Result<String, IdentityError> {
 
 /// Canonical JSON of the registration without its `approval` block, so
 /// editing the binding (or anything else but the approval) forces
-/// reapproval.
+/// reapproval. Contract s2: `endpoint_owner` and the consent are recorded
+/// with the approval, not bound by its digests.
 fn manifest_digest(registration: &Registration) -> String {
     let mut value = serde_json::to_value(registration).expect("Registration is always Serialize");
     if let Some(object) = value.as_object_mut() {

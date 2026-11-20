@@ -6,8 +6,9 @@
 //! `deny_unknown_fields` make this loader reject a quota-observation
 //! registration, and the reverse.
 
-use std::fs::{self, File};
+use std::fs::{self, OpenOptions};
 use std::io::Read;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -325,10 +326,21 @@ pub fn load_registrations(directory: &Path) -> Result<Vec<Registration>, Registr
 pub fn load_registration_file(path: &Path) -> Result<Registration, RegistrationError> {
     let read_error =
         |e: std::io::Error| RegistrationError::FileRead(path.to_owned(), e.to_string());
+    // NOFOLLOW: a symlink in place of the file is refused, and NONBLOCK keeps
+    // a FIFO from hanging the open; only a regular file is read.
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .map_err(read_error)?;
+    if !file.metadata().map_err(read_error)?.is_file() {
+        return Err(RegistrationError::FileRead(
+            path.to_owned(),
+            "not a regular file".to_owned(),
+        ));
+    }
     let mut raw = Vec::new();
-    File::open(path)
-        .map_err(read_error)?
-        .take(MAX_REGISTRATION_BYTES + 1)
+    file.take(MAX_REGISTRATION_BYTES + 1)
         .read_to_end(&mut raw)
         .map_err(read_error)?;
     if raw.len() as u64 > MAX_REGISTRATION_BYTES {
