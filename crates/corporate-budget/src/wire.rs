@@ -26,6 +26,8 @@ pub enum WireError {
     RequestTooLarge(usize),
     #[error("a reserve amount must be positive")]
     ZeroHold,
+    #[error("request field `{0}` violates the request schema")]
+    InvalidRequest(&'static str),
 }
 
 fn shape(error: impl fmt::Display) -> WireError {
@@ -593,15 +595,71 @@ impl Request {
         }
     }
 
-    /// Serializes the frame, refusing one the connector must not receive.
+    /// Serializes the frame, refusing one the connector must not receive:
+    /// the outgoing side is held to `request.schema.json` as strictly as the
+    /// incoming side is held to the response schema.
     pub fn encode(&self) -> Result<Vec<u8>, WireError> {
         if matches!(&self.body, RequestBody::Reserve { amount, .. } if amount.value() == 0) {
             return Err(WireError::ZeroHold);
         }
+        self.check_fields()?;
         let bytes = serde_json::to_vec(self).map_err(shape)?;
         if bytes.len() > oneshot_runner::MAX_REQUEST_BYTES {
             return Err(WireError::RequestTooLarge(bytes.len()));
         }
         Ok(bytes)
+    }
+
+    fn check_fields(&self) -> Result<(), WireError> {
+        fn uuid_like(value: &str) -> bool {
+            value.len() == 36
+                && value
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b) || b == b'-')
+        }
+        fn reserve_id(value: &str) -> bool {
+            value
+                .split_once(':')
+                .is_some_and(|(a, b)| uuid_like(a) && uuid_like(b))
+        }
+        if !uuid_like(&self.installation_id) {
+            return Err(WireError::InvalidRequest("installation_id"));
+        }
+        let ok = |good: bool, field: &'static str| {
+            if good {
+                Ok(())
+            } else {
+                Err(WireError::InvalidRequest(field))
+            }
+        };
+        match &self.body {
+            RequestBody::Describe | RequestBody::Balance => Ok(()),
+            RequestBody::Reserve {
+                request_id,
+                lease_secs,
+                lane_ref,
+                ..
+            } => {
+                ok(reserve_id(request_id), "request_id")?;
+                ok((3600..=2_678_400).contains(lease_secs), "lease_secs")?;
+                ok(
+                    lane_ref.len() == 64
+                        && lane_ref
+                            .bytes()
+                            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+                    "lane_ref",
+                )
+            }
+            RequestBody::Settle {
+                request_id, seq, ..
+            } => {
+                ok(reserve_id(request_id), "request_id")?;
+                ok((1..=i32::MAX as u32).contains(seq), "seq")
+            }
+            RequestBody::Release { request_id } | RequestBody::Get { request_id } => {
+                ok(reserve_id(request_id), "request_id")
+            }
+            RequestBody::Charge { request_id, .. } => ok(uuid_like(request_id), "request_id"),
+        }
     }
 }
