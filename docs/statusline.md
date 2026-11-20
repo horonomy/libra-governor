@@ -190,6 +190,20 @@ One addition, made only when it applies (HORO-2217): while a
 budget file, or if the daemon does not answer in 200 ms, the line is exactly
 what it was. `statusline provider` is not changed.
 
+Under an `enterprise` block (HORO-2570, ADR-0027) the segment shows the
+authority's figure instead of the local cap, because the authority owns the
+balance: ` | budget company $450.25 left (42s)`, where the parenthesis is the age
+of the authority's last answer, or `(stale 12m)` once it is older than the
+registration's `max_staleness_secs`. ` · breaker open` and ` · backlog N`
+(settlements, releases, charges and in-doubt reserves still owed to the
+authority) are appended when they apply, and ` WARN` marks a stale or missing
+answer, an open breaker, a rejected op or a backlog older than 15 minutes. With
+no answer cached it reads `budget company: unavailable WARN`; with an unusable
+registration, `budget company: registration unusable WARN`. The segment is at
+most about 80 columns and echoes nothing the connector sent. It makes no
+guarantee claim; `shared-budget status` and `doctor` carry the label
+`admission-bounded-cooperative-authority-reserved` and the limits.
+
 It is, however, on a migration path to retirement. New setups should use
 `statusline provider`. The legacy line cannot be composed with anything, cannot
 be degraded to fit a narrow terminal, cannot express "unknown" distinctly from
