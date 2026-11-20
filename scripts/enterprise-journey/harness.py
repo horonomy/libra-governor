@@ -137,7 +137,7 @@ class Results:
             for n in s["notes"]:
                 lines.append("    note: " + n)
             lines.append("    commands: %d, exit codes: %s" % (
-                len(s["commands"]), sorted({c["rc"] for c in s["commands"]})))
+                len(s["commands"]), sorted({c["rc"] for c in s["commands"]}, key=lambda rc: (rc is None, rc or 0))))
         lines += ["", "summary: %s" % json.dumps(doc["summary"])]
         return "\n".join(lines) + "\n"
 
