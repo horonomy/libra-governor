@@ -261,3 +261,14 @@ fn load_registrations_unchecked(dir: &std::path::Path) -> Vec<Registration> {
         .map(|name| serde_json::from_slice(&std::fs::read(dir.join(name)).unwrap()).unwrap())
         .collect()
 }
+
+#[test]
+fn the_loader_refuses_an_oversized_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("big.json");
+    std::fs::write(&path, vec![b' '; 70_000]).unwrap();
+    assert!(matches!(
+        load_registrations(dir.path()),
+        Err(RegistrationError::FileTooLarge(_))
+    ));
+}
