@@ -6,12 +6,15 @@ format, retry rules, lease rules and failure table:
 [contract.md](contract.md) (this guide links to it and does not repeat it).
 Claim-by-claim status: [ACCEPTANCE-ENTERPRISE.md](../acceptance/ACCEPTANCE-ENTERPRISE.md).
 
-**Verification status.** This guide was checked against the code at
-`a36196d` (integration branch `v0.0.5/HORO-2570/feat/enterprise_integration`)
-by reading it. No end-to-end run, no golden journey and no integration test run
-at `a36196d` exists yet; see the acceptance matrix for what was executed and at
-which head. Treat the behaviour below as implemented and unit-tested, not as
-release-proven.
+**Verification status.** This guide was checked against the code at `02b6613`
+(integration branch `v0.0.5/HORO-2570/feat/enterprise_integration`) by reading
+it. At `02b6613` the whole workspace passed fmt, clippy and tests
+(`ent-jobs/ent-integ-3.out`), and a golden journey of eight scenarios passed
+against one unchanged binary on a tree that contains that code
+(`ent-jobs/p11-journey.results.json`; its driver exited 1 on a summary-writer
+bug and a clean-exit rerun is pending). Hosted CI has not run
+(`CI_UNAVAILABLE_EXTERNAL`). Details and exact heads:
+[acceptance matrix](../acceptance/ACCEPTANCE-ENTERPRISE.md).
 
 **What you need.** Your own budget authority service and a connector program
 for it (a one-shot executable that speaks the contract over stdio). Libra ships
@@ -106,9 +109,20 @@ world-writable, or sits under a world-writable non-sticky directory.
 
 Check the result without running the connector: `corporate-budget show <id>`
 reports `identity: ok` or `drift: ...` and `trust: ok` or `untrusted: ...`.
-To exercise the authority: `corporate-budget test <id> [--json]` sends one
-`describe` and one `balance` and prints the figures. It never sends `reserve`,
-`settle`, `release` or `charge`.
+Two probes, neither of which ever sends `reserve`, `settle`, `release` or
+`charge`:
+
+```bash
+libra-governor corporate-budget verify acme-ai-budget [--json]  # identity re-measured + one describe
+libra-governor corporate-budget test acme-ai-budget [--json]    # one describe + one balance, prints the figures
+```
+
+`verify` has no balance call, so it also works for a pool the authority has
+closed. Both fail closed on drift.
+
+The registration store is locked across CLI processes (`lock_unavailable` if the
+lock cannot be taken), refuses symlinked directories (`path_is_symlink`), and a
+registration file over 64 KiB is rejected as unreadable.
 
 ### 3.3 Turn the block on
 
@@ -144,12 +158,18 @@ call). Otherwise it reserves again with a new request id. A daemon restart
 counts every lease as elapsed. `PreToolUse` admits only a lane that holds an
 acknowledged hold; there is no local-only admit.
 
-Background work: every 60 s (up to 12.5% jitter) while the block is in force the
+Background work: every 60 s (up to 12.5% jitter; the interval is not an
+operator setting and never goes below 1 s) while the block is in force the
 daemon asks itself for a reconcile pass of at most 2 connector calls, starting
-no new call after 3 s. A pass that stalls (open breaker, unusable registration,
+no new call after 3 s (the tick waits at most that budget plus 15 s for the
+daemon's answer; no answer because the daemon is busy does not back off). A pass that stalls (open breaker, unusable registration,
 or only failures) doubles the wait, up to 15 minutes; a pass with headway resets
 it. The daemon also drains up to 8 ops at start, and runs one bounded
-reconcile call after each settle, charge or tail request. The circuit breaker
+reconcile call after each request other than admit, check or status. An
+explicit `Reconcile` request (internal; no CLI sends it) may make up to 8 calls
+and takes optional `max_calls` (clamped 1..=8) and `wall_ms` (clamped to 30 s);
+with no limits it has no wall bound and can hold the daemon's serial accept loop
+for as long as its calls take. The circuit breaker
 is shared with admission: after a failure no connector is spawned for 30 s,
 doubling per consecutive failure up to 15 minutes, then one probe call.
 
@@ -176,8 +196,13 @@ balance is cached since the daemon started, or when `busy`),
 `held_active`, `spent_other`, `remaining`, `version`, `as_of`, `age_secs`; in
 USD cents; may be negative), `unresolved_reserves`, `mirror_backlog`,
 `mirror_backlog_oldest_age_secs`, `mirror_backlog_unjournalled`,
-`rejected_ops`, `orphan_expiries` (`count`, `oldest_age_secs`, `amount`),
-`not_covered`.
+`rejected_ops` with `rejected_by_code` (map of error code to count) and
+`unsynced_conflict` (rejected ops the authority answered `conflict`),
+`in_doubt_by_code`, `lease_lapsed_holds` (live acknowledged holds whose local
+lease has elapsed; a daemon restart counts every lease as elapsed, so this is
+Libra's conservative view, not the authority's), `orphan_expiries` (`count`,
+`oldest_age_secs`, `amount`), `not_covered`. The human report adds an
+`Alarms:` line with `unsynced_conflict` and `lease_lapsed` counts.
 
 Statusline segment (legacy statusline, see [statusline.md](../statusline.md)):
 
@@ -235,7 +260,7 @@ started). The detail in parentheses is the stable code to search for.
 |---|---|---|---|
 | `Libra enterprise budget: the budget authority refused this prompt (..)` | `authority_denied` | `insufficient`, `not_authorized`, `pool_closed`, `amount_too_large`, `request_fenced` | `insufficient`: the pool is spent; raise it at the authority. `amount_too_large`: lower `turn_hold_usd_cents`. `not_authorized`: fix the connector credential or the principal's pool membership at the authority. `request_fenced`: next prompt uses a fresh id |
 | `Libra enterprise budget: the budget authority is unavailable or has no acknowledged hold for this lane (..)` | `authority_unavailable` (fails closed, never local) | `circuit_open`, `runtime_busy`, `no_acked_hold`, `unavailable`, `unauthenticated`, `wrong_pool`, `conflict`, `invalid`, `internal`, `connector_failure` | Check the connector and authority endpoint; run `corporate-budget test <id>`; `doctor` |
-| `Libra shared budget file is invalid (..)` | `config_invalid` | `registration_missing`, `registration_disabled`, `registration_unapproved`, `registration_unreadable`, `approval_drift`, `registration_invalid`, `request_invalid`, `incompatible`, `identity_unwritable`, `identity_unreadable`, `installation_unregistered`, `installation_id_invalid`, `lane_key_invalid`, `lane_key_permissions`, `identity_invalid:<code>` | Fix the file or registration, or re-approve (section 5) |
+| `Libra shared budget file is invalid (..)` | `config_invalid` | `registration_missing`, `registration_disabled`, `registration_unapproved`, `registration_unreadable`, `approval_drift`, `registration_invalid`, `request_invalid`, `incompatible`, `identity_unwritable`, `identity_unreadable`, `installation_unregistered`, `installation_id_invalid`, `lane_key_invalid`, `lane_key_permissions`, `identity_invalid:<reason>` (a session or agent id Libra cannot key a hold on), `prompt_replay`, `pool_unit_mismatch`, `pool_key_conflict` | Fix the file or registration, or re-approve (section 5). Under the block these are denials, never a silent allow |
 | `Libra shared monthly budget exhausted: ...` | `cap_exhausted` | none | Local per-installation ceiling reached; raise `monthly_cap_usd_cents` (applies to the next prompt) |
 | `... daemon unreachable ...` | hook-side | none | Start the daemon. A turn already admitted continues; no new turn can start |
 
@@ -244,15 +269,19 @@ started). The detail in parentheses is the stable code to search for.
 control characters and cut. Exit codes: 0 ok, 1 failure, 2 usage, 3
 confirmation required. Common codes: `registration_missing`,
 `registration_exists`, `registration_conflict`, `registration_disabled`,
-`registration_invalid`, `invalid_registration`, `executable_untrusted`,
+`registration_invalid`, `invalid_registration`, `executable_untrusted` (detail names why: not a regular file, setuid/setgid,
+world-writable, or under a world-writable non-sticky directory),
 `measurement_failed`, `capability_gate_failed`, `describe_failed`,
 `call_failed`, `confirmation_required`, `lock_unavailable`,
+`identity_changed_since_preview`, `identity_changed_during_approval`,
+`registration_changed_during_approval`, `installation_unregistered`,
 `registration_unwritable`, `path_is_symlink`, `no_state_directory`.
 
 ## 5. Troubleshooting by `doctor` finding
 
 `doctor` exits 1 if any finding is an Error. Enterprise findings appear only
-when the file carries the block (except `enterprise_mode_orphaned`).
+when the file carries the block (except `enterprise_mode_orphaned`). An id can
+appear once per check; the ids and severities below are those of `02b6613`.
 
 | Finding id | Severity | Meaning and fix |
 |---|---|---|
@@ -263,10 +292,13 @@ when the file carries the block (except `enterprise_mode_orphaned`).
 | `enterprise_runtime` | Warn | Daemon did not answer, did not report enterprise state (restart it after upgrading), or was busy: runtime checks below were not made. Run again |
 | `enterprise_breaker` | Error when open | Open after N consecutive failures: new prompts are denied `authority_unavailable`. Fix the connector/endpoint; one probe is allowed after the backoff |
 | `enterprise_balance` | Warn | Cached balance older than `max_staleness_secs`, or none cached since start (normal before the first admission) |
-| `enterprise_backlog` | Warn | Journalled op older than 15 minutes, any not yet journalled, or an in-doubt reserve: the reconciler retries; check the connector and breaker |
-| `enterprise_rejected` | Warn | Op(s) refused for good by the authority (conflict or final mismatch); the pool does not reflect them. Review with the authority's operator; they are never retried |
+| `enterprise_backlog` | Warn | Journalled op older than 15 minutes, any not yet journalled (age unknown), or an in-doubt reserve: the reconciler retries; check the connector and breaker |
+| `enterprise_rejected` | Error / Warn | Op(s) refused for good by the authority, listed by code with the `unsynced_conflict` count; they are never retried and the pool does not reflect them. Error when a code is `conflict`, `wrong_pool`, `request_fenced`, `unauthenticated`, `invalid` or `incompatible`; otherwise Warn. Review with the authority's operator |
+| `enterprise_authority_error` | Error | Appears only when an in-doubt reserve last failed with one of those same six codes: recovery (`get`, then `release`) stalls and an orphan grant stays a provisional charge. Fix the connector or its credential |
+| `enterprise_lease_lapsed` | Warn | `lease_lapsed_holds` > 0: the authority counts the full hold provisionally until a settle replaces it; a daemon restart also counts every lease as elapsed. No action unless it persists |
+| `enterprise_codex_unsupported` | Error | The Codex marker file and the `enterprise` block are both present. Codex lanes stay ungated by the authority; remove the marker or the block |
 | `enterprise_orphan_expiries` | Warn | Expired holds the authority counts at the full hold amount (over-counted, the safe direction) until re-measured or amended |
-| `enterprise_mode_orphaned` | Error / Warn | Ledger says enterprise mode is on but the file has no block: Error when the file is valid (local admission is running; re-add the block or restart the daemon), Warn when the file is invalid or absent |
+| `enterprise_mode_orphaned` | Error / Warn | Ledger says enterprise mode is on but the file has no block: Error only when the file is valid (local admission is running; re-add the block or restart the daemon), Warn when the file is invalid or absent. Also Warn "not checked" when the ledger cannot be opened read-only, but only if `<state_dir>/corporate-budget` exists |
 | `enterprise_limits` | Ok | The guarantee label and the not-covered list |
 
 ## 6. The honest guarantee and its limits
@@ -291,13 +323,14 @@ the authority's with its age. Contract section 10 owns the full list. In short,
   authority's own accounting.
 
 **Not covered in v0.0.5.** Codex lanes: they keep the local path and never reach
-the authority (`a_codex_lane_stays_local_and_never_reaches_the_authority`).
-ADR-0027 says `doctor` should raise an Error when the Codex marker file and the
-block coexist; the code at `a36196d` does not, so it does not, and you must not
-rely on `doctor` to warn you. Also not covered: gateway mode (the combination is
+the authority (`a_codex_lane_stays_local_and_never_reaches_the_authority`);
+`doctor` raises `enterprise_codex_unsupported` (Error) when the Codex marker file
+and the block coexist. Also not covered: gateway mode (the combination is
 rejected), a hard cap, signed responses, token or request units, HTTP transport,
 more than one pool per installation. No real company authority has been
-exercised; evidence is limited to test fixtures and a loopback fake.
+exercised; evidence is limited to test fixtures and a loopback fake authority.
+The golden journey did not cover settle `seq` amend (the daemon never sends a
+second `seq` in v0.0.5) or a release mirror outside in-doubt recovery.
 
 ## 7. Connector upgrade and rollback
 
@@ -312,8 +345,9 @@ external file.
 3. Roll back by restoring the previous files; the old approval digests match
    again only if the bytes are identical, otherwise approve again.
 
-The sample proof of "unchanged Core binary sha256 across upgrade and rollback"
-is planned (golden journey) and has not run.
+Golden-journey scenario S8 ran upgrade and rollback against one `libra-governor`
+binary whose sha256 was identical at the start and end of every scenario
+(`p11-journey.results.json`).
 
 Upgrading Libra itself: restart the daemon, then confirm
 `shared-budget status --json` contains an `enterprise` object; `doctor` warns
