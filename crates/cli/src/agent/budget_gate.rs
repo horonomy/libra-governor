@@ -848,6 +848,26 @@ mod tests {
     }
 
     #[test]
+    fn an_enterprise_denial_blocks_the_prompt_and_never_falls_back() {
+        for reason in [
+            SharedBudgetDenyReason::AuthorityDenied,
+            SharedBudgetDenyReason::AuthorityUnavailable,
+        ] {
+            let outcome = SharedBudgetOutcome::Denied {
+                reason,
+                remaining_usd_cents: None,
+                period_end: None,
+                detail: Some("circuit_open".into()),
+            };
+            let Admission::Block { reason: text } = decide_admit(&outcome) else {
+                panic!("{reason:?} must block");
+            };
+            assert!(text.contains("circuit_open"), "{text}");
+            assert!(decide_check(&outcome).is_some(), "{reason:?} must deny Check");
+        }
+    }
+
+    #[test]
     fn check_denies_only_exhausted_and_denied() {
         assert!(decide_check(&SharedBudgetOutcome::Checked {
             state: SharedBudgetCheckState::Exhausted,

@@ -11,6 +11,7 @@ Control file (optional) `{"mode": ...}`:
   apply_then_crash    reserve is applied, then exit 1 without a frame
   crash_before_apply  reserve exits 1 before applying anything
   wrong_pool          every envelope names another pool
+Also `{"lapse": true}`: `get` reports a granted hold as `lapsed`.
 """
 import fcntl
 import json
@@ -100,7 +101,7 @@ def error(code, retry="later"):
     )
 
 
-def handle(request, state, mode):
+def handle(request, state, mode, control):
     op = request["op"]
     rid = request.get("request_id")
     state["calls"][op] = state["calls"].get(op, 0) + 1
@@ -200,6 +201,8 @@ def handle(request, state, mode):
         if hold is None:
             state["fenced"].append(rid)
             result = {"state": "unknown"}
+        elif hold["state"] == "granted" and control.get("lapse"):
+            result = {"state": "lapsed"}
         elif hold["state"] == "granted":
             result = {"state": "granted", "amount": str(hold["amount"])}
         elif hold["state"] == "settled":
@@ -243,8 +246,8 @@ def main():
             "log": [],
         },
     )
-    mode = load(CONTROL, {}).get("mode", "ok")
-    handle(request, state, mode)
+    control = load(CONTROL, {})
+    handle(request, state, control.get("mode", "ok"), control)
 
 
 main()

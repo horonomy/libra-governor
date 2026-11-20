@@ -10,6 +10,7 @@
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::time::Duration;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -18,8 +19,8 @@ use corporate_budget::registration::Registration;
 use libra_governor_daemon::enterprise_budget;
 use libra_governor_daemon::shared_budget::{self, ManualClock, SharedBudgetRuntime};
 use libra_governor_domain::{
-    ChargeSource, ExecutorKind, PoolId, PrincipalId, QuotaUnit, SharedPoolReservationId,
-    LOCAL_BUDGET_OWNER,
+    ChargeSource, ExecutorKind, PoolId, PrincipalId, QuotaUnit, ReservationState,
+    SharedPoolReservationId, LOCAL_BUDGET_OWNER,
 };
 use libra_governor_ledger::{
     CapacitySource, EnterpriseOpState, EnterpriseReserveOutcome, ExecutorAttribution, LedgerStore,
@@ -84,6 +85,10 @@ impl Rig {
         fs::write(&self.control, json!({ "mode": mode }).to_string()).unwrap();
     }
 
+    fn set_control(&self, control: Value) {
+        fs::write(&self.control, control.to_string()).unwrap();
+    }
+
     fn state(&self) -> Value {
         match fs::read_to_string(&self.state) {
             Ok(text) => serde_json::from_str(&text).unwrap(),
@@ -114,12 +119,16 @@ impl Rig {
     }
 
     fn registration(&self, approved: bool) -> Registration {
+        self.registration_version(approved, "1.2.0")
+    }
+
+    fn registration_version(&self, approved: bool, version: &str) -> Registration {
         let value = json!({
             "capability": "corporate_budget_authority",
             "contract_version": "libra.corporate-budget/0.1",
             "registration_id": "acme-ai-budget",
             "connector_id": "com.example.budget-connector",
-            "connector_version": "1.2.0",
+            "connector_version": version,
             "enabled": true,
             "transport": {
                 "kind": "oneshot_stdio",
@@ -208,6 +217,31 @@ impl Node {
     /// A daemon restart: fresh runtime (no breaker, leases or cache).
     fn restart(&mut self) {
         self.rt = SharedBudgetRuntime::load(self.dir.path()).with_clock(self.clock.clone());
+    }
+
+    fn write_config(&self, block: bool) {
+        let enterprise = if block {
+            r#","enterprise":{"registration_id":"acme-ai-budget"}"#
+        } else {
+            ""
+        };
+        fs::write(
+            self.dir.path().join("shared-budget.json"),
+            format!(
+                r#"{{"schema_version":1,"monthly_cap_usd_cents":100000,"time_zone":"UTC","turn_hold_usd_cents":1000{enterprise}}}"#
+            ),
+        )
+        .unwrap();
+    }
+
+    fn charge_scan_enabled(&self, installation: &str) -> bool {
+        let conn = rusqlite::Connection::open(self.dir.path().join("ledger.sqlite3")).unwrap();
+        conn.query_row(
+            "SELECT enabled FROM enterprise_charge_scan WHERE installation_id = ?1",
+            [installation],
+            |r| r.get(0),
+        )
+        .unwrap()
     }
 
     fn startup(&mut self) -> Vec<String> {
@@ -563,7 +597,7 @@ fn check_admits_only_a_lane_the_authority_acknowledged() {
 }
 
 #[test]
-fn a_new_turn_reuses_an_acked_hold_but_never_after_a_restart() {
+fn a_new_turn_reuses_an_acked_hold_and_a_restart_expires_it_never_releases_it() {
     let rig = Rig::new();
     let mut node = Node::new(&rig, 100_000, 1_000);
     let first = allowed(node.admit("s1", Some("p1")));
@@ -573,15 +607,233 @@ fn a_new_turn_reuses_an_acked_hold_but_never_after_a_restart() {
     assert_eq!((rig.calls("reserve"), rig.calls("balance")), (1, 0));
 
     // A restart counts the lease as elapsed: the next new turn takes the
-    // fresh-reserve path with a new id; the old hold is mirrored as released.
+    // fresh-reserve path with a new id.
     node.restart();
+    node.clock.set(at("2026-11-16T12:00:10Z"));
     let third = allowed(node.admit("s1", Some("p3")));
     assert!(!third.reused);
     assert_ne!(third.id, first.id);
     assert_eq!(rig.calls("reserve"), 2);
+
+    // The old hold carried p1 and p2: it is expired, not released, and its
+    // prompt rows survive for a late Stop.
+    let principal = PrincipalId(LOCAL_BUDGET_OWNER.to_string());
+    let old = node.ledger.get_shared_reservation(first.id).unwrap().unwrap();
+    assert_eq!(old.state, ReservationState::Expired);
+    assert_eq!(
+        node.ledger
+            .prompts_for_hold(&principal, "s1", first.id)
+            .unwrap(),
+        vec!["p1".to_string(), "p2".to_string()]
+    );
+    assert_eq!(
+        node.ledger.hold_for_prompt(&principal, "s1", "p3").unwrap(),
+        Some(third.id)
+    );
+
+    // Nothing refunds it: no release, the authority still holds both, and
+    // the expiry is reported as an orphan until a later record carries it.
+    assert_eq!(node.reconcile(8).calls, 0);
+    assert_eq!(rig.calls("release"), 0);
+    assert_eq!(rig.holds_in("granted").len(), 2);
+    let snapshot = enterprise_budget::snapshot(&node.ledger, &node.rt)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (snapshot.orphan_expiries.count, snapshot.orphan_expiries.amount),
+        (1, 1_000)
+    );
+}
+
+#[test]
+fn a_superseded_expiry_is_mirrored_as_a_local_expiry_settle_never_a_release() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    let first = allowed(node.admit("s1", Some("p1")));
+    node.restart();
+    node.clock.set(at("2026-11-16T12:00:10Z"));
+    let third = allowed(node.admit("s1", Some("p3")));
+    node.clock.set(at("2026-11-16T12:00:20Z"));
+    node.ledger
+        .settle_shared(third.id, Some(900), node.rt.now())
+        .unwrap();
+
+    // The carrier's settle goes first; only then is the old hold superseded.
     assert_eq!(node.reconcile(8).acked, 1);
+    assert_eq!(node.reconcile(8).acked, 1);
+    let mut finals: Vec<i64> = rig
+        .holds_in("settled")
+        .iter()
+        .map(|h| h["final"].as_i64().unwrap())
+        .collect();
+    finals.sort_unstable();
+    assert_eq!(finals, vec![0, 900]);
+    assert_eq!(rig.state()["spent_settled"], 900);
+    assert_eq!(rig.calls("release"), 0);
+    assert_eq!(
+        node.ledger
+            .get_shared_reservation(first.id)
+            .unwrap()
+            .unwrap()
+            .state,
+        ReservationState::Expired
+    );
+    assert_eq!(node.reconcile(8).calls, 0);
+}
+
+#[test]
+fn a_lease_that_elapses_in_a_running_daemon_expires_the_hold_never_releases_it() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    let first = allowed(node.admit("s1", Some("p1")));
+    allowed(node.admit("s1", Some("p2")));
+    assert_eq!(rig.calls("reserve"), 1);
+
+    node.rt.enterprise().age_leases(Duration::from_secs(7_201));
+    let third = allowed(node.admit("s1", Some("p3")));
+    assert!(!third.reused);
+    assert_eq!(rig.calls("reserve"), 2);
+    assert_eq!(
+        node.ledger
+            .get_shared_reservation(first.id)
+            .unwrap()
+            .unwrap()
+            .state,
+        ReservationState::Expired
+    );
+    node.reconcile(8);
+    assert_eq!(rig.calls("release"), 0);
+}
+
+#[test]
+fn an_open_circuit_leaves_the_old_hold_in_service() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    let first = allowed(node.admit("s1", Some("p1")));
+    rig.set_mode("unavailable");
+    // A different lane fails and opens the breaker.
+    denied(node.admit("s2", Some("p2")));
+    // Lease elapsed for s1, but the circuit is open: s1's new prompt is
+    // denied while its old hold stays live and acked for in-flight tool calls.
+    node.rt.enterprise().age_leases(Duration::from_secs(7_201));
+    let (reason, detail) = denied(node.admit("s1", Some("p3")));
+    assert_eq!(reason, SharedBudgetDenyReason::AuthorityUnavailable);
+    assert_eq!(detail.as_deref(), Some("circuit_open"));
+    assert_eq!(
+        node.ledger
+            .get_shared_reservation(first.id)
+            .unwrap()
+            .unwrap()
+            .state,
+        ReservationState::Active
+    );
+    let check = shared_budget::check(&node.ledger, &node.rt, "s1", None, None).unwrap();
+    assert!(matches!(
+        check,
+        SharedBudgetOutcome::Checked {
+            state: SharedBudgetCheckState::Admitted,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn a_changed_registration_starts_from_a_fresh_client() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    allowed(node.admit("s0", Some("p0")));
+    rig.set_mode("unavailable");
+    denied(node.admit("s1", Some("p1")));
+    let before = enterprise_budget::snapshot(&node.ledger, &node.rt)
+        .unwrap()
+        .unwrap();
+    assert!(before.breaker_open && before.balance.is_some());
+
+    // The operator re-registers the connector at a new version.
+    fs::write(
+        node.dir
+            .path()
+            .join("corporate-budget/registrations/acme.json"),
+        serde_json::to_string_pretty(&rig.registration_version(true, "1.2.1")).unwrap(),
+    )
+    .unwrap();
+    let after = enterprise_budget::snapshot(&node.ledger, &node.rt)
+        .unwrap()
+        .unwrap();
+    assert!(!after.breaker_open);
+    assert_eq!(after.consecutive_failures, 0);
+    assert!(after.balance.is_none());
+
+    rig.set_mode("ok");
+    allowed(node.admit("s2", Some("p2")));
+}
+
+#[test]
+fn identity_files_are_private_and_a_readable_lane_key_is_refused() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    allowed(node.admit("s1", Some("p1")));
+    let home = node.dir.path().join("corporate-budget");
+    for name in ["installation_id", "lane_key"] {
+        let mode = fs::metadata(home.join(name)).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "{name}");
+    }
+    // No temp file is left behind by the atomic publish.
+    let mut names: Vec<String> = fs::read_dir(&home)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, vec!["installation_id", "lane_key", "registrations"]);
+
+    fs::set_permissions(home.join("lane_key"), fs::Permissions::from_mode(0o640)).unwrap();
+    let (reason, detail) = denied(node.admit("s2", Some("p2")));
+    assert_eq!(reason, SharedBudgetDenyReason::ConfigInvalid);
+    assert_eq!(detail.as_deref(), Some("lane_key_permissions"));
+}
+
+#[test]
+fn a_lapsed_hold_is_released_by_recovery() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    rig.set_mode("apply_then_crash");
+    denied(node.admit("s1", Some("p1")));
+    rig.set_control(json!({"mode": "ok", "lapse": true}));
+    node.restart();
+    assert!(node.startup().is_empty());
     assert_eq!(rig.holds_in("released").len(), 1);
-    assert_eq!(rig.held(), 1_000);
+    assert_eq!(node.ops_in(EnterpriseOpState::Resolved), 1);
+    assert_eq!((rig.calls("get"), rig.calls("release")), (1, 1));
+}
+
+#[test]
+fn recovery_resumes_at_release_when_a_one_call_pass_ran_out_of_budget() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    rig.set_mode("apply_then_crash");
+    denied(node.admit("s1", Some("p1")));
+    rig.set_mode("ok");
+    node.restart();
+
+    // One call: `get` sees the hold granted; the budget is spent, so the
+    // op remembers it is owed a release.
+    let first = node.reconcile(1);
+    assert_eq!(first.calls, 1);
+    let owed = node
+        .ledger
+        .enterprise_reserve_ops_in_state(&node.installation_id(), EnterpriseOpState::InDoubt)
+        .unwrap();
+    assert_eq!(owed[0].last_error_code.as_deref(), Some("release_pending"));
+    assert_eq!((rig.calls("get"), rig.calls("release")), (1, 0));
+    // Backing off: nothing is due at the same instant.
+    assert_eq!(node.reconcile(1).calls, 0);
+
+    // Later one call is enough: release directly, no second `get`.
+    node.clock.set(at("2026-11-16T12:00:10Z"));
+    let resumed = node.reconcile(1);
+    assert_eq!((resumed.calls, resumed.resolved), (1, 1));
+    assert_eq!((rig.calls("get"), rig.calls("release")), (1, 1));
+    assert_eq!(rig.held(), 0);
 }
 
 #[test]
@@ -700,4 +952,77 @@ fn removing_the_block_switches_the_ledger_mode_off_at_the_next_start() {
     node.restart();
     assert!(node.startup().is_empty());
     assert!(!enabled(&node));
+}
+
+#[test]
+fn rotation_refuses_while_a_hold_is_active_under_the_old_id() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    allowed(node.admit("s1", Some("p1")));
+    let old = node.installation_id();
+    let err = enterprise_budget::rotate_installation_id(&mut node.ledger, &node.rt).unwrap_err();
+    assert!(
+        matches!(err, enterprise_budget::RotateError::Undrained(_)),
+        "{err:?}"
+    );
+    assert_eq!(node.installation_id(), old);
+}
+
+#[test]
+fn rotation_refuses_while_an_expiry_is_unsettled_under_the_old_id() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    allowed(node.admit("s1", Some("p1")));
+    let old = node.installation_id();
+    // The hold's TTL passes with no Stop: it expires unsettled (an orphan).
+    node.clock.set(at("2026-11-16T14:30:00Z"));
+    node.ledger
+        .expire_stale_shared_pool_reservations(node.rt.now())
+        .unwrap();
+    let err = enterprise_budget::rotate_installation_id(&mut node.ledger, &node.rt).unwrap_err();
+    assert!(
+        matches!(err, enterprise_budget::RotateError::Undrained(_)),
+        "{err:?}"
+    );
+    assert_eq!(node.installation_id(), old);
+}
+
+#[test]
+fn removing_the_block_live_switches_the_mode_off_and_tags_the_charges() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    allowed(node.admit("s1", Some("p1")));
+    let installation = node.installation_id();
+    shared_budget::charge(
+        &mut node.ledger,
+        &node.rt,
+        "s2",
+        None,
+        250,
+        "charge-key-live",
+        ChargeSource::SubagentTranscript,
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(node.charge_scan_enabled(&installation));
+
+    // No restart: the next request after the removal does the final tag.
+    node.write_config(false);
+    allowed(node.admit("s3", Some("p3")));
+    assert!(!node.charge_scan_enabled(&installation));
+    let conn = rusqlite::Connection::open(node.dir.path().join("ledger.sqlite3")).unwrap();
+    let charge_ops: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM enterprise_budget_ops WHERE op = 'charge'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(charge_ops, 1);
+
+    // Putting the block back records the mode again.
+    node.write_config(true);
+    allowed(node.admit("s4", Some("p4")));
+    assert!(node.charge_scan_enabled(&installation));
 }
