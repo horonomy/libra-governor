@@ -1,106 +1,113 @@
 # Enterprise shared budget: acceptance matrix (R11, HORO-2570)
 
-Status: **living document; no requirement is yet proven end to end.** It maps
-each owner requirement for the enterprise-provided shared budget to the slice
-that implements it, the proof test that will show it, and an honest current
-status. R11 in `docs/release-procedure-v0.0.5.md` is met only when every row
-below is `PASS` at the final SHA, the evidence listed there is recorded, and
-**`SKIP` is not `PASS`**. Design: ADR-0027; contract:
-[`docs/corporate-budget/contract.md`](../corporate-budget/contract.md);
-operator view: [`operator-guide.md`](../corporate-budget/operator-guide.md).
+Living document. Subject: integration head `a36196d`
+(`v0.0.5/HORO-2570/feat/enterprise_integration`: P6 admission, P7 reconciler,
+P8 status/doctor, P9 CLI). R11 in `docs/release-procedure-v0.0.5.md` is met
+only when every row is `PASS` at the final SHA; **a skipped or unrun check is
+not `PASS`**. Design: ADR-0027; contract:
+[contract.md](../corporate-budget/contract.md); operator view:
+[operator-guide.md](../corporate-budget/operator-guide.md).
 
 ## Status vocabulary
 
-| Status | Meaning |
-|---|---|
-| `MERGED` | On `main`. Says nothing about proof; see the proof column. |
-| `OPEN-PR` | A PR exists and is not merged. |
-| `LOCAL-UNVERIFIED` | Code exists in a local worktree only, not pushed or reviewed, and its tests were not independently run. |
-| `NOT-STARTED` | No code. |
+`PASS`, `FAIL`, `BLOCKED`, `NOT_RUN`, `DEFERRED`, `NOT_VERIFIED`. A row is
+`PASS` only with executed evidence **at the head named in its evidence cell**
+and that head is the release candidate. Evidence from an earlier head makes a
+row `NOT_VERIFIED` at the integration head, with the evidence pointed to. No
+row is `PASS` today: no run exists at `a36196d`.
 
-A proof test named below is **planned**: names are provisional until the slice
-merges, and none has been run unless the status column says so.
+## Executed evidence (job outputs)
+
+Directory: `libra-release-evidence/v0.0.5-20261029/ent-jobs/`. Each ran fmt,
+clippy `-D warnings` and tests with a private target dir and `SIGINT` reset.
+All heads below are ancestors of `a36196d`; none is `a36196d`.
+
+| Output | Head | Scope | Result |
+|---|---|---|---|
+| `p6-fix-verify.out` | `3963a64` (P6 admission fix branch) | workspace | fmt 0, clippy 0, tests exit 0 (2350 passed, 12 ignored) |
+| `p6-fix-verify-2.out` | `ee3fa7b` (P6 fix branch) | workspace | fmt 0, clippy 0, tests exit 0 (1836 passed, 12 ignored; `enterprise_admission` 28) |
+| `p7-verify-2.out` | `e8da120` (P7 reconciler branch) | `-p libra-governor-daemon` (clippy: daemon, protocol) | fmt 0, clippy 0, tests exit 0 (970 passed, 7 ignored; `enterprise_admission` 34) |
+| `p8-verify.out` | `881f864` (P8 status/doctor branch) | daemon, protocol, cli | fmt 0, clippy 0, tests exit 0 (1936 passed, 12 ignored; `enterprise_admission` 26, `enterprise_status` 11) |
+| `p9-verify.out` | `f14f7f3` (P9 CLI branch) | corporate-budget, cli | fmt 0, clippy 0, tests exit 0 (962 passed, 5 ignored; `corporate_budget_cli` 14) |
+| `ent-integ-1.out` | `b340bec` (first integration merge) | workspace | **FAIL**: fmt exit 1, clippy 101, compile 101 (merged `enterprise_admission.rs` had an unclosed delimiter); no test ran. Repaired by `8a627ed`, which is in `a36196d` and has not been re-run |
+| `ent-integ-2.out` | `a36196d` intended | workspace | **NOT_RUN**: output is the queued state of heavy job `q000854` only |
+| `ENT-VERIFY-3-SUMMARY.md` | P3/P4/P6 old heads | per slice | Baseline only, superseded; says it is not a pass candidate |
+
+Not run at all: the golden journey, a two-installation CLI-level run, the
+upgrade/rollback transcript, Admit latency.
 
 ## Slices
 
-| Slice | Content | Status |
+| Slice | Content | State at `a36196d` |
 |---|---|---|
-| P1 | ADR-0027, contract spec, JSON Schemas | `MERGED` (#340) |
-| P2 | Extract the shared one-shot runner (`crates/oneshot-runner`) | `OPEN-PR` (#341) |
-| P3 | `corporate-budget` crate: wire types, registration, binding checks | `LOCAL-UNVERIFIED` |
-| P4 | Corporate-budget client (connector invoke, timeout, circuit breaker) | `NOT-STARTED` |
-| P5 | Ledger journal `enterprise_budget_ops` | `OPEN-PR` (#342) |
-| P6 | Daemon config (`enterprise` block) and admission hook | `NOT-STARTED` |
-| P7 | Reconciler and `Reconcile` request | `NOT-STARTED` |
-| P8 | Status, JSON, statusline and `doctor` | `NOT-STARTED` |
-| P9 | Operator CLI (`corporate-budget ...`) | `NOT-STARTED` |
-| P10 | Sample connector, fake authority, operator docs | `OPEN-PR` (#343, sample only; the docs in this slice are separate) |
-| P11 | Golden journey (the end-to-end proof) | `NOT-STARTED` |
+| P1 | ADR-0027, contract, schemas | merged (#340) |
+| P2 | Shared one-shot runner | in tree (#341 not independently re-verified here) |
+| P3, P4 | `corporate-budget` crate: wire, registration, binding, client, breaker | in tree; tests `crates/corporate-budget/tests/*` ran inside the workspace runs above |
+| P5 | Ledger journal `enterprise_budget_ops` | in tree; `crates/ledger/tests/enterprise_ops.rs` |
+| P6 | `enterprise` block, admission | in tree; `crates/daemon/tests/enterprise_admission.rs` |
+| P7 | Reconciler, tick, `Reconcile` request | in tree; `enterprise_tick.rs` unit tests, `enterprise_admission.rs` |
+| P8 | Status, JSON, statusline, doctor | in tree; `crates/daemon/tests/enterprise_status.rs` |
+| P9 | `corporate-budget` CLI | in tree; `crates/cli/tests/corporate_budget_cli.rs` |
+| P10 | Operator docs, this matrix, release notes | this branch; sample connector is a separate PR (#343), not in this tree |
+| P11 | Golden journey | not started |
 
 ## Requirement matrix
 
-Every requirement here is **unproven** until its proof test exists and passes.
-The "Status" column is the status of the **implementing slices**, not of the
-requirement.
+| # | Owner requirement | Evidence pointer | Status |
+|---|---|---|---|
+| 1 | One USD 500 pool shared across installations; concurrent admission never exceeds it at the authority | `crates/daemon/tests/enterprise_admission.rs::concurrent_installations_never_over_reserve_one_500_dollar_pool` (passed in `p6-fix-verify-2.out` at `ee3fa7b` and `p8-verify.out` at `881f864`, against `fake_authority.py`); CLI-level golden journey not built | NOT_VERIFIED (daemon-level test passed at earlier heads; no run at `a36196d`; no golden journey) |
+| 2 | Limit, spent, remaining, window, version, age, freshness shown in `shared-budget status`, JSON, statusline and `doctor`; none spawns the connector | `crates/daemon/tests/enterprise_status.rs` (11 passed at `881f864`, `p8-verify.out`); view/doctor unit tests in `crates/cli/src/{shared_budget_view,doctor_cmd}.rs` | NOT_VERIFIED (earlier head) |
+| 3 | A turn starts only after an authority grant; settle, charge, release reach the authority at least once and are applied once | `enterprise_admission.rs::{a_new_hold_is_granted_by_the_authority_and_journalled_acked, settled_and_released_holds_are_mirrored_exactly_once, a_post_hoc_charge_is_mirrored_once_under_its_own_id}`; `crates/ledger/tests/enterprise_ops.rs` (`p6-fix-verify-2.out`, `p7-verify-2.out`, `p8-verify.out`) | NOT_VERIFIED (earlier heads) |
+| 4 | Connector upgrade and rollback with no Core rebuild; digest drift fails closed | Drift: `corporate_budget_cli.rs::a_connector_change_after_approval_is_drift_and_fails_closed` and `enterprise_status.rs::connector_drift_after_approval_fails_without_running_it` (`p9-verify.out`, `p8-verify.out`). Upgrade/rollback transcript with unchanged binary sha256: none | Drift: NOT_VERIFIED (earlier heads). Upgrade/rollback transcript: NOT_RUN |
+| 5 | Unauthorized and wrong-pool rejection; modified connector is drift; loaders reject each other's files | `enterprise_admission.rs::{a_response_for_the_wrong_pool_is_not_trusted, an_unapproved_registration_denies_config_invalid_without_a_connector_call}`; `crates/corporate-budget/tests/{binding,registration}.rs`; no unauthorized-credential test with a real connector | NOT_VERIFIED (earlier heads) |
+| 6 | Outage denies closed within the timeout bound, opens the circuit, keeps an acked hold admitted, reconciler drains after recovery | `enterprise_admission.rs::{an_unavailable_authority_fails_closed_and_the_circuit_denies_before_journalling, an_open_circuit_leaves_the_old_hold_in_service, check_admits_only_a_lane_the_authority_acknowledged}`; tick unit tests in `enterprise_tick.rs` | NOT_VERIFIED (earlier heads); no end-to-end outage and recovery run |
+| 7 | No double charge on retries, restart, in-doubt, lapse | `enterprise_admission.rs::{a_lost_answer_is_recovered_by_get_then_release_exactly_once, a_crash_between_the_journal_and_the_connector_call_recovers_exactly_once, a_lease_that_elapses_in_a_running_daemon_expires_the_hold_never_releases_it, a_superseded_expiry_is_mirrored_as_a_local_expiry_settle_never_a_release, recovery_resumes_at_release_when_a_one_call_pass_ran_out_of_budget, rotating_the_installation_id_drains_what_is_owed_first}`; `enterprise_ops.rs` | NOT_VERIFIED (earlier heads). Settle `seq` amend is allocated by the ledger but unreachable from the daemon in v0.0.5 (documented in `enterprise_budget.rs`); not proven end to end |
+| 8 | Local and Codex paths unaffected without the block; with the block Codex stays ungated | Codex stays local: `enterprise_admission.rs::a_codex_lane_stays_local_and_never_reaches_the_authority`; `egress_static_guard` and `metered_pool_no_production_feed` ran green inside `p8-verify.out` but were not checked for loosening; byte-identical no-block goldens not located. **`doctor` does not raise an Error for the Codex marker plus `enterprise`** (ADR-0027 says it should): not implemented | Codex-stays-local: NOT_VERIFIED. Byte-identical goldens: NOT_RUN. doctor Error: FAIL (not implemented) |
+| 9 | Integration at `a36196d`: workspace fmt, clippy, tests | `ent-integ-1.out` (`b340bec`) FAIL; `ent-integ-2.out` queued | FAIL at `b340bec` (repaired in `8a627ed`); NOT_RUN at `a36196d` |
 
-| # | Owner requirement | Implementing slices | Proof test (planned) | Status |
-|---|---|---|---|---|
-| 1 | **One shared pool.** One USD 500 pool (50000 cents) is shared across sessions and agents on all installations; concurrent admission never exceeds it at the authority. | P4, P6, P10, P11 | `enterprise_budget_golden_journey::two_installations_one_pool_never_exceed_limit` (two daemons, two state dirs, two ledgers, one fake authority, about 64 parallel Admits, plus the authority audit log checked at every step) | P4 `NOT-STARTED`, P6 `NOT-STARTED`, P10 `OPEN-PR` (#343), P11 `NOT-STARTED` |
-| 2 | **Budget / spend / remaining display.** Limit, spent, remaining, source, window, version, age and freshness are shown in `shared-budget status`, its JSON, the statusline and `doctor`, labelled apart from this installation's holds. None of them spawns the connector. | P8 | `enterprise_status_*` goldens: absent `enterprise` means byte-identical output; stale and unavailable rendering; statusline never spawns the connector; doctor Error matrix | `NOT-STARTED` (specified in the operator guide, section 4) |
-| 3 | **Admission and settlement with an authorized company budget.** A turn starts only after the authority grants a hold; settle, charge and release reach the authority at least once and are applied exactly once; settled totals reconcile. | P3, P4, P5, P6, P7, P11 | `enterprise_budget_golden_journey::settled_totals_reconcile_across_installations`; per-slice: P6 granted/denied unit tests; P7 `settle_mirrored_once`, `charge_mirrored_once` | P3 `LOCAL-UNVERIFIED`, P4 `NOT-STARTED`, P5 `OPEN-PR` (#342), P6 to P7 `NOT-STARTED`, P11 `NOT-STARTED` |
-| 4 | **No Core fork or rebuild for connector install or upgrade.** Install, upgrade and rollback of the connector use the already-built `libra-governor` binary; its sha256 is unchanged; digest drift fails closed until reapproval. | P3 (digest checks), P9, P10, P11 | `enterprise_budget_golden_journey::connector_upgrade_and_rollback_without_core_rebuild` (v1, then v2 refused until `approve`, then rollback; binary sha256 compared before and after, no cargo in between) | P3 `LOCAL-UNVERIFIED`, P9 `NOT-STARTED`, P10 `OPEN-PR` (#343, sample proves the connector is stateless only), P11 `NOT-STARTED` |
-| 5 | **Unauthorized and wrong-pool rejection.** A bad credential is `not_authorized` and denies; a connector answering for another pool is `wrong_pool`, denies, and raises a doctor Error; a modified connector is digest drift and `config_invalid` until reapproved; the loaders reject each other's registration files. | P3, P4, P6, P8, P11 | `enterprise_budget_golden_journey::unauthorized_and_wrong_pool_deny`; P3 `binding_mismatch_per_field`, `quota_registration_rejected_and_reverse`; P4 fake-connector fixtures | P3 `LOCAL-UNVERIFIED`, P4 `NOT-STARTED`, P6 and P8 `NOT-STARTED`, P11 `NOT-STARTED` |
-| 6 | **Stale and unavailable handling.** Outage denies a new prompt as `authority_unavailable` within the timeout bound, opens the circuit (no spawn for 30 s), keeps a live acked hold admitted, shows `stale` or `unavailable` with age, and the reconciler drains the backlog after recovery. | P4, P6, P7, P8, P11 | `enterprise_budget_golden_journey::outage_denies_closed_and_recovers`; P4 circuit state tests; P8 stale/unavailable goldens | all `NOT-STARTED` |
-| 7 | **Concurrent claims, retries and delayed settlement without double charge.** Replayed settle returns the original; conflicting settle is surfaced, not retried; a daemon restart with pending ops causes no double charge; in-doubt reserve is recovered by `get` then `release`, never replayed; lease lapse becomes a provisional charge and a late settle amends it; over-settlement drives `remaining` negative and the next Admit is denied. | P5, P6, P7, P10, P11 | `enterprise_budget_golden_journey::{retries_and_duplicates_no_double_charge, in_doubt_reserve_recovered_by_get_release, crash_mid_reserve_never_renews, over_settlement_denies_next_admit, lease_lapse_then_late_settle}`; P5 `idempotent_transitions`, `pending_becomes_in_doubt_on_start`; sample service concurrency, lapse and idempotency tests (`python3 -m unittest`, exist in #343, not run by this slice) | P5 `OPEN-PR` (#342), P6 to P7 `NOT-STARTED`, P10 `OPEN-PR` (#343), P11 `NOT-STARTED` |
-| 8 | **Local Claude Code and Codex paths unaffected.** With no `enterprise` block, wire bytes, ledger effects and public output are byte-identical, Codex (with the marker) behaves as before, `metered_pool_no_production_feed` and `egress_static_guard` pass unloosened, and the existing shared-budget suites pass unchanged. With the block, Codex stays ungated and doctor raises an Error. | P2, P5, P6, P8, P11 | no-enterprise wire goldens and ledger before/after; existing Claude S4 to S8, Codex C2 to C5 and metered-pool suites unchanged; `metered_pool_no_production_feed` extended, not loosened | P2 `OPEN-PR` (#341, quota-observation suite must stay green); the rest `NOT-STARTED` |
+## HORO-2570 acceptance criteria 1 to 10 (E1)
 
-## HORO-2570 acceptance criteria 1 to 10 (E1) mapping
-
-| E1 | Criterion (short) | Matrix rows |
-|---|---|---|
-| 1 | Hold granted only after authority grant; denial or failure denies; no local-only or unlimited fallback | 1, 3, 6 |
-| 2 | Capability separate from quota observation; static guard extended | 5, 8 |
-| 3 | Every response checked against the approved binding; mismatch fails closed and is named | 5 |
-| 4 | Settle, charge, release via durable outbox, at least once and exactly once applied, across restart and outage | 3, 7 |
-| 5 | In-doubt reserves resolved by `get` and `release`, never assumed | 7 |
-| 6 | Two installations, one USD 500 pool, through the real CLI and daemon | 1, 3, 6, 7 |
-| 7 | Connector upgrade and rollback against the same Core binary; drift fails closed | 4 |
-| 8 | Status, JSON, statusline and doctor show the figures; none spawns the connector | 2, 6 |
-| 9 | No `enterprise` block: Claude Code and Codex behaviour unchanged | 8 |
-| 10 | Docs, runnable sample and fake authority, walkthrough and egress inventory merged; release text uses only the approved label | see below |
+| E1 | Criterion (short) | Rows | Status |
+|---|---|---|---|
+| 1 | Grant before hold; denial or failure denies; no local-only or unlimited fallback | 1, 3, 6 | NOT_VERIFIED |
+| 2 | Capability separate from quota observation; static guard extended | 5, 8 | NOT_VERIFIED (guard extension unchecked) |
+| 3 | Every response checked against the approved binding; mismatch fails closed | 5 | NOT_VERIFIED |
+| 4 | Settle, charge, release via durable journal, across restart and outage | 3, 7 | NOT_VERIFIED |
+| 5 | In-doubt reserves resolved by `get` then `release`, never assumed | 7 | NOT_VERIFIED |
+| 6 | Two installations, one USD 500 pool, through the real CLI and daemon | 1 | NOT_RUN (daemon-level only; no CLI golden journey) |
+| 7 | Upgrade and rollback on the same Core binary; drift fails closed | 4 | NOT_RUN (transcript); drift NOT_VERIFIED |
+| 8 | Status, JSON, statusline, doctor show the figures; none spawns the connector | 2 | NOT_VERIFIED |
+| 9 | No block: Claude Code and Codex unchanged | 8 | NOT_RUN (byte-identical goldens) |
+| 10 | Docs, runnable sample and fake authority, walkthrough, egress inventory; release text uses only the label | below | see below |
 
 ## Documentation deliverables (E1 criterion 10)
 
 | Item | Status |
 |---|---|
-| ADR-0027, contract and schemas | `MERGED` (#340) |
-| `docs/corporate-budget/operator-guide.md` | this slice, local, not pushed |
-| This matrix | this slice, local, not pushed |
-| Release notes draft (`docs/release-candidate-v0.0.5-enterprise-notes.md`) | this slice, local, not pushed |
-| Runnable sample connector and fake authority | `OPEN-PR` (#343) |
-| `walkthrough.md`, `conformance.md` | `NOT-STARTED` (the operator guide carries a specified-only walkthrough meanwhile) |
-| `docs/egress-inventory.md` row | `NOT-STARTED` (operator guide section 6 is the interim statement) |
+| ADR-0027, contract, schemas | present on the base (merged, #340); review not re-run here |
+| Operator guide, this matrix, release notes | NOT_VERIFIED (written from code at `a36196d`; unreviewed) |
+| Runnable sample connector and fake authority for operators | DEFERRED (#343 is not in this tree; the daemon test fixture `crates/daemon/tests/fixtures/fake_authority.py` is test-only) |
+| `walkthrough.md`, `conformance.md` | NOT_RUN (not written) |
+| `docs/egress-inventory.md` row for the connector | NOT_RUN (no enterprise row exists) |
 
-## Evidence R11 also requires
-
-None recorded yet.
+## Other evidence R11 requires
 
 | Evidence | Status |
 |---|---|
-| Fail-closed table tests (outage, timeout, malformed reply, wrong pool, unauthorized, stale, unavailable, digest drift) all deny | not run |
-| Local-path byte-identical goldens | not run |
-| `metered_pool_no_production_feed` and `egress_static_guard` unloosened | not run for this feature |
-| Sample authority passes the contract conformance items (request fence, settle `seq` amend/replay/conflict, settle-after-release, hinted charge after month end) | not run |
-| Golden-journey log with its SHA | not run |
-| Upgrade and rollback transcript with the unchanged Core binary sha256 | not run |
-| Admit p50 and p95 latency on the release Mac (evidence, not a pass threshold) | not run |
-| Release text uses only the label and carries the not-covered list | draft only |
+| Fail-closed table tests (outage, timeout, malformed, wrong pool, unauthorized, stale, unavailable, digest drift) | NOT_VERIFIED: tests exist, passed at earlier heads; no `a36196d` run |
+| Local-path byte-identical goldens | NOT_RUN |
+| `metered_pool_no_production_feed` and `egress_static_guard` unloosened | NOT_VERIFIED |
+| Sample authority passes the contract conformance items | NOT_RUN |
+| Golden-journey log with its SHA | NOT_RUN |
+| Upgrade and rollback transcript | NOT_RUN |
+| Admit p50 and p95 latency on the release Mac | NOT_RUN |
+| Release text uses only the label and carries the not-covered list | NOT_VERIFIED (draft: [release notes](../release-candidate-v0.0.5-enterprise-notes.md)) |
 
-## Not covered (so not in this matrix as a pass)
+## Not covered (not a pass, not claimed)
 
-Codex, gateway mode, gauge-only enforcement, signed responses, token or request
-units, HTTP transport, multiple pools, a hard cap. **Real-customer validation**
-(real auth and principal-to-pool membership, window and reset semantics, settle
-basis against billed USD, latency under load, `spent_other`, data-handling
-approval, a real installed host) is listed separately, is **not** a v0.0.5 code
-gate, and is not claimed.
+Codex lanes, gateway mode, gauge-only enforcement, signed responses, token or
+request units, HTTP transport, multiple pools, a hard cap. **Real-customer
+validation** (real auth and principal-to-pool membership, window and reset
+semantics, settle basis against billed USD, latency under load, `spent_other`,
+data-handling approval, a real installed host) is `DEFERRED`: not a v0.0.5 code
+gate and not claimed.
