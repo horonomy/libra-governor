@@ -536,9 +536,9 @@ fn enterprise_segment(e: &EnterpriseStatus) -> String {
     let owed = e.mirror_backlog.saturating_add(e.unresolved_reserves);
     if owed > 0 {
         out.push_str(&format!(" · backlog {owed}"));
-        warn |= e
-            .mirror_backlog_oldest_age_secs
-            .is_some_and(|a| a > BACKLOG_WARN_AGE_SECS);
+        warn |= e.mirror_backlog_unjournalled > 0
+            || e.mirror_backlog_oldest_age_secs
+                .is_some_and(|a| a > BACKLOG_WARN_AGE_SECS);
     }
     if warn {
         out.push_str(" WARN");
@@ -834,6 +834,10 @@ fn render_enterprise(out: &mut String, e: &EnterpriseStatus) {
             (None, state) => one_line(state),
         }
     ));
+    out.push_str(
+        "  Note: the monthly cap, settled, held and remaining figures above are this host's own \
+         bookkeeping, not the company balance.\n",
+    );
     match &e.balance {
         Some(b) => out.push_str(&format!(
             "  Company remaining (the authority's figure): {} of limit {}; settled {}, held {}, \
@@ -1150,6 +1154,7 @@ pub(crate) mod fixtures {
             unresolved_reserves: 0,
             mirror_backlog: 0,
             mirror_backlog_oldest_age_secs: None,
+            mirror_backlog_unjournalled: 0,
             rejected_ops: 0,
             orphan_expiries: EnterpriseOrphanView {
                 count: 0,
@@ -1632,6 +1637,7 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("no hard cap"), "{text}");
+        assert!(text.contains("not the company balance"), "{text}");
     }
 
     fn segment(edit: impl FnOnce(&mut libra_governor_protocol::EnterpriseStatus)) -> String {
@@ -1672,6 +1678,12 @@ mod tests {
             }),
             "budget company $450.25 left (42s) · backlog 3"
         );
+        // Items with no journalled op have no recorded age: never reassuring.
+        assert!(segment(|e| {
+            e.mirror_backlog = 1;
+            e.mirror_backlog_unjournalled = 1;
+        })
+        .ends_with(" · backlog 1 WARN"));
         assert!(segment(|e| {
             e.mirror_backlog = 3;
             e.mirror_backlog_oldest_age_secs = Some(BACKLOG_WARN_AGE_SECS + 1);
