@@ -891,6 +891,12 @@ fn recover_reserve(
 
 /// Sends one mirror op. The authority-facing id of a settle or release is
 /// the reserve's; a charge uses its own journalled random id.
+///
+/// Tracked, not built (M3): the contract's `settle` amend path (a higher
+/// `seq` for an already acked settle) is allocated by the ledger but is
+/// unreachable from this daemon in v0.0.5, because a settled local hold is
+/// final and nothing re-settles it; the fake authority and the ledger tests
+/// exercise the `seq` rules, the daemon never sends a second `seq`.
 fn mirror_one(
     active: &mut Active,
     ledger: &mut LedgerStore,
