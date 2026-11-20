@@ -1176,6 +1176,8 @@ fn fast_tick() -> libra_governor_daemon::enterprise_tick::TickConfig {
     libra_governor_daemon::enterprise_tick::TickConfig {
         interval: Duration::from_millis(50),
         max_backoff: Duration::from_millis(400),
+        max_calls: 2,
+        wall_budget: Duration::from_secs(3),
     }
 }
 
@@ -1244,12 +1246,46 @@ impl Serving {
             libra_governor_protocol::wire::read_message(std::io::BufReader::new(&stream)).unwrap();
     }
 
-    fn tick_lines(&self, needle: &str) -> usize {
+    fn reconcile(
+        &self,
+        max_calls: Option<u32>,
+        wall_ms: Option<u64>,
+    ) -> libra_governor_protocol::EnterpriseReconcileReport {
+        use libra_governor_protocol::{Request, SharedBudgetOutcome, SharedBudgetRequest};
+        let stream = UnixStream::connect(&self.socket).unwrap();
+        let envelope = libra_governor_protocol::RequestEnvelope {
+            protocol_version: libra_governor_protocol::PROTOCOL_VERSION,
+            request: Request::SharedBudget {
+                shared_budget: SharedBudgetRequest::Reconcile { max_calls, wall_ms },
+            },
+        };
+        libra_governor_protocol::wire::write_message(&stream, &envelope).unwrap();
+        let reply: libra_governor_protocol::ResponseEnvelope =
+            libra_governor_protocol::wire::read_message(std::io::BufReader::new(&stream)).unwrap();
+        let libra_governor_protocol::Response::SharedBudget(outcome) = reply.response else {
+            panic!("expected a shared budget response");
+        };
+        let SharedBudgetOutcome::Reconciled(report) = *outcome else {
+            panic!("expected a reconcile report");
+        };
+        *report
+    }
+
+    /// The pre-jitter waits the tick logged after each pass that found the
+    /// breaker open, in order.
+    fn open_breaker_waits(&self) -> Vec<u64> {
         fs::read_to_string(&self.log)
             .unwrap_or_default()
             .lines()
-            .filter(|l| l.contains("enterprise reconcile tick") && l.contains(needle))
-            .count()
+            .filter(|l| l.contains("enterprise reconcile tick") && l.contains("circuit_open"))
+            .filter_map(|l| {
+                l.rsplit("next wait ")
+                    .next()?
+                    .strip_suffix(" ms")?
+                    .parse()
+                    .ok()
+            })
+            .collect()
     }
 
     /// A client speaking a newer protocol makes `serve` return, which drops
@@ -1308,14 +1344,12 @@ fn the_tick_backs_off_and_spawns_nothing_while_the_breaker_is_open() {
         .unwrap();
     let calls = rig.total_calls();
 
-    wait_until("a pass reports the open breaker", || {
-        serving.tick_lines("circuit_open") >= 1
+    wait_until("four passes report the open breaker", || {
+        serving.open_breaker_waits().len() >= 4
     });
-    std::thread::sleep(Duration::from_millis(1500));
-    // 50 ms doubling to 400 ms is about 6 passes in that time; a tight loop
-    // would be 30 or more.
-    let passes = serving.tick_lines("circuit_open");
-    assert!(passes <= 12, "{passes} passes: the tick is not backing off");
+    // 50 ms base: each stalled pass doubles the wait up to the 400 ms cap.
+    let waits = serving.open_breaker_waits();
+    assert_eq!(waits[..4].to_vec(), vec![100u64, 200, 400, 400]);
     assert_eq!(rig.total_calls(), calls, "nothing was spawned");
     assert!(rig.holds_in("settled").is_empty());
     serving.stop();
@@ -1323,14 +1357,14 @@ fn the_tick_backs_off_and_spawns_nothing_while_the_breaker_is_open() {
 
 #[test]
 fn the_reconcile_request_returns_the_pass_report() {
-    use libra_governor_protocol::{Request, SharedBudgetOutcome, SharedBudgetRequest};
-
     let rig = Rig::new();
     let mut node = Node::new(&rig, 100_000, 1_000);
     // A tick far longer than the test: only the request can drain.
     let slow = libra_governor_daemon::enterprise_tick::TickConfig {
         interval: Duration::from_secs(3_600),
         max_backoff: Duration::from_secs(3_600),
+        max_calls: 2,
+        wall_budget: Duration::from_secs(3),
     };
     let serving = Serving::start(&node, slow);
     let hold = allowed(
@@ -1340,25 +1374,72 @@ fn the_reconcile_request_returns_the_pass_report() {
         .settle_shared(hold.id, Some(900), node.rt.now())
         .unwrap();
 
-    let stream = UnixStream::connect(&serving.socket).unwrap();
-    let envelope = libra_governor_protocol::RequestEnvelope {
-        protocol_version: libra_governor_protocol::PROTOCOL_VERSION,
-        request: Request::SharedBudget {
-            shared_budget: SharedBudgetRequest::Reconcile {},
-        },
-    };
-    libra_governor_protocol::wire::write_message(&stream, &envelope).unwrap();
-    let reply: libra_governor_protocol::ResponseEnvelope =
-        libra_governor_protocol::wire::read_message(std::io::BufReader::new(&stream)).unwrap();
-    let libra_governor_protocol::Response::SharedBudget(outcome) = reply.response else {
-        panic!("expected a shared budget response");
-    };
-    let SharedBudgetOutcome::Reconciled(report) = *outcome else {
-        panic!("expected a reconcile report");
-    };
+    let report = serving.reconcile(None, None);
     assert_eq!((report.calls, report.acked, report.backlog), (1, 1, 0));
     assert_eq!(report.paused, None);
     assert_eq!(rig.holds_in("settled").len(), 1);
+    serving.stop();
+}
+
+#[test]
+fn a_pass_starts_no_call_once_its_wall_budget_is_spent() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    for (session, prompt) in [("s1", "p1"), ("s2", "p2"), ("s3", "p3")] {
+        let hold = allowed(node.admit(session, Some(prompt)));
+        node.ledger
+            .settle_shared(hold.id, Some(100), node.rt.now())
+            .unwrap();
+    }
+    // Every connector call now takes 300 ms, past the 100 ms budget: the
+    // first call is always allowed and no second one may start.
+    rig.set_control(json!({"mode": "ok", "delay_ms": 300}));
+    let limited = enterprise_budget::reconcile_pass_within(
+        &mut node.ledger,
+        &node.rt,
+        8,
+        Some(Duration::from_millis(100)),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!((limited.report.calls, limited.backlog), (1, 2));
+
+    rig.set_mode("ok");
+    let rest = enterprise_budget::reconcile_pass(&mut node.ledger, &node.rt, 8)
+        .unwrap()
+        .unwrap();
+    assert_eq!((rest.report.acked, rest.backlog), (2, 0));
+}
+
+#[test]
+fn the_reconcile_request_honours_its_call_limit() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    let slow = libra_governor_daemon::enterprise_tick::TickConfig::bounded(
+        Duration::from_secs(3_600),
+        Duration::from_secs(3_600),
+    );
+    let serving = Serving::start(&node, slow);
+    for (session, prompt) in [("s1", "p1"), ("s2", "p2")] {
+        let hold = allowed(
+            shared_budget::admit(
+                &mut node.ledger,
+                &serving.rt,
+                session,
+                None,
+                Some(prompt),
+                None,
+            )
+            .unwrap(),
+        );
+        node.ledger
+            .settle_shared(hold.id, Some(100), node.rt.now())
+            .unwrap();
+    }
+    let report = serving.reconcile(Some(1), None);
+    assert_eq!((report.calls, report.backlog), (1, 1));
+    let report = serving.reconcile(None, None);
+    assert_eq!((report.calls, report.backlog), (1, 0));
     serving.stop();
 }
 

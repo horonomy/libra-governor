@@ -313,5 +313,8 @@ pub use messages::{
 ///
 /// Still v25 (HORO-2570, P7): `SharedBudgetRequest` gained `Reconcile` and
 /// `SharedBudgetOutcome` gained `Reconciled`, the enterprise reconciler
-/// pass and its report.
+/// pass and its report. The additive variant is deliberate, with no bump: a
+/// v25 daemon built before it answers `Reconcile` with `malformed request`
+/// (fail closed, nothing is reconciled), and such a stale daemon runs
+/// without the periodic tick until it is restarted.
 pub const PROTOCOL_VERSION: u32 = 25;

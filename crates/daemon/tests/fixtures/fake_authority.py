@@ -11,12 +11,14 @@ Control file (optional) `{"mode": ...}`:
   apply_then_crash    reserve is applied, then exit 1 without a frame
   crash_before_apply  reserve exits 1 before applying anything
   wrong_pool          every envelope names another pool
-Also `{"lapse": true}`: `get` reports a granted hold as `lapsed`.
+Also `{"lapse": true}`: `get` reports a granted hold as `lapsed`, and
+`{"delay_ms": N}`: every op sleeps N ms before it is handled.
 """
 import fcntl
 import json
 import os
 import sys
+import time
 
 STATE, CONTROL = sys.argv[1], sys.argv[2]
 VERSION = "libra.corporate-budget/0.1"
@@ -102,6 +104,8 @@ def error(code, retry="later"):
 
 
 def handle(request, state, mode, control):
+    if control.get("delay_ms"):
+        time.sleep(control["delay_ms"] / 1000.0)
     op = request["op"]
     rid = request.get("request_id")
     state["calls"][op] = state["calls"].get(op, 0) + 1

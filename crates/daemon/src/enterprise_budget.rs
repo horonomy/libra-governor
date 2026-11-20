@@ -900,7 +900,7 @@ fn recover_reserve(
     ledger: &mut LedgerStore,
     op: &EnterpriseOp,
     now: OffsetDateTime,
-    max_calls: usize,
+    budget: Budget,
     report: &mut ReconcileReport,
 ) -> Result<(), SharedBudgetError> {
     // An earlier pass already saw the hold granted or lapsed and ran out of
@@ -914,7 +914,7 @@ fn recover_reserve(
         if !matches!(state, HoldState::Granted | HoldState::Lapsed) {
             return resolve(ledger, &op.request_id, now, report);
         }
-        if report.calls >= max_calls || !breaker_allows(active, report) {
+        if budget.spent(report.calls) || !breaker_allows(active, report) {
             ledger
                 .record_enterprise_op_failure(&op.request_id, RELEASE_PENDING, now)
                 .map_err(op_err)?;
@@ -1098,15 +1098,39 @@ fn mirror_one(
     }
 }
 
+/// What one pass may spend: a number of connector calls and, optionally, wall
+/// time. The accept loop is serial, so a pass bounds how long queued requests
+/// can wait; a call already running always finishes.
+#[derive(Clone, Copy)]
+struct Budget {
+    max_calls: usize,
+    deadline: Option<Instant>,
+}
+
+impl Budget {
+    fn new(max_calls: usize, wall: Option<Duration>) -> Self {
+        Self {
+            max_calls,
+            deadline: wall.and_then(|w| Instant::now().checked_add(w)),
+        }
+    }
+
+    /// Whether no further call may start. A pass may always make its first
+    /// call, so a tiny wall budget cannot starve the backlog.
+    fn spent(&self, calls: usize) -> bool {
+        calls >= self.max_calls || (calls > 0 && self.deadline.is_some_and(|d| Instant::now() >= d))
+    }
+}
+
 /// One reconciler pass on an already locked state: resolves stranded expiry
 /// ops, tags charges, recovers in-doubt reserves, then mirrors the backlog,
-/// making at most `max_calls` connector calls and none while the circuit is
+/// making calls within `budget` and none while the circuit is
 /// open.
 fn reconcile_active(
     active: &mut Active,
     ledger: &mut LedgerStore,
     now: OffsetDateTime,
-    max_calls: usize,
+    budget: Budget,
 ) -> Result<ReconcileReport, SharedBudgetError> {
     let mut report = ReconcileReport::default();
     ledger.resolve_superseded_expiry_ops(now).map_err(op_err)?;
@@ -1115,19 +1139,21 @@ fn reconcile_active(
         .map_err(op_err)?;
     let installation_id = active.installation_id.clone();
     for op in ledger.enterprise_unresolved_reserves(&installation_id, now)? {
-        if report.calls >= max_calls
+        if budget.spent(report.calls)
             || report.paused.is_some()
             || !breaker_allows(active, &mut report)
         {
             return Ok(report);
         }
-        recover_reserve(active, ledger, &op, now, max_calls, &mut report)?;
+        recover_reserve(active, ledger, &op, now, budget, &mut report)?;
     }
-    if report.calls >= max_calls {
+    if budget.spent(report.calls) {
         return Ok(report);
     }
-    for item in ledger.enterprise_mirror_backlog(&installation_id, now, max_calls - report.calls)? {
-        if report.calls >= max_calls
+    for item in
+        ledger.enterprise_mirror_backlog(&installation_id, now, budget.max_calls - report.calls)?
+    {
+        if budget.spent(report.calls)
             || report.paused.is_some()
             || !breaker_allows(active, &mut report)
         {
@@ -1146,6 +1172,16 @@ pub fn reconcile(
     ledger: &mut LedgerStore,
     rt: &SharedBudgetRuntime,
     max_calls: usize,
+) -> Result<ReconcileReport, SharedBudgetError> {
+    reconcile_within(ledger, rt, max_calls, None)
+}
+
+/// [`reconcile`] that also stops starting calls once `wall` has elapsed.
+pub fn reconcile_within(
+    ledger: &mut LedgerStore,
+    rt: &SharedBudgetRuntime,
+    max_calls: usize,
+    wall: Option<Duration>,
 ) -> Result<ReconcileReport, SharedBudgetError> {
     let state = rt.effective().state;
     let Some(selector) = selector_of(&state) else {
@@ -1166,7 +1202,7 @@ pub fn reconcile(
     let now = rt.now();
     let active = active_mut(&mut guard);
     ensure_mode(active, ledger, now)?;
-    let report = reconcile_active(active, ledger, now, max_calls)?;
+    let report = reconcile_active(active, ledger, now, Budget::new(max_calls, wall))?;
     prune_leases(active, ledger);
     Ok(report)
 }
@@ -1237,11 +1273,21 @@ pub fn reconcile_pass(
     rt: &SharedBudgetRuntime,
     max_calls: usize,
 ) -> Result<Option<PassReport>, SharedBudgetError> {
+    reconcile_pass_within(ledger, rt, max_calls, None)
+}
+
+/// [`reconcile_pass`] with a wall-clock budget as well (see [`Budget`]).
+pub fn reconcile_pass_within(
+    ledger: &mut LedgerStore,
+    rt: &SharedBudgetRuntime,
+    max_calls: usize,
+    wall: Option<Duration>,
+) -> Result<Option<PassReport>, SharedBudgetError> {
     let in_force = block_in_force(rt);
     if in_force {
         ledger.expire_stale_shared_pool_reservations(rt.now())?;
     }
-    let report = reconcile(ledger, rt, max_calls)?;
+    let report = reconcile_within(ledger, rt, max_calls, wall)?;
     if !in_force {
         return Ok(None);
     }
@@ -1346,7 +1392,7 @@ pub fn rotate_installation_id(
     let horizon = now + time::Duration::days(3650);
     let mut drained = false;
     for _ in 0..MAX_DRAIN_PASSES {
-        let report = reconcile_active(active, ledger, now, STARTUP_DRAIN_CALLS)?;
+        let report = reconcile_active(active, ledger, now, Budget::new(STARTUP_DRAIN_CALLS, None))?;
         let owed = !ledger
             .enterprise_reserve_ops_in_state(&id, EnterpriseOpState::InDoubt)
             .map_err(SharedBudgetError::from)?

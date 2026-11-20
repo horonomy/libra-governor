@@ -25,26 +25,46 @@ use crate::log;
 use crate::server::DaemonConfig;
 use crate::shared_budget::SharedBudgetRuntime;
 
-/// Cadence of the tick. `max_backoff` matches the 15 minute cap the contract
-/// puts on an op's retry backoff.
+/// Cadence and size of the tick. `max_backoff` matches the 15 minute cap the
+/// contract puts on an op's retry backoff. A pass is kept small because the
+/// accept loop is serial: queued prompts wait for it (the hook client gives
+/// up after 5 s), so it stops starting calls after `wall_budget`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TickConfig {
     pub interval: Duration,
     pub max_backoff: Duration,
+    pub max_calls: usize,
+    pub wall_budget: Duration,
 }
+
+/// Shortest interval [`TickConfig::bounded`] allows.
+pub const MIN_INTERVAL: Duration = Duration::from_secs(1);
 
 impl Default for TickConfig {
     fn default() -> Self {
-        Self {
-            interval: Duration::from_secs(60),
-            max_backoff: Duration::from_secs(15 * 60),
-        }
+        Self::bounded(Duration::from_secs(60), Duration::from_secs(15 * 60))
     }
 }
 
-/// A `Reconcile` may run up to eight connector calls, each with its own
-/// deadline; this only keeps a wedged daemon from holding the thread forever.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+impl TickConfig {
+    /// A production cadence: the interval is raised to [`MIN_INTERVAL`] so a
+    /// bad value cannot spin. Tests build the struct directly to go faster.
+    pub fn bounded(interval: Duration, max_backoff: Duration) -> Self {
+        Self {
+            interval: interval.max(MIN_INTERVAL),
+            max_backoff,
+            max_calls: 2,
+            wall_budget: Duration::from_secs(3),
+        }
+    }
+
+    /// Longest the thread waits for an answer: the pass budget, one call that
+    /// started just inside it (1.5 s deadline plus 2 s grace), and time queued
+    /// behind another request.
+    fn answer_timeout(&self) -> Duration {
+        self.wall_budget + Duration::from_secs(15)
+    }
+}
 
 /// Delay before the next pass after `stalls` consecutive stalled passes:
 /// the base interval, doubled per stall, capped at `max_backoff`.
@@ -72,13 +92,17 @@ pub struct TickHandle {
 }
 
 /// Starts the tick against the socket `listener` is bound to. `None` when
-/// the listener has no path or the thread cannot be spawned (the daemon then
-/// reconciles only on request traffic and at start, as before).
+/// the interval is zero, the listener has no path or the thread cannot be
+/// spawned (the daemon then reconciles only on request traffic and at start,
+/// as before).
 pub fn start(
     listener: &UnixListener,
     config: &DaemonConfig,
     tick: TickConfig,
 ) -> Option<TickHandle> {
+    if tick.interval.is_zero() {
+        return None;
+    }
     let socket = listener.local_addr().ok()?.as_pathname()?.to_path_buf();
     let rt = Arc::clone(&config.shared_budget);
     let log_path = config.log_path.clone();
@@ -111,43 +135,76 @@ fn run(
             delay = tick.interval;
             continue;
         }
-        let stall = match request_pass(socket) {
-            Ok(Some(report)) => {
-                if report.calls > 0 || report.paused.is_some() {
-                    log::append_line(log_path, &format!("enterprise reconcile tick: {report:?}"));
-                }
-                stalled(&report)
-            }
-            Ok(None) => false,
-            Err(e) => {
-                log::append_line(log_path, &format!("enterprise reconcile tick failed: {e}"));
-                true
-            }
+        let answer = request_pass(socket, &tick);
+        let stall = match &answer {
+            Ok(Answer::Report(report)) => stalled(report),
+            Ok(Answer::NotConfigured | Answer::Busy) => false,
+            Err(_) => true,
         };
         stalls = if stall { stalls.saturating_add(1) } else { 0 };
         delay = next_delay(&tick, stalls);
+        match answer {
+            Ok(Answer::Report(report)) if report.calls > 0 || report.paused.is_some() => {
+                log::append_line(
+                    log_path,
+                    &format!(
+                        "enterprise reconcile tick: {report:?}; next wait {} ms",
+                        delay.as_millis()
+                    ),
+                );
+            }
+            // The daemon is still serving something else, or this pass: not a
+            // fault of the authority, so no backoff.
+            Ok(Answer::Busy) => log::append_line(
+                log_path,
+                "enterprise reconcile tick: no answer yet, the daemon is busy",
+            ),
+            Err(e) => log::append_line(log_path, &format!("enterprise reconcile tick failed: {e}")),
+            Ok(_) => {}
+        }
     }
 }
 
-fn request_pass(socket: &Path) -> Result<Option<EnterpriseReconcileReport>, String> {
+enum Answer {
+    Report(EnterpriseReconcileReport),
+    NotConfigured,
+    /// No answer within the timeout while the daemon was still working.
+    Busy,
+}
+
+fn request_pass(socket: &Path, tick: &TickConfig) -> Result<Answer, String> {
     let stream = UnixStream::connect(socket).map_err(|e| e.to_string())?;
+    let timeout = tick.answer_timeout();
     stream
-        .set_read_timeout(Some(REQUEST_TIMEOUT))
-        .and_then(|()| stream.set_write_timeout(Some(REQUEST_TIMEOUT)))
+        .set_read_timeout(Some(timeout))
+        .and_then(|()| stream.set_write_timeout(Some(timeout)))
         .map_err(|e| e.to_string())?;
     let envelope = RequestEnvelope {
         protocol_version: PROTOCOL_VERSION,
         request: Request::SharedBudget {
-            shared_budget: SharedBudgetRequest::Reconcile {},
+            shared_budget: SharedBudgetRequest::Reconcile {
+                max_calls: Some(u32::try_from(tick.max_calls).unwrap_or(u32::MAX)),
+                wall_ms: Some(u64::try_from(tick.wall_budget.as_millis()).unwrap_or(u64::MAX)),
+            },
         },
     };
     wire::write_message(&stream, &envelope).map_err(|e| e.to_string())?;
-    let reply: ResponseEnvelope =
-        wire::read_message(BufReader::new(&stream)).map_err(|e| e.to_string())?;
+    let reply: ResponseEnvelope = match wire::read_message(BufReader::new(&stream)) {
+        Ok(reply) => reply,
+        Err(wire::WireError::Io(e))
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+            ) =>
+        {
+            return Ok(Answer::Busy)
+        }
+        Err(e) => return Err(e.to_string()),
+    };
     match reply.response {
         Response::SharedBudget(outcome) => match *outcome {
-            SharedBudgetOutcome::Reconciled(report) => Ok(Some(*report)),
-            SharedBudgetOutcome::NotConfigured => Ok(None),
+            SharedBudgetOutcome::Reconciled(report) => Ok(Answer::Report(*report)),
+            SharedBudgetOutcome::NotConfigured => Ok(Answer::NotConfigured),
             _ => Err("unexpected shared budget outcome".to_string()),
         },
         Response::Error { message } => Err(message),
@@ -161,13 +218,16 @@ mod tests {
 
     #[test]
     fn the_delay_doubles_per_stall_and_is_capped() {
-        let config = TickConfig {
-            interval: Duration::from_secs(60),
-            max_backoff: Duration::from_secs(900),
-        };
+        let config = TickConfig::bounded(Duration::from_secs(60), Duration::from_secs(900));
         let secs = |stalls| next_delay(&config, stalls).as_secs();
         assert_eq!((secs(0), secs(1), secs(2), secs(3)), (60, 120, 240, 480));
         assert_eq!((secs(4), secs(40), secs(u32::MAX)), (900, 900, 900));
+    }
+
+    #[test]
+    fn a_production_interval_cannot_be_zero() {
+        let config = TickConfig::bounded(Duration::ZERO, Duration::from_secs(900));
+        assert_eq!(config.interval, MIN_INTERVAL);
     }
 
     #[test]
