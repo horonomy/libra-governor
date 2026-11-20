@@ -24,7 +24,7 @@
 //! `lane_ref` the authority sees). Leases and the cached balance live in
 //! process memory only: a restart counts every lease as elapsed.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -1323,6 +1323,10 @@ pub struct EnterpriseSnapshot {
     pub max_staleness_secs: Option<u64>,
     /// Ops the authority refused for good (`unsynced_conflict`).
     pub rejected_ops: usize,
+    pub rejected_by_code: BTreeMap<String, u64>,
+    pub in_doubt_by_code: BTreeMap<String, u64>,
+    /// Live acked holds whose local lease has elapsed.
+    pub lease_lapsed_holds: usize,
     pub orphan_expiries: OrphanExpiries,
 }
 
@@ -1362,6 +1366,9 @@ pub fn snapshot(
                 mirror_backlog_unjournalled: 0,
                 max_staleness_secs: None,
                 rejected_ops: 0,
+                rejected_by_code: BTreeMap::new(),
+                in_doubt_by_code: BTreeMap::new(),
+                lease_lapsed_holds: 0,
                 orphan_expiries: OrphanExpiries::default(),
             }));
         }
@@ -1370,6 +1377,8 @@ pub fn snapshot(
     let id = &active.installation_id;
     let horizon = now + time::Duration::days(3650);
     let backlog = ledger.enterprise_mirror_backlog(id, horizon, usize::MAX)?;
+    let in_doubt = ledger.enterprise_reserve_ops_in_state(id, EnterpriseOpState::InDoubt)?;
+    let rejected = ledger.enterprise_rejected_ops(id)?;
     let oldest = backlog
         .iter()
         .filter_map(|item| item.op.as_ref())
@@ -1385,16 +1394,35 @@ pub fn snapshot(
             .balance
             .clone()
             .map(|b| (b.clone(), b.received.elapsed().as_secs())),
-        unresolved_reserves: ledger
-            .enterprise_reserve_ops_in_state(id, EnterpriseOpState::InDoubt)?
-            .len(),
+        unresolved_reserves: in_doubt.len(),
         mirror_backlog: backlog.len(),
         mirror_backlog_oldest_age_secs: oldest,
         mirror_backlog_unjournalled: backlog.iter().filter(|item| item.op.is_none()).count(),
         max_staleness_secs: Some(active.client.registration().binding.max_staleness_secs),
-        rejected_ops: ledger.enterprise_rejected_ops(id)?.len(),
+        rejected_ops: rejected.len(),
+        rejected_by_code: count_by_code(&rejected),
+        in_doubt_by_code: count_by_code(&in_doubt),
+        lease_lapsed_holds: ledger
+            .enterprise_live_acked_reserve_ids(id, now)?
+            .iter()
+            .filter(|request_id| active.lease_elapsed(request_id))
+            .count(),
         orphan_expiries: ledger.enterprise_orphan_expiries(id, now)?,
     }))
+}
+
+/// Ops counted by the stored code of their last error (`unknown` when none).
+/// Codes are Libra's own fixed strings, bounded here regardless.
+fn count_by_code(ops: &[EnterpriseOp]) -> BTreeMap<String, u64> {
+    let mut counts = BTreeMap::new();
+    for op in ops {
+        let code = op
+            .last_error_code
+            .as_deref()
+            .map_or_else(|| "unknown".to_string(), sanitize);
+        *counts.entry(code).or_insert(0) += 1;
+    }
+    counts
 }
 
 /// `fresh`, `stale` or `unavailable` for a cached balance of `age_secs`.
@@ -1449,6 +1477,10 @@ pub fn status_view(
         mirror_backlog_oldest_age_secs: snap.mirror_backlog_oldest_age_secs,
         mirror_backlog_unjournalled: snap.mirror_backlog_unjournalled as u64,
         rejected_ops: snap.rejected_ops as u64,
+        unsynced_conflict: snap.rejected_by_code.get("conflict").copied().unwrap_or(0),
+        rejected_by_code: snap.rejected_by_code,
+        in_doubt_by_code: snap.in_doubt_by_code,
+        lease_lapsed_holds: snap.lease_lapsed_holds as u64,
         orphan_expiries: EnterpriseOrphanView {
             count: snap.orphan_expiries.count,
             oldest_age_secs: snap.orphan_expiries.oldest_age_secs,
@@ -1680,6 +1712,41 @@ mod tests {
         assert_eq!(view.connector_state, "busy");
         assert_eq!(view.freshness, "unavailable");
         assert!(view.balance.is_none());
+    }
+
+    fn op_with_code(code: Option<&str>) -> EnterpriseOp {
+        EnterpriseOp {
+            request_id: "r".into(),
+            installation_id: "i".into(),
+            kind: EnterpriseOpKind::Settle,
+            reservation_id: None,
+            amount: 1,
+            state: EnterpriseOpState::Rejected,
+            attempts: 0,
+            next_attempt_at: None,
+            last_error_code: code.map(str::to_string),
+            authority_version: None,
+            seq: None,
+            basis: None,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: OffsetDateTime::UNIX_EPOCH,
+        }
+    }
+
+    #[test]
+    fn ops_are_counted_by_a_bounded_code_class() {
+        let counts = count_by_code(&[
+            op_with_code(Some("conflict")),
+            op_with_code(Some("conflict")),
+            op_with_code(Some("request_fenced")),
+            op_with_code(None),
+            op_with_code(Some("\u{1b}[31mevil\u{7}")),
+        ]);
+        assert_eq!(counts.get("conflict"), Some(&2));
+        assert_eq!(counts.get("request_fenced"), Some(&1));
+        assert_eq!(counts.get("unknown"), Some(&1));
+        assert_eq!(counts.get("[31mevil"), None);
+        assert_eq!(counts.get("evil"), Some(&1));
     }
 
     #[test]

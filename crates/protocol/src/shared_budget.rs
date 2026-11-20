@@ -11,6 +11,8 @@
 //!
 //! The generic `MeteredPool` request refuses the `local-budget` owner;
 //! only [`SharedBudgetRequest`] may mutate that pool.
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use libra_governor_domain::{ChargeSource, ExecutorKind, SharedPoolReservationId};
@@ -361,6 +363,22 @@ pub struct EnterpriseStatus {
     #[serde(default)]
     pub mirror_backlog_unjournalled: u64,
     pub rejected_ops: u64,
+    /// Rejected ops by their stored error-code class (`conflict`,
+    /// `request_fenced`, ...); never connector text.
+    #[serde(default)]
+    pub rejected_by_code: BTreeMap<String, u64>,
+    /// In-doubt reserves by the code of their last failed attempt.
+    #[serde(default)]
+    pub in_doubt_by_code: BTreeMap<String, u64>,
+    /// Settle, charge or release ops the authority answered `conflict` to
+    /// (contract section 5): journalled `rejected`, never retried.
+    #[serde(default)]
+    pub unsynced_conflict: u64,
+    /// Live acked holds whose local lease has elapsed (contract section 6).
+    /// A daemon restart counts every lease as elapsed, so this is Libra's
+    /// conservative view, not the authority's.
+    #[serde(default)]
+    pub lease_lapsed_holds: u64,
     pub orphan_expiries: EnterpriseOrphanView,
 }
 
