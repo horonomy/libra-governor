@@ -34,7 +34,7 @@ use sha2::{Digest, Sha256};
 
 const HELP: &str = "Usage:\n  \
     libra-governor corporate-budget register --registration-id <id> --connector-id <id> --connector-version <v> --executable <abs-path> [--arg <a>]... [--runtime-file <abs-path>]... --authority-id <id> --pool-fingerprint <f> --pool-alias <a> --amount-basis <basis> --endpoint-owner <text> --consented-by <text> --consent-reference <text> [--max-staleness-secs <n>] [--lease-secs <n>] [--timeout-ms <n>]\n  \
-    libra-governor corporate-budget approve <registration-id> [--yes]\n  \
+    libra-governor corporate-budget approve <registration-id> [--yes --expect <fingerprint>]\n  \
     libra-governor corporate-budget list [--json]\n  \
     libra-governor corporate-budget show <registration-id> [--json]\n  \
     libra-governor corporate-budget enable <registration-id>\n  \
@@ -42,7 +42,7 @@ const HELP: &str = "Usage:\n  \
     libra-governor corporate-budget test <registration-id> [--json]\n  \
     libra-governor corporate-budget rotate-installation-id\n\n\
     approve measures the connector, runs one describe, prints what it would bind and writes \
-    the approval only with --yes. enable and disable clear the approval (the manifest digest \
+    the approval only with --yes and the fingerprint the preview printed. enable and disable clear the approval (the manifest digest \
     covers `enabled`), so run approve again after enable. test sends one describe and one \
     balance, never a reserve.";
 
@@ -509,17 +509,34 @@ fn describe_failure(error: &CallError) -> Fail {
 }
 
 fn approve(args: &[String]) -> Outcome<()> {
-    let opts = Opts::parse(args, &[], &["yes"])?;
+    let opts = Opts::parse(args, &["expect"], &["yes"])?;
     let id = opts.id()?;
+    let yes = opts.switches.contains("yes");
     let home = home()?;
     let (path, registration) = load_one(&home, id)?;
     if !registration.enabled {
         return Err(fail("registration_disabled", "enable it before approving"));
     }
+    if let Some(why) = untrusted(&registration) {
+        return Err(fail("executable_untrusted", why));
+    }
 
     // The CLI measures; no digest ever arrives from a flag.
     let measured = identity::measure_identity(&registration)
         .map_err(|e| fail("measurement_failed", e.to_string()))?;
+    let fingerprint = measurement_fingerprint(id, &measured);
+    if yes {
+        match opts.values.get("expect").map(Vec::as_slice) {
+            Some([expected]) if *expected == fingerprint => {}
+            Some([_]) => {
+                return Err(fail(
+                    "identity_changed_since_preview",
+                    "the measurement differs from the preview; run approve again without --yes",
+                ));
+            }
+            _ => return Err(confirmation_required(&fingerprint)),
+        }
+    }
     let candidate = identity::approve(registration.clone(), measured.clone())
         .map_err(|e| fail("measurement_failed", e.to_string()))?;
     let installation = installation_id(&home, false)?;
@@ -535,15 +552,16 @@ fn approve(args: &[String]) -> Outcome<()> {
     );
     println!(
         "  executable:    {}",
-        clean(&candidate.transport.executable)
+        path_display(&candidate.transport.executable)
     );
     println!("  argv:          {:?}", candidate.transport.args);
     println!("  executable sha256:   {}", measured.executable_sha256);
     println!("  manifest sha256:     {}", measured.manifest_sha256);
     println!("  launch tuple sha256: {}", measured.launch_tuple_sha256);
     for (file, digest) in &measured.runtime_file_digests {
-        println!("  runtime file:  {} sha256 {digest}", clean(file));
+        println!("  runtime file:  {} sha256 {digest}", path_display(file));
     }
+    println!("  measurement fingerprint: {fingerprint}");
     println!(
         "  binding:       authority {} pool {} basis {} unit usd_cents",
         clean(candidate.binding.authority_id.as_str()),
@@ -574,18 +592,117 @@ fn approve(args: &[String]) -> Outcome<()> {
         clean(&described.envelope.scope.display)
     );
 
-    if !opts.switches.contains("yes") {
-        return Err(Fail {
-            code: "confirmation_required",
-            detail: "nothing written; re-run with --yes to approve exactly the above".into(),
-            exit: 3,
-        });
+    if !yes {
+        return Err(confirmation_required(&fingerprint));
     }
+    let _lock = lock_registrations(&home)?;
     ensure_unchanged(&path, &registration, &measured)?;
     replace(&path, &render(&candidate))
         .map_err(|e| fail("registration_unwritable", e.to_string()))?;
     println!("approved {id}");
     Ok(())
+}
+
+fn confirmation_required(fingerprint: &str) -> Fail {
+    Fail {
+        code: "confirmation_required",
+        detail: format!(
+            "nothing written; to approve exactly this measurement re-run with --yes --expect {fingerprint}"
+        ),
+        exit: 3,
+    }
+}
+
+/// Identifies what a preview measured (registration id, the three approval
+/// digests and every runtime file digest), so `--yes` can be bound to it.
+fn measurement_fingerprint(id: &str, measured: &MeasuredIdentity) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(id.as_bytes());
+    for digest in [
+        &measured.executable_sha256,
+        &measured.manifest_sha256,
+        &measured.launch_tuple_sha256,
+    ] {
+        hasher.update(b"\n");
+        hasher.update(digest.as_bytes());
+    }
+    for (path, digest) in &measured.runtime_file_digests {
+        hasher.update(b"\n");
+        hasher.update(path.as_bytes());
+        hasher.update(b"\n");
+        hasher.update(digest.as_bytes());
+    }
+    let bytes: [u8; 32] = hasher.finalize().into();
+    bytes[..16].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The full path (not cut at the display limit), with the canonical path
+/// when it differs, since a symlink anywhere in it changes what runs.
+fn path_display(path: &str) -> String {
+    let shown = sanitize(path, 4_096);
+    match fs::canonicalize(path) {
+        Ok(canonical) if canonical != Path::new(path) => format!(
+            "{shown} (canonical: {}; a symlink is involved)",
+            sanitize(&canonical.to_string_lossy(), 4_096)
+        ),
+        _ => shown,
+    }
+}
+
+fn world_writable_without_sticky(dir: &Path) -> bool {
+    fs::metadata(dir).is_ok_and(|m| {
+        let mode = m.permissions().mode();
+        mode & 0o002 != 0 && mode & 0o1000 == 0
+    })
+}
+
+/// Why `path` must not be run as a budget connector, if so: not a regular
+/// file, setuid/setgid, world-writable, or reachable through a world-writable
+/// non-sticky directory (resolved through symlinks, both the link's own
+/// directory and the target's). An unreadable path is left to measurement.
+fn untrusted_file(label: &str, path: &str) -> Option<String> {
+    let shown = sanitize(path, 4_096);
+    let target = fs::metadata(path).ok()?;
+    let mode = target.permissions().mode();
+    if !target.is_file() {
+        return Some(format!("{label} is not a regular file: {shown}"));
+    }
+    if mode & 0o6000 != 0 {
+        return Some(format!("{label} is setuid or setgid: {shown}"));
+    }
+    if mode & 0o002 != 0 {
+        return Some(format!("{label} is world-writable: {shown}"));
+    }
+    let canonical = fs::canonicalize(path).ok()?;
+    let mut dirs: Vec<PathBuf> = canonical
+        .ancestors()
+        .skip(1)
+        .map(Path::to_path_buf)
+        .collect();
+    if let Some(parent) = Path::new(path)
+        .parent()
+        .and_then(|p| fs::canonicalize(p).ok())
+    {
+        dirs.extend(parent.ancestors().map(Path::to_path_buf));
+    }
+    dirs.into_iter()
+        .find(|dir| world_writable_without_sticky(dir))
+        .map(|dir| {
+            format!(
+                "{label} is under a world-writable directory: {}",
+                sanitize(&dir.to_string_lossy(), 4_096)
+            )
+        })
+}
+
+fn untrusted(registration: &Registration) -> Option<String> {
+    untrusted_file("executable", &registration.transport.executable).or_else(|| {
+        registration
+            .approval
+            .runtime_files
+            .iter()
+            .find_map(|file| untrusted_file("runtime file", &file.path))
+    })
 }
 
 /// The operator confirmed what was displayed: refuse if the connector files
@@ -700,6 +817,8 @@ fn show(args: &[String]) -> Outcome<()> {
     } else {
         "not_checked".to_owned()
     };
+    let trust_check =
+        untrusted(&registration).map_or_else(|| "ok".to_owned(), |why| format!("untrusted: {why}"));
     let state = state_label(&registration);
     if opts.switches.contains("json") {
         println!(
@@ -708,6 +827,7 @@ fn show(args: &[String]) -> Outcome<()> {
                 "registration": registration,
                 "state": state,
                 "identity_check": sanitize(&identity_check, ERROR_CHARS),
+                "trust_check": sanitize(&trust_check, ERROR_CHARS),
             }))
             .expect("json serializes")
         );
@@ -720,8 +840,9 @@ fn show(args: &[String]) -> Outcome<()> {
         );
         println!(
             "  executable: {}",
-            clean(&registration.transport.executable)
+            path_display(&registration.transport.executable)
         );
+        println!("  trust:      {}", sanitize(&trust_check, ERROR_CHARS));
         println!("  pool:       {}", clean(&pool_label(&registration)));
         println!(
             "  authority:  {}",
