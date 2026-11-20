@@ -1040,7 +1040,10 @@ pub(crate) fn dispatch(
             };
             if reconcile_after {
                 if let Err(e) = crate::enterprise_budget::reconcile(ledger, rt, 1) {
-                    log::append_line(&config.log_path, &format!("enterprise reconcile error: {e}"));
+                    log::append_line(
+                        &config.log_path,
+                        &format!("enterprise reconcile error: {e}"),
+                    );
                 }
             }
             match outcome {

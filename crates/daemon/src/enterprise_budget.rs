@@ -584,7 +584,10 @@ pub(crate) fn renewal_decision(
     let needed = i64::try_from(turn_hold).unwrap_or(i64::MAX);
     let held = i64::try_from(hold.amount).unwrap_or(i64::MAX);
     let covers = |a: &Active| {
-        a.balance_is_fresh() && a.balance.as_ref().is_some_and(|b| b.remaining.saturating_add(held) >= needed)
+        a.balance_is_fresh()
+            && a.balance
+                .as_ref()
+                .is_some_and(|b| b.remaining.saturating_add(held) >= needed)
     };
     if covers(active) {
         return Ok(Renewal::Reuse);
@@ -625,12 +628,7 @@ pub(crate) fn prepare_for_check<'a>(
     rt: &'a SharedBudgetRuntime,
     selector: &EnterpriseSelector,
 ) -> Result<Guard<'a>, Denial> {
-    prepare(
-        rt.enterprise(),
-        state_dir(rt).as_deref(),
-        selector,
-        false,
-    )
+    prepare(rt.enterprise(), state_dir(rt).as_deref(), selector, false)
 }
 
 /// Locks the enterprise state for `Admit` and records enterprise mode.
@@ -819,10 +817,12 @@ fn mirror_one(
                 )
             })
         }
-        EnterpriseOpKind::Release => active
-            .client
-            .release(&reserve_id)
-            .map(|f| (f.envelope.balance.as_ref().map(|b| b.version.value()), false)),
+        EnterpriseOpKind::Release => active.client.release(&reserve_id).map(|f| {
+            (
+                f.envelope.balance.as_ref().map(|b| b.version.value()),
+                false,
+            )
+        }),
         EnterpriseOpKind::Charge => {
             let hint = active
                 .balance
@@ -831,7 +831,12 @@ fn mirror_one(
             active
                 .client
                 .charge(&op.request_id, amount, usage_known, hint)
-                .map(|f| (f.envelope.balance.as_ref().map(|b| b.version.value()), false))
+                .map(|f| {
+                    (
+                        f.envelope.balance.as_ref().map(|b| b.version.value()),
+                        false,
+                    )
+                })
         }
         EnterpriseOpKind::Reserve => return Ok(()),
     };
@@ -910,7 +915,9 @@ fn reconcile_active(
         .map_err(op_err)?;
     let installation_id = active.installation_id.clone();
     for op in ledger.enterprise_unresolved_reserves(&installation_id, now)? {
-        if report.calls >= max_calls || report.paused.is_some() || !breaker_allows(active, &mut report)
+        if report.calls >= max_calls
+            || report.paused.is_some()
+            || !breaker_allows(active, &mut report)
         {
             return Ok(report);
         }
@@ -920,7 +927,9 @@ fn reconcile_active(
         return Ok(report);
     }
     for item in ledger.enterprise_mirror_backlog(&installation_id, now, max_calls - report.calls)? {
-        if report.calls >= max_calls || report.paused.is_some() || !breaker_allows(active, &mut report)
+        if report.calls >= max_calls
+            || report.paused.is_some()
+            || !breaker_allows(active, &mut report)
         {
             break;
         }
@@ -970,16 +979,14 @@ pub fn startup(ledger: &mut LedgerStore, rt: &SharedBudgetRuntime) -> Vec<String
     let state = rt.effective().state;
     match &state {
         SharedBudgetFileState::Invalid(_) => {}
-        _ if selector_of(&state).is_some() => {
-            match reconcile(ledger, rt, STARTUP_DRAIN_CALLS) {
-                Ok(report) => {
-                    if let Some(why) = report.paused {
-                        notes.push(format!("enterprise reconciler paused at start: {why}"));
-                    }
+        _ if selector_of(&state).is_some() => match reconcile(ledger, rt, STARTUP_DRAIN_CALLS) {
+            Ok(report) => {
+                if let Some(why) = report.paused {
+                    notes.push(format!("enterprise reconciler paused at start: {why}"));
                 }
-                Err(e) => notes.push(format!("enterprise start-up drain failed: {e}")),
             }
-        }
+            Err(e) => notes.push(format!("enterprise start-up drain failed: {e}")),
+        },
         _ => {
             // No block. A state directory that never registered an
             // installation has nothing to switch off.
@@ -1045,7 +1052,9 @@ pub fn rotate_installation_id(
             break;
         }
         if report.calls == 0 {
-            return Err(RotateError::Undrained("authority unreachable or backing off"));
+            return Err(RotateError::Undrained(
+                "authority unreachable or backing off",
+            ));
         }
     }
     if !drained {
@@ -1174,7 +1183,10 @@ mod tests {
     #[test]
     fn sanitize_strips_controls_and_escapes_and_cuts() {
         assert_eq!(sanitize("Eng\u{1b}[31mineering\u{7}"), "Engineering");
-        assert_eq!(sanitize(&"x".repeat(100)).chars().count(), MAX_DISPLAY_CHARS);
+        assert_eq!(
+            sanitize(&"x".repeat(100)).chars().count(),
+            MAX_DISPLAY_CHARS
+        );
     }
 
     #[test]

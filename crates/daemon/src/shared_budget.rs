@@ -59,10 +59,11 @@ use libra_governor_gateway::cost::{
 };
 use libra_governor_gateway::usage::ObservedUsage;
 use libra_governor_ledger::{
-    CapacitySource, EnterpriseOpError, EnterpriseReserveOutcome, ExecutorAttribution, LedgerError, LedgerStore, MeteredReserveOutcome,
-    MeteredReserveRequest, SettleWatermark, SharedPoolChargeOutcome, SharedPoolChargeRequest,
-    SharedPoolExecutorReport, SharedPoolReleaseOutcome, SharedPoolRenewOutcome,
-    SharedPoolReserveRequest, SharedPoolSettleOutcome,
+    CapacitySource, EnterpriseOpError, EnterpriseReserveOutcome, ExecutorAttribution, LedgerError,
+    LedgerStore, MeteredReserveOutcome, MeteredReserveRequest, SettleWatermark,
+    SharedPoolChargeOutcome, SharedPoolChargeRequest, SharedPoolExecutorReport,
+    SharedPoolReleaseOutcome, SharedPoolRenewOutcome, SharedPoolReserveRequest,
+    SharedPoolSettleOutcome,
 };
 use libra_governor_protocol::{
     SharedBudgetCheckState, SharedBudgetConfigDrift, SharedBudgetConfigState,
@@ -1003,7 +1004,11 @@ pub fn admit(
     // authority's grant. Codex lanes keep the local path (R5: Codex is not
     // gated by the enterprise budget).
     let mut enterprise = None;
-    if let Some(selector) = cfg.enterprise.as_ref().filter(|_| is_claude_provider(provider)) {
+    if let Some(selector) = cfg
+        .enterprise
+        .as_ref()
+        .filter(|_| is_claude_provider(provider))
+    {
         match enterprise_budget::prepare_for_admit(rt, ledger, selector)? {
             Ok(guard) => enterprise = Some(guard),
             Err(denial) => return Ok(enterprise_denied(denial, None, period.end)),
@@ -1091,9 +1096,8 @@ pub fn admit(
                     reusable = false;
                 }
                 Renewal::Deny(denial) => {
-                    let remaining = enterprise_budget::cached_remaining(
-                        enterprise_budget::active_ref(guard),
-                    );
+                    let remaining =
+                        enterprise_budget::cached_remaining(enterprise_budget::active_ref(guard));
                     return Ok(enterprise_denied(denial, remaining, period.end));
                 }
             }
@@ -1126,8 +1130,11 @@ pub fn admit(
         .filter(|_| agent_id.is_none());
     // An open circuit denies before anything is held or journalled.
     if let Some(guard) = enterprise.as_ref() {
-        if let Err(denial) = enterprise_budget::precheck_circuit(enterprise_budget::active_ref(guard)) {
-            let remaining = enterprise_budget::cached_remaining(enterprise_budget::active_ref(guard));
+        if let Err(denial) =
+            enterprise_budget::precheck_circuit(enterprise_budget::active_ref(guard))
+        {
+            let remaining =
+                enterprise_budget::cached_remaining(enterprise_budget::active_ref(guard));
             return Ok(enterprise_denied(denial, remaining, period.end));
         }
     }
@@ -1294,7 +1301,11 @@ pub fn check(
     // authority acknowledged. There is no local-only admit, even when the
     // authority is healthy; the daemon-unreachable hook rule only continues
     // a turn that was already admitted.
-    if let Some(selector) = cfg.enterprise.as_ref().filter(|_| is_claude_provider(provider)) {
+    if let Some(selector) = cfg
+        .enterprise
+        .as_ref()
+        .filter(|_| is_claude_provider(provider))
+    {
         let guard = match enterprise_budget::prepare_for_check(rt, selector) {
             Ok(guard) => guard,
             Err(denial) => return Ok(enterprise_denied(denial, None, period.end)),
