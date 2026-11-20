@@ -1003,6 +1003,11 @@ pub fn admit(
     // ADR-0027: under an `enterprise` block a Claude lane also needs the
     // authority's grant. Codex lanes keep the local path (R5: Codex is not
     // gated by the enterprise budget).
+    if cfg.enterprise.is_none() {
+        // A block removed while the daemon runs: switch the ledger mode off
+        // (once) so the final charge tag is made.
+        enterprise_budget::ensure_mode_off(rt, ledger, now)?;
+    }
     let mut enterprise = None;
     if let Some(selector) = cfg
         .enterprise
@@ -1080,7 +1085,7 @@ pub fn admit(
             }
         }
         // A hold the authority has not acknowledged, or whose lease lapsed,
-        // is never reused: it is released and a fresh reserve follows.
+        // is never reused: it is retired and a fresh reserve follows.
         let mut reusable = true;
         if let Some(guard) = enterprise.as_mut() {
             match enterprise_budget::renewal_decision(
@@ -1092,7 +1097,17 @@ pub fn admit(
             )? {
                 Renewal::Reuse => {}
                 Renewal::ReleaseAndReserve => {
-                    ledger.release_and_forget_unstarted_shared(existing.id, now)?;
+                    // An open circuit denies while the old hold is still
+                    // untouched, so an in-flight turn keeps its admission.
+                    let active = enterprise_budget::active_ref(guard);
+                    if let Err(denial) = enterprise_budget::precheck_circuit(active) {
+                        let remaining = enterprise_budget::cached_remaining(active);
+                        return Ok(enterprise_denied(denial, remaining, period.end));
+                    }
+                    // The hold carried turns: it is expired with its prompts
+                    // kept, never released and forgotten (that would refund
+                    // spend the authority must still count).
+                    enterprise_budget::retire_hold(ledger, &existing, now)?;
                     reusable = false;
                 }
                 Renewal::Deny(denial) => {

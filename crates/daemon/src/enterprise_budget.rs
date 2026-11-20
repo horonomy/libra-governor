@@ -26,8 +26,9 @@
 
 use std::collections::HashMap;
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -36,7 +37,7 @@ use corporate_budget::registration::load_registrations;
 use corporate_budget::wire::{
     Amount, DenyCode, Envelope, ErrorCode, HoldState, Id, ReserveResult, Retry,
 };
-use libra_governor_domain::SharedPoolReservation;
+use libra_governor_domain::{ReservationState, SharedPoolReservation};
 use libra_governor_ledger::{
     EnterpriseOp, EnterpriseOpError, EnterpriseOpKind, EnterpriseOpState, LedgerStore,
     MirrorBacklogItem, NewMirrorOp, OpDetail, OrphanExpiries,
@@ -57,6 +58,9 @@ const INSTALLATION_FILE: &str = "installation_id";
 const LANE_KEY_FILE: &str = "lane_key";
 /// Pricing identity sent with a settle: the pinned table plus the file's
 /// overrides, as ADR-0026 prices every settlement.
+/// Journal code of an in-doubt reserve whose `get` found the hold granted or
+/// lapsed: the next pass resumes at `release`.
+const RELEASE_PENDING: &str = "release_pending";
 const PRICING_VERSION: &str = "libra-shared-budget-pricing";
 /// Calls a start-up drain may make (contract section 5: up to 8).
 pub const STARTUP_DRAIN_CALLS: usize = 8;
@@ -240,7 +244,9 @@ pub(crate) struct Active {
     pub(crate) client: Client,
     pub(crate) installation_id: String,
     lane_key: Vec<u8>,
-    /// Reserve request id to the monotonic instant its lease elapses.
+    /// Reserve request id to the monotonic instant its lease elapses. One
+    /// entry per acked reserve and never pruned (L3, tracked: the map is
+    /// process memory, bounded by the reserves one daemon run makes).
     leases: HashMap<String, Instant>,
     balance: Option<CachedBalance>,
     mode_on: bool,
@@ -303,6 +309,25 @@ impl Active {
 #[derive(Default)]
 pub struct EnterpriseRuntime {
     active: Mutex<Option<Active>>,
+    /// Set once the ledger's enterprise mode was switched off for the
+    /// current block-less configuration, so the local path pays the check
+    /// once per transition. Cleared whenever the block is seen again.
+    off_synced: AtomicBool,
+}
+
+impl EnterpriseRuntime {
+    /// Test seam: counts every tracked lease as having run `by` longer, as
+    /// if that much monotonic time had passed in a running daemon. Nothing
+    /// in production calls it.
+    #[doc(hidden)]
+    pub fn age_leases(&self, by: Duration) {
+        let mut guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(active) = guard.as_mut() {
+            for deadline in active.leases.values_mut() {
+                *deadline = deadline.checked_sub(by).unwrap_or_else(Instant::now);
+            }
+        }
+    }
 }
 
 pub(crate) type Guard<'a> = MutexGuard<'a, Option<Active>>;
@@ -316,13 +341,23 @@ fn read_trimmed(path: &Path) -> std::io::Result<String> {
     Ok(std::fs::read_to_string(path)?.trim().to_string())
 }
 
-fn write_new(path: &Path, text: &str) -> std::io::Result<()> {
+/// Publishes `text` at `path` atomically: written to a private (`0600`) temp
+/// file first, then hard-linked into place, which fails if `path` exists. No
+/// reader ever sees a partial file, and the content is never readable by
+/// anyone else, even for an instant.
+fn publish_new(path: &Path, text: &str) -> std::io::Result<()> {
+    let temp = path.with_extension(format!("tmp-{}", Uuid::new_v4().simple()));
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
-        .open(path)?;
-    file.write_all(text.as_bytes())
+        .open(&temp)?;
+    let linked = file
+        .write_all(text.as_bytes())
+        .and_then(|()| file.sync_all())
+        .and_then(|()| std::fs::hard_link(&temp, path));
+    let _ = std::fs::remove_file(&temp);
+    linked
 }
 
 /// Reads one identity file, creating it (when allowed) from `fresh`. Losing
@@ -338,7 +373,7 @@ fn identity_file(
         Ok(text) => Ok(text),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound && create => {
             std::fs::create_dir_all(home).map_err(|_| Denial::config("identity_unwritable"))?;
-            match write_new(&path, &fresh()) {
+            match publish_new(&path, &fresh()) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
                 Err(_) => return Err(Denial::config("identity_unwritable")),
@@ -365,6 +400,15 @@ fn load_identity(home: &Path, create: bool) -> Result<Identity, Denial> {
     if lane_key.len() < 32 {
         return Err(Denial::config("lane_key_invalid"));
     }
+    // The key is the HMAC secret behind `lane_ref`: refuse one another user
+    // could have read.
+    let mode = std::fs::metadata(home.join(LANE_KEY_FILE))
+        .map_err(|_| Denial::config("identity_unreadable"))?
+        .permissions()
+        .mode();
+    if mode & 0o077 != 0 {
+        return Err(Denial::config("lane_key_permissions"));
+    }
     Ok(Identity {
         installation_id,
         lane_key: lane_key.into_bytes(),
@@ -390,6 +434,8 @@ pub(crate) fn prepare<'a>(
     selector: &EnterpriseSelector,
     create_identity: bool,
 ) -> Result<Guard<'a>, Denial> {
+    // The block is in force: a later removal must switch the mode off again.
+    runtime.off_synced.store(false, Ordering::SeqCst);
     let dir = state_dir.ok_or_else(|| Denial::config("no_state_directory"))?;
     let home = dir.join(HOME_DIR_NAME);
     let registration = load_registrations(&home.join("registrations"))
@@ -441,6 +487,64 @@ pub(crate) fn ensure_mode(
             .set_enterprise_mode(&active.installation_id, true, now)
             .map_err(op_err)?;
         active.mode_on = true;
+    }
+    Ok(())
+}
+
+/// Switches the ledger's enterprise mode off when the block is no longer in
+/// force, on the first request after a live removal (and at start-up). That
+/// makes the ledger's final charge tag, so no charge booked while the block
+/// was in force is dropped. The in-memory client belongs to the block that
+/// is gone: a block added later starts from a fresh one and records the mode
+/// again. A state directory that never registered an installation has
+/// nothing to switch off.
+pub(crate) fn ensure_mode_off(
+    rt: &SharedBudgetRuntime,
+    ledger: &mut LedgerStore,
+    now: OffsetDateTime,
+) -> Result<(), SharedBudgetError> {
+    let runtime = rt.enterprise();
+    if runtime.off_synced.load(Ordering::SeqCst) {
+        return Ok(());
+    }
+    if let Some(home) = state_dir(rt).map(|d| d.join(HOME_DIR_NAME)) {
+        if let Ok(id) = read_trimmed(&home.join(INSTALLATION_FILE)) {
+            ledger
+                .set_enterprise_mode(&id, false, now)
+                .map_err(op_err)?;
+        }
+    }
+    *runtime.active.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    runtime.off_synced.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
+/// Takes a lane's live hold out of service so a fresh reserve can follow.
+///
+/// A hold whose reserve the authority never confirmed (`pending` or
+/// `in_doubt`) cannot have backed a turn, so it is released and its prompts
+/// forgotten. Every other live hold (lease elapsed, a restart, a hold
+/// booked before the block) has carried turns: it is expired with its prompt
+/// rows kept, so it stays keyed to its own request id and its spend is
+/// carried by the lane's next settle (superseded expiry) or stays counted by
+/// the authority (orphan expiry), never refunded (contract sections 3 and 6).
+pub(crate) fn retire_hold(
+    ledger: &mut LedgerStore,
+    hold: &SharedPoolReservation,
+    now: OffsetDateTime,
+) -> Result<(), SharedBudgetError> {
+    let never_confirmed = ledger
+        .enterprise_reserve_op_for(hold.id)?
+        .is_some_and(|op| {
+            matches!(
+                op.state,
+                EnterpriseOpState::Pending | EnterpriseOpState::InDoubt
+            )
+        });
+    if never_confirmed {
+        ledger.release_and_forget_unstarted_shared(hold.id, now)?;
+    } else {
+        ledger.expire_shared_hold(hold.id, now)?;
     }
     Ok(())
 }
@@ -672,6 +776,9 @@ pub struct ReconcileReport {
     pub rejected: usize,
     /// Calls that failed and were left to back off.
     pub failed: usize,
+    /// Mirror ops the journal refused to record (amount or id conflict);
+    /// nothing was sent for them.
+    pub refused: usize,
     /// Why the pass stopped early: `circuit_open` or a registration cause.
     pub paused: Option<String>,
 }
@@ -694,6 +801,19 @@ fn note_failure(
     now: OffsetDateTime,
     report: &mut ReconcileReport,
 ) -> Result<(), SharedBudgetError> {
+    note_failure_as(ledger, request_id, error, None, now, report)
+}
+
+/// [`note_failure`] storing `code` instead of the call's own code, for a
+/// state the next pass must resume from.
+fn note_failure_as(
+    ledger: &mut LedgerStore,
+    request_id: &str,
+    error: &CallError,
+    code: Option<&str>,
+    now: OffsetDateTime,
+    report: &mut ReconcileReport,
+) -> Result<(), SharedBudgetError> {
     if matches!(
         error,
         CallError::Registration(_) | CallError::Identity(_) | CallError::CircuitOpen { .. }
@@ -702,7 +822,7 @@ fn note_failure(
         return Ok(());
     }
     ledger
-        .record_enterprise_op_failure(request_id, call_code(error), now)
+        .record_enterprise_op_failure(request_id, code.unwrap_or_else(|| call_code(error)), now)
         .map_err(op_err)?;
     report.failed += 1;
     Ok(())
@@ -737,21 +857,35 @@ fn recover_reserve(
     max_calls: usize,
     report: &mut ReconcileReport,
 ) -> Result<(), SharedBudgetError> {
-    report.calls += 1;
-    let state = match active.client.get(&op.request_id) {
-        Ok(frame) => frame.result.state,
-        Err(error) => return note_failure(ledger, &op.request_id, &error, now, report),
-    };
-    if !matches!(state, HoldState::Granted | HoldState::Lapsed) {
-        return resolve(ledger, &op.request_id, now, report);
-    }
-    if report.calls >= max_calls || !breaker_allows(active, report) {
-        return Ok(());
+    // An earlier pass already saw the hold granted or lapsed and ran out of
+    // budget (or the release failed): resume at `release`, no second `get`.
+    if op.last_error_code.as_deref() != Some(RELEASE_PENDING) {
+        report.calls += 1;
+        let state = match active.client.get(&op.request_id) {
+            Ok(frame) => frame.result.state,
+            Err(error) => return note_failure(ledger, &op.request_id, &error, now, report),
+        };
+        if !matches!(state, HoldState::Granted | HoldState::Lapsed) {
+            return resolve(ledger, &op.request_id, now, report);
+        }
+        if report.calls >= max_calls || !breaker_allows(active, report) {
+            ledger
+                .record_enterprise_op_failure(&op.request_id, RELEASE_PENDING, now)
+                .map_err(op_err)?;
+            return Ok(());
+        }
     }
     report.calls += 1;
     match active.client.release(&op.request_id) {
         Ok(_) => resolve(ledger, &op.request_id, now, report),
-        Err(error) => note_failure(ledger, &op.request_id, &error, now, report),
+        Err(error) => note_failure_as(
+            ledger,
+            &op.request_id,
+            &error,
+            Some(RELEASE_PENDING),
+            now,
+            report,
+        ),
     }
 }
 
@@ -783,7 +917,10 @@ fn mirror_one(
                 Err(EnterpriseOpError::Ledger(e)) => return Err(e.into()),
                 // A refused journal entry (amount conflict, duplicate) is
                 // left for the next pass; nothing was sent.
-                Err(_) => return Ok(()),
+                Err(_) => {
+                    report.refused += 1;
+                    return Ok(());
+                }
             }
         }
     };
@@ -947,7 +1084,11 @@ pub fn reconcile(
     rt: &SharedBudgetRuntime,
     max_calls: usize,
 ) -> Result<ReconcileReport, SharedBudgetError> {
-    let Some(selector) = selector_of(&rt.effective().state) else {
+    let state = rt.effective().state;
+    let Some(selector) = selector_of(&state) else {
+        if !matches!(state, SharedBudgetFileState::Invalid(_)) {
+            ensure_mode_off(rt, ledger, rt.now())?;
+        }
         return Ok(ReconcileReport::default());
     };
     let mut guard = match prepare(rt.enterprise(), state_dir(rt).as_deref(), &selector, true) {
@@ -988,14 +1129,8 @@ pub fn startup(ledger: &mut LedgerStore, rt: &SharedBudgetRuntime) -> Vec<String
             Err(e) => notes.push(format!("enterprise start-up drain failed: {e}")),
         },
         _ => {
-            // No block. A state directory that never registered an
-            // installation has nothing to switch off.
-            if let Some(home) = state_dir(rt).map(|d| d.join(HOME_DIR_NAME)) {
-                if let Ok(id) = read_trimmed(&home.join(INSTALLATION_FILE)) {
-                    if let Err(e) = ledger.set_enterprise_mode(&id, false, now) {
-                        notes.push(format!("enterprise mode could not be switched off: {e}"));
-                    }
-                }
+            if let Err(e) = ensure_mode_off(rt, ledger, now) {
+                notes.push(format!("enterprise mode could not be switched off: {e}"));
             }
         }
     }
@@ -1034,6 +1169,27 @@ pub fn rotate_installation_id(
     let active = active_mut(&mut guard);
     ensure_mode(active, ledger, now)?;
     let id = active.installation_id.clone();
+    // A live hold booked under this id would settle under it, and a rotated
+    // daemon would never find it again: refuse until none is active.
+    for op in ledger
+        .enterprise_reserve_ops_in_state(&id, EnterpriseOpState::Acked)
+        .map_err(SharedBudgetError::from)?
+    {
+        let Some(hold) = op
+            .reservation_id
+            .map(|rid| ledger.get_shared_reservation(rid))
+            .transpose()
+            .map_err(SharedBudgetError::from)?
+            .flatten()
+        else {
+            continue;
+        };
+        if hold.state == ReservationState::Active {
+            return Err(RotateError::Undrained(
+                "an active hold is still booked under this installation id",
+            ));
+        }
+    }
     // Ignores backoff: a far-future instant makes every owed op due.
     let horizon = now + time::Duration::days(3650);
     let mut drained = false;
@@ -1060,6 +1216,18 @@ pub fn rotate_installation_id(
     if !drained {
         return Err(RotateError::Undrained("too many passes"));
     }
+    // An orphan expiry is never mirrored, but a later record may still
+    // supersede it; that needs the same id, so refuse while one is open.
+    if ledger
+        .enterprise_orphan_expiries(&id, now)
+        .map_err(SharedBudgetError::from)?
+        .count
+        > 0
+    {
+        return Err(RotateError::Undrained(
+            "an expired hold is not yet settled or superseded",
+        ));
+    }
     ledger
         .set_enterprise_mode(&id, false, now)
         .map_err(op_err)?;
@@ -1069,7 +1237,7 @@ pub fn rotate_installation_id(
         .ok_or_else(|| RotateError::Io("no state directory".to_string()))?;
     let staged = home.join(format!("{INSTALLATION_FILE}.new"));
     let _ = std::fs::remove_file(&staged);
-    write_new(&staged, &fresh).map_err(|e| RotateError::Io(e.to_string()))?;
+    publish_new(&staged, &fresh).map_err(|e| RotateError::Io(e.to_string()))?;
     std::fs::rename(&staged, home.join(INSTALLATION_FILE))
         .map_err(|e| RotateError::Io(e.to_string()))?;
     *guard = None;
