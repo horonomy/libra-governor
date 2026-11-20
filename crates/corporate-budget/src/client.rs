@@ -37,6 +37,9 @@ use crate::wire::{
 /// call on an idle serial daemon under the client's 5 s timeout.
 pub const MAX_TIMEOUT: Duration = Duration::from_millis(1_500);
 
+/// The settle basis the contract reserves for a superseded expired hold.
+pub const LOCAL_EXPIRY_BASIS: &str = "local_expiry";
+
 /// First open interval after a failure; doubles per consecutive failure.
 pub const BREAKER_BASE_OPEN: Duration = Duration::from_secs(30);
 /// Backoff ceiling, matching the reconciler's 15 minute retry cap.
@@ -406,6 +409,29 @@ impl Client {
                 actual,
                 basis: self.registration.binding.amount_basis.clone(),
                 usage_known,
+                pricing_version,
+            },
+            |_, _| Ok(()),
+        )
+    }
+
+    /// The mirror of a superseded expired hold (contract section 9):
+    /// `settle(actual = 0, usage_known = false, basis = "local_expiry")`.
+    /// The basis is reserved by the contract and exempt from
+    /// `accepted_bases`, so it is not the registration's `amount_basis`.
+    pub fn settle_local_expiry(
+        &mut self,
+        request_id: &str,
+        seq: u32,
+        pricing_version: Id,
+    ) -> Result<Box<Frame<SettleResult>>, CallError> {
+        self.exchange(
+            RequestBody::Settle {
+                request_id: request_id.to_owned(),
+                seq,
+                actual: Amount::parse("0").expect("zero is a canonical amount"),
+                basis: Id::new(LOCAL_EXPIRY_BASIS).expect("the reserved basis is a valid id"),
+                usage_known: false,
                 pricing_version,
             },
             |_, _| Ok(()),
