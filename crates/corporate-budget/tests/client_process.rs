@@ -211,6 +211,9 @@ fn response_for_another_op_or_a_partial_grant_is_refused() {
         reserve(&mut client).unwrap_err(),
         CallError::Binding(BindingError::PartialGrant)
     );
+    // Section 5: a partial grant opens the circuit, even though the frame
+    // itself decoded and bound cleanly.
+    assert!(client.breaker().is_open(Instant::now()));
 }
 
 #[test]
