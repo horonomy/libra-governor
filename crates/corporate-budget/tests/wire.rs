@@ -229,3 +229,69 @@ fn a_settle_request_serializes_the_contract_field_names() {
     assert_eq!(value["unit"], "usd_cents");
     assert_eq!(value["contract_version"], "libra.corporate-budget/0.1");
 }
+
+fn reserve_body(request_id: &str, lease_secs: u64, lane_ref: &str) -> RequestBody {
+    RequestBody::Reserve {
+        request_id: request_id.into(),
+        amount: Amount::parse("1000").unwrap(),
+        lease_secs,
+        lane_ref: lane_ref.into(),
+    }
+}
+
+#[test]
+fn outgoing_fields_outside_the_request_schema_are_never_sent() {
+    let lane = "0".repeat(64);
+    let cases = [
+        (reserve_body("not-an-id", 7200, &lane), "request_id"),
+        (reserve_body(RESERVE_ID, 1, &lane), "lease_secs"),
+        (reserve_body(RESERVE_ID, 2_678_401, &lane), "lease_secs"),
+        (reserve_body(RESERVE_ID, 7200, "short"), "lane_ref"),
+        (
+            RequestBody::Settle {
+                request_id: RESERVE_ID.into(),
+                seq: 0,
+                actual: Amount::parse("1").unwrap(),
+                basis: Id::new("b").unwrap(),
+                usage_known: true,
+                pricing_version: Id::new("v5").unwrap(),
+            },
+            "seq",
+        ),
+        (
+            RequestBody::Settle {
+                request_id: RESERVE_ID.into(),
+                seq: 2_147_483_648,
+                actual: Amount::parse("1").unwrap(),
+                basis: Id::new("b").unwrap(),
+                usage_known: true,
+                pricing_version: Id::new("v5").unwrap(),
+            },
+            "seq",
+        ),
+        (
+            RequestBody::Release {
+                request_id: "x".into(),
+            },
+            "request_id",
+        ),
+    ];
+    for (body, field) in cases {
+        assert_eq!(
+            Request::new(INSTALLATION_ID, pool(), body).encode(),
+            Err(WireError::InvalidRequest(field)),
+            "{field}"
+        );
+    }
+    assert_eq!(
+        Request::new("not-a-uuid", pool(), RequestBody::Describe).encode(),
+        Err(WireError::InvalidRequest("installation_id"))
+    );
+    assert!(Request::new(
+        INSTALLATION_ID,
+        pool(),
+        reserve_body(RESERVE_ID, 7200, &lane)
+    )
+    .encode()
+    .is_ok());
+}
