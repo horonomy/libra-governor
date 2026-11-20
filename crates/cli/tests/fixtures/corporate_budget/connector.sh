@@ -13,6 +13,11 @@ request="$(/bin/cat)"
 if [ -n "$capture" ]; then
   printf '%s\n' "$request" >>"$capture"
 fi
+# A test can hold the connector here by creating "$dir/gate" and release it by
+# removing the file.
+while [ -e "$dir/gate" ]; do
+  /bin/sleep 0.05
+done
 case "$request" in
   *'"op":"describe"'*) exec /bin/cat "$dir/describe.json" ;;
   *'"op":"balance"'*) exec /bin/cat "$dir/balance.json" ;;

@@ -165,6 +165,10 @@ impl Rig {
     }
 
     fn register_as(&self, id: &str, alias: &str) -> Out {
+        self.register_exe(id, alias, &self.script)
+    }
+
+    fn register_exe(&self, id: &str, alias: &str, executable: &Path) -> Out {
         let dir = self.dir.path().to_str().unwrap();
         let capture = self.capture();
         self.sandbox.run(&[
@@ -176,7 +180,7 @@ impl Rig {
             "--connector-version",
             "1.2.0",
             "--executable",
-            self.script.to_str().unwrap(),
+            executable.to_str().unwrap(),
             "--arg",
             dir,
             "--arg",
@@ -200,8 +204,71 @@ impl Rig {
 
     fn approved(&self) {
         assert_eq!(self.register().code, 0);
-        let out = self.sandbox.run(&["approve", REG, "--yes"]);
+        let out = self.approve_yes();
         assert_eq!(out.code, 0, "{}", out.stderr);
+    }
+
+    /// The fingerprint a preview prints (approve exits 3 without `--yes`).
+    fn fingerprint(&self) -> String {
+        let out = self.sandbox.run(&["approve", REG]);
+        assert_eq!(out.code, 3, "{}", out.stderr);
+        fingerprint_of(&out)
+    }
+
+    fn approve_yes(&self) -> Out {
+        let fingerprint = self.fingerprint();
+        self.sandbox
+            .run(&["approve", REG, "--yes", "--expect", &fingerprint])
+    }
+
+    /// Makes the connector wait inside its describe until [`Rig::open_gate`].
+    fn close_gate(&self) {
+        fs::write(self.dir.path().join("gate"), "").unwrap();
+    }
+
+    fn open_gate(&self) {
+        fs::remove_file(self.dir.path().join("gate")).unwrap();
+    }
+
+    fn wait_for_requests(&self, count: usize) {
+        for _ in 0..200 {
+            if self.requests().len() >= count {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        panic!("the connector never received request {count}");
+    }
+
+    fn tamper(&self) {
+        let mut script = fs::OpenOptions::new()
+            .append(true)
+            .open(&self.script)
+            .unwrap();
+        script.write_all(b"\n# tampered\n").unwrap();
+    }
+
+    /// Starts `approve --yes --expect` and returns once the connector is
+    /// blocked inside describe.
+    fn approve_in_flight(&self, fingerprint: &str) -> std::process::Child {
+        self.close_gate();
+        let before = self.requests().len();
+        let child = Command::new(bin())
+            .args([
+                "corporate-budget",
+                "approve",
+                REG,
+                "--yes",
+                "--expect",
+                fingerprint,
+            ])
+            .env("LIBRA_GOVERNOR_STATE_DIR", &self.sandbox.state_dir)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        self.wait_for_requests(before + 1);
+        child
     }
 
     fn requests(&self) -> Vec<Value> {
@@ -211,6 +278,14 @@ impl Rig {
             .map(|l| serde_json::from_str(l).unwrap())
             .collect()
     }
+}
+
+fn fingerprint_of(out: &Out) -> String {
+    out.stdout
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("measurement fingerprint: "))
+        .expect("the preview prints a fingerprint")
+        .to_owned()
 }
 
 fn sha256_of(path: &Path) -> String {
@@ -295,7 +370,7 @@ fn approve_without_confirmation_shows_the_measurement_and_writes_nothing() {
 fn approve_with_confirmation_binds_the_measured_digests() {
     let rig = Rig::new();
     assert_eq!(rig.register().code, 0);
-    let out = rig.sandbox.run(&["approve", REG, "--yes"]);
+    let out = rig.approve_yes();
     assert_eq!(out.code, 0, "{}", out.stderr);
     assert_eq!(mode(&rig.sandbox.registration_file()), 0o600);
 
@@ -306,19 +381,22 @@ fn approve_with_confirmation_binds_the_measured_digests() {
         shown["registration"]["approval"]["executable_sha256"],
         sha256_of(&rig.script)
     );
-    // Only a describe was sent for approval.
+    // Only describes (the preview and the confirmed run) were sent.
     let ops: Vec<_> = rig.requests().iter().map(|r| r["op"].clone()).collect();
-    assert_eq!(ops, [json!("describe")]);
+    assert_eq!(ops, [json!("describe"), json!("describe")]);
 }
 
 #[test]
 fn approve_refuses_when_describe_fails() {
     let rig = Rig::new();
     assert_eq!(rig.register().code, 0);
+    let fingerprint = rig.fingerprint();
     fs::remove_file(rig.dir.path().join("describe.json")).unwrap();
     let before = fs::read(rig.sandbox.registration_file()).unwrap();
 
-    let out = rig.sandbox.run(&["approve", REG, "--yes"]);
+    let out = rig
+        .sandbox
+        .run(&["approve", REG, "--yes", "--expect", &fingerprint]);
     assert_eq!(out.code, 1);
     assert!(
         out.stderr.contains("error: describe_failed:"),
@@ -332,10 +410,13 @@ fn approve_refuses_when_describe_fails() {
 fn approve_refuses_when_the_capability_gate_fails() {
     let rig = Rig::new();
     assert_eq!(rig.register().code, 0);
+    let fingerprint = rig.fingerprint();
     rig.frame("describe", &describe_frame("Engineering", false));
     let before = fs::read(rig.sandbox.registration_file()).unwrap();
 
-    let out = rig.sandbox.run(&["approve", REG, "--yes"]);
+    let out = rig
+        .sandbox
+        .run(&["approve", REG, "--yes", "--expect", &fingerprint]);
     assert_eq!(out.code, 1);
     assert!(
         out.stderr.contains("error: capability_gate_failed:"),
@@ -463,7 +544,7 @@ fn disable_and_enable_clear_the_approval() {
         rig.sandbox.json(&["show", REG, "--json"])["state"],
         "unapproved"
     );
-    assert_eq!(rig.sandbox.run(&["approve", REG, "--yes"]).code, 0);
+    assert_eq!(rig.approve_yes().code, 0);
     assert_eq!(
         rig.sandbox.json(&["show", REG, "--json"])["state"],
         "approved"
@@ -486,6 +567,7 @@ fn hostile_connector_text_is_sanitized_and_bounded() {
 
     let out = rig.sandbox.run(&["approve", REG]);
     assert_eq!(out.code, 3);
+    let fingerprint = fingerprint_of(&out);
     assert!(!out.stdout.contains('\u{1b}'));
     assert!(!out.stdout.contains('\u{7}'));
     assert!(!out.stdout.contains('\r'));
@@ -495,7 +577,9 @@ fn hostile_connector_text_is_sanitized_and_bounded() {
     let mut bad = describe_frame("x", true);
     bad["contract_version"] = json!(format!("\u{1b}[31m{}\nsecond line", "v".repeat(500)));
     rig.frame("describe", &bad);
-    let out = rig.sandbox.run(&["approve", REG, "--yes"]);
+    let out = rig
+        .sandbox
+        .run(&["approve", REG, "--yes", "--expect", &fingerprint]);
     assert_eq!(out.code, 1);
     assert!(!out.stderr.contains('\u{1b}'));
     assert_eq!(out.stderr.trim_end().lines().count(), 1, "{}", out.stderr);
@@ -519,6 +603,276 @@ fn rotate_refuses_without_a_ledger_or_an_enterprise_block() {
     assert_eq!(out.code, 1);
     assert!(
         out.stderr.contains("error: rotate_refused_not_enterprise:"),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
+fn approve_yes_is_bound_to_the_previewed_measurement() {
+    let rig = Rig::new();
+    assert_eq!(rig.register().code, 0);
+    let fingerprint = rig.fingerprint();
+    let before = fs::read(rig.sandbox.registration_file()).unwrap();
+
+    let bare = rig.sandbox.run(&["approve", REG, "--yes"]);
+    assert_eq!(bare.code, 3);
+    assert!(bare.stderr.contains("--expect"), "{}", bare.stderr);
+
+    let wrong = rig
+        .sandbox
+        .run(&["approve", REG, "--yes", "--expect", "00"]);
+    assert_eq!(wrong.code, 1);
+    assert!(wrong
+        .stderr
+        .contains("error: identity_changed_since_preview:"));
+
+    // The connector changes after the preview: the old fingerprint is refused.
+    rig.tamper();
+    let stale = rig
+        .sandbox
+        .run(&["approve", REG, "--yes", "--expect", &fingerprint]);
+    assert_eq!(stale.code, 1);
+    assert!(stale
+        .stderr
+        .contains("error: identity_changed_since_preview:"));
+    assert_eq!(fs::read(rig.sandbox.registration_file()).unwrap(), before);
+    assert_ne!(rig.fingerprint(), fingerprint);
+}
+
+#[test]
+fn a_connector_change_while_approving_is_refused() {
+    let rig = Rig::new();
+    assert_eq!(rig.register().code, 0);
+    let fingerprint = rig.fingerprint();
+    let child = rig.approve_in_flight(&fingerprint);
+    rig.tamper();
+    rig.open_gate();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("error: identity_changed_during_approval:"),
+        "{stderr}"
+    );
+    assert_eq!(
+        rig.sandbox.json(&["show", REG, "--json"])["state"],
+        "unapproved"
+    );
+}
+
+#[test]
+fn a_concurrent_disable_is_not_overwritten_by_approve() {
+    let rig = Rig::new();
+    assert_eq!(rig.register().code, 0);
+    let fingerprint = rig.fingerprint();
+    let child = rig.approve_in_flight(&fingerprint);
+    assert_eq!(rig.sandbox.run(&["disable", REG]).code, 0);
+    rig.open_gate();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("error: registration_changed_during_approval:"),
+        "{stderr}"
+    );
+    let shown = rig.sandbox.json(&["show", REG, "--json"]);
+    assert_eq!(shown["state"], "disabled");
+    assert_eq!(shown["registration"]["approval"]["approved"], false);
+}
+
+#[test]
+fn concurrent_registrations_do_not_lose_updates() {
+    let rig = Rig::new();
+    std::thread::scope(|scope| {
+        for i in 0..6 {
+            let rig = &rig;
+            scope.spawn(move || {
+                let out = rig.register_as(&format!("reg-{i}"), &format!("pool-{i}"));
+                assert_eq!(out.code, 0, "{}", out.stderr);
+            });
+        }
+    });
+    let list = rig.sandbox.json(&["list", "--json"]);
+    assert_eq!(list["registrations"].as_array().unwrap().len(), 6);
+    assert_eq!(list["invalid"], json!([]));
+}
+
+#[test]
+fn approve_refuses_untrusted_connector_files() {
+    let rig = Rig::new();
+    assert_eq!(rig.register().code, 0);
+
+    fs::set_permissions(&rig.script, fs::Permissions::from_mode(0o757)).unwrap();
+    let out = rig.sandbox.run(&["approve", REG]);
+    assert_eq!(out.code, 1);
+    assert!(
+        out.stderr
+            .contains("executable_untrusted: executable is world-writable"),
+        "{}",
+        out.stderr
+    );
+    let shown = rig.sandbox.json(&["show", REG, "--json"]);
+    assert!(shown["trust_check"]
+        .as_str()
+        .unwrap()
+        .starts_with("untrusted:"));
+
+    fs::set_permissions(&rig.script, fs::Permissions::from_mode(0o4755)).unwrap();
+    let out = rig.sandbox.run(&["approve", REG]);
+    assert_eq!(out.code, 1);
+    assert!(out.stderr.contains("setuid or setgid"), "{}", out.stderr);
+
+    fs::set_permissions(&rig.script, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(rig.sandbox.run(&["approve", REG]).code, 3);
+    assert_eq!(
+        rig.sandbox.json(&["show", REG, "--json"])["trust_check"],
+        "ok"
+    );
+}
+
+#[test]
+fn approve_refuses_a_world_writable_directory_but_allows_a_sticky_one() {
+    let rig = Rig::new();
+    let wide = rig.dir.path().join("wide");
+    fs::create_dir(&wide).unwrap();
+    let script = wide.join("connector.sh");
+    fs::copy(&rig.script, &script).unwrap();
+    assert_eq!(rig.register_exe(REG, "ai-coding-usd", &script).code, 0);
+
+    fs::set_permissions(&wide, fs::Permissions::from_mode(0o777)).unwrap();
+    let out = rig.sandbox.run(&["approve", REG]);
+    assert_eq!(out.code, 1);
+    assert!(
+        out.stderr.contains("under a world-writable directory"),
+        "{}",
+        out.stderr
+    );
+
+    fs::set_permissions(&wide, fs::Permissions::from_mode(0o1777)).unwrap();
+    assert_eq!(rig.sandbox.run(&["approve", REG]).code, 3);
+}
+
+#[test]
+fn a_symlinked_executable_is_shown_with_its_canonical_path() {
+    let rig = Rig::new();
+    let link = rig.dir.path().join("link.sh");
+    std::os::unix::fs::symlink(&rig.script, &link).unwrap();
+    assert_eq!(rig.register_exe(REG, "ai-coding-usd", &link).code, 0);
+
+    let out = rig.sandbox.run(&["approve", REG]);
+    assert_eq!(out.code, 3, "{}", out.stderr);
+    let canonical = fs::canonicalize(&rig.script).unwrap();
+    assert!(
+        out.stdout.contains("a symlink is involved"),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        out.stdout.contains(canonical.to_str().unwrap()),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
+fn the_approve_preview_shows_the_full_executable_path() {
+    let rig = Rig::new();
+    let long = rig.dir.path().join("d".repeat(90));
+    fs::create_dir(&long).unwrap();
+    let script = long.join("connector.sh");
+    fs::copy(&rig.script, &script).unwrap();
+    assert_eq!(rig.register_exe(REG, "ai-coding-usd", &script).code, 0);
+    let out = rig.sandbox.run(&["approve", REG]);
+    assert_eq!(out.code, 3, "{}", out.stderr);
+    assert!(
+        out.stdout.contains(script.to_str().unwrap()),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
+fn register_rejects_a_relative_executable() {
+    let rig = Rig::new();
+    let out = rig.register_exe(REG, "ai-coding-usd", Path::new("relative/connector.sh"));
+    assert_eq!(out.code, 1);
+    assert!(
+        out.stderr.contains("error: invalid_registration:"),
+        "{}",
+        out.stderr
+    );
+    assert!(out.stderr.contains("absolute path"), "{}", out.stderr);
+    assert!(!rig.sandbox.registration_file().exists());
+}
+
+#[test]
+fn symlinked_stores_and_files_are_refused() {
+    let rig = Rig::new();
+    assert_eq!(rig.register().code, 0);
+    let file = rig.sandbox.registration_file();
+
+    let copy = rig.dir.path().join("copy.txt");
+    fs::copy(&file, &copy).unwrap();
+    fs::remove_file(&file).unwrap();
+    std::os::unix::fs::symlink(&copy, &file).unwrap();
+    let out = rig.sandbox.run(&["show", REG]);
+    assert_eq!(out.code, 1);
+    assert!(
+        out.stderr.contains("error: registration_unreadable:"),
+        "{}",
+        out.stderr
+    );
+    fs::remove_file(&file).unwrap();
+    fs::copy(&copy, &file).unwrap();
+
+    let registrations = rig.sandbox.home().join("registrations");
+    let moved = rig.sandbox.home().join("moved");
+    fs::rename(&registrations, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &registrations).unwrap();
+    let out = rig.sandbox.run(&["show", REG]);
+    assert_eq!(out.code, 1);
+    assert!(
+        out.stderr.contains("error: path_is_symlink:"),
+        "{}",
+        out.stderr
+    );
+    fs::remove_file(&registrations).unwrap();
+    fs::rename(&moved, &registrations).unwrap();
+
+    let home = rig.sandbox.home();
+    let real = rig.sandbox.state_dir.join("real-home");
+    fs::rename(&home, &real).unwrap();
+    std::os::unix::fs::symlink(&real, &home).unwrap();
+    let out = rig.sandbox.run(&["list"]);
+    assert_eq!(out.code, 1);
+    assert!(
+        out.stderr.contains("error: path_is_symlink:"),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
+fn rotate_refuses_while_the_daemon_socket_answers() {
+    let sandbox = Sandbox::new();
+    fs::create_dir_all(&sandbox.state_dir).unwrap();
+    let socket = sandbox.state_dir.join("daemon.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+
+    let out = sandbox.run(&["rotate-installation-id"]);
+    assert_eq!(out.code, 1);
+    assert!(
+        out.stderr.contains("error: rotate_refused_daemon_running:"),
+        "{}",
+        out.stderr
+    );
+
+    // A stale socket file nobody listens on does not count as a daemon.
+    drop(listener);
+    let out = sandbox.run(&["rotate-installation-id"]);
+    assert!(
+        out.stderr.contains("error: ledger_missing:"),
         "{}",
         out.stderr
     );
