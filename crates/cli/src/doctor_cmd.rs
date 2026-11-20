@@ -153,6 +153,7 @@ fn shared_budget_findings() -> Vec<Finding> {
     let codex_enrolled = shared_budget_view::codex_enrolled_in(&posture, state_dir.as_deref());
     let mut findings = budget_findings_with(&posture, settings.as_ref(), codex_enrolled);
     findings.extend(enterprise_findings_for_host(&posture, state_dir.as_deref()));
+    findings.extend(enterprise_mode_finding_for_host(state_dir.as_deref()));
     if shared_budget_view::gateway_enforced(&posture) {
         let probe = shared_budget_view::probe_gateway(shared_budget_view::REPORT_BUDGET);
         findings.extend(gateway_enforcement_findings(&probe, settings.as_ref()));
@@ -179,6 +180,45 @@ fn enterprise_findings_for_host(
         Some(selector) => enterprise_findings(&selector.registration_id, dir, posture),
         None => Vec::new(),
     }
+}
+
+/// The ledger says enterprise mode is in force but the config no longer
+/// carries the block (contract section 8). Nothing when the block is present
+/// or the ledger cannot be read: an older schema has no such table, and a
+/// setup that never used the enterprise path must see no new line.
+fn enterprise_mode_finding_for_host(state_dir: Option<&Path>) -> Option<Finding> {
+    use libra_governor_daemon::shared_budget_file::{LoadedSharedBudget, SharedBudgetFileState};
+    let dir = state_dir?;
+    if let SharedBudgetFileState::Valid(cfg) = &LoadedSharedBudget::load(dir).state {
+        if cfg.enterprise.is_some() {
+            return None;
+        }
+    }
+    enterprise_mode_finding(&dir.join("ledger.sqlite3"))
+}
+
+fn enterprise_mode_finding(ledger_path: &Path) -> Option<Finding> {
+    if !ledger_path.exists() {
+        return None;
+    }
+    let ledger = libra_governor_ledger::LedgerStore::open_read_only(ledger_path).ok()?;
+    let enabled = ledger.enterprise_mode_enabled_installations().ok()?;
+    if enabled.is_empty() {
+        return None;
+    }
+    Some(Finding {
+        id: "enterprise_mode_orphaned",
+        severity: Severity::Error,
+        message: format!(
+            "the ledger records enterprise mode as enabled ({} installation(s)) but \
+             shared-budget.json has no `enterprise` block: prompts are being admitted against \
+             the local cap alone, not the company authority. Fix: re-add the `enterprise` block, \
+             or restart the daemon so the mode is switched off and charges booked while it was \
+             on are tagged for mirroring. Rows booked while the block is absent are never \
+             mirrored to the authority, so the company budget does not see that spend",
+            enabled.len()
+        ),
+    })
 }
 
 fn enterprise_findings(
@@ -242,6 +282,16 @@ fn enterprise_findings(
 }
 
 fn enterprise_runtime_findings(e: &libra_governor_protocol::EnterpriseStatus) -> Vec<Finding> {
+    if e.connector_state == "busy" {
+        return vec![Finding {
+            id: "enterprise_runtime",
+            severity: Severity::Warn,
+            message: "the daemon is mid-admission or mid-reconcile and did not read the \
+                      enterprise state, so the breaker, balance age, backlog, rejected ops and \
+                      orphan expiries were not checked; run doctor again"
+                .to_string(),
+        }];
+    }
     let mut findings = vec![if e.breaker_open {
         Finding {
             id: "enterprise_breaker",
@@ -2227,6 +2277,64 @@ mod tests {
         .unwrap();
         assert!(enterprise_findings_for_host(&enterprise_down(), Some(dir.path())).is_empty());
         assert!(enterprise_findings_for_host(&enterprise_down(), None).is_empty());
+    }
+
+    fn ledger_with_mode(dir: &Path, enabled: bool) {
+        let mut ledger =
+            libra_governor_ledger::LedgerStore::open(dir.join("ledger.sqlite3")).unwrap();
+        let now = time::OffsetDateTime::now_utc();
+        ledger.set_enterprise_mode("inst-1", true, now).unwrap();
+        if !enabled {
+            ledger.set_enterprise_mode("inst-1", false, now).unwrap();
+        }
+    }
+
+    #[test]
+    fn enterprise_mode_left_on_without_the_block_is_a_real_error_with_a_fix() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("shared-budget.json"),
+            r#"{"schema_version":1,"monthly_cap_usd_cents":50000,"time_zone":"UTC"}"#,
+        )
+        .unwrap();
+        ledger_with_mode(dir.path(), true);
+        let f = enterprise_mode_finding_for_host(Some(dir.path())).expect("a finding");
+        assert_eq!(
+            (f.id, f.severity),
+            ("enterprise_mode_orphaned", Severity::Error)
+        );
+        assert!(
+            f.message.contains("re-add the `enterprise` block"),
+            "{}",
+            f.message
+        );
+        assert!(f.message.contains("restart the daemon"), "{}", f.message);
+        assert!(f.message.contains("never mirrored"), "{}", f.message);
+    }
+
+    #[test]
+    fn no_mode_finding_when_the_mode_is_off_the_block_is_present_or_there_is_no_ledger() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = r#"{"schema_version":1,"monthly_cap_usd_cents":50000,"time_zone":"UTC"}"#;
+        std::fs::write(dir.path().join("shared-budget.json"), local).unwrap();
+        assert!(enterprise_mode_finding_for_host(Some(dir.path())).is_none());
+        ledger_with_mode(dir.path(), false);
+        assert!(enterprise_mode_finding_for_host(Some(dir.path())).is_none());
+        ledger_with_mode(dir.path(), true);
+        std::fs::write(
+            dir.path().join("shared-budget.json"),
+            r#"{"schema_version":1,"monthly_cap_usd_cents":50000,"time_zone":"UTC","enterprise":{"registration_id":"acme"}}"#,
+        )
+        .unwrap();
+        assert!(enterprise_mode_finding_for_host(Some(dir.path())).is_none());
+        assert!(enterprise_mode_finding_for_host(None).is_none());
+    }
+
+    #[test]
+    fn a_busy_daemon_runtime_is_a_warning_that_says_nothing_was_checked() {
+        let f = runtime_finding(|e| e.connector_state = "busy".into(), "enterprise_runtime");
+        assert_eq!(f.severity, Severity::Warn);
+        assert!(f.message.contains("not checked"), "{}", f.message);
     }
 
     #[test]
