@@ -1481,7 +1481,13 @@ fn check(id: &'static str, level: CheckLevel, message: impl Into<String>) -> Doc
     }
 }
 
-const REREGISTER_HINT: &str = "run `libra-governor corporate-budget` to register and approve it";
+/// The operator step that (re)approves a registration after any change.
+fn approve_hint(registration_id: &str) -> String {
+    format!(
+        "run `libra-governor corporate-budget approve {}`",
+        sanitize(registration_id)
+    )
+}
 
 /// Registration, identity-file and connector-digest checks for the block's
 /// registration. Files and metadata only: it never spawns the connector and
@@ -1498,8 +1504,9 @@ pub fn doctor_checks(state_dir: &Path, registration_id: &str) -> Vec<DoctorCheck
                 CheckLevel::Error,
                 format!(
                     "the registration directory is missing, unreadable or holds an invalid file, \
-                     so every prompt is denied (config_invalid); fix or remove the bad file, or \
-                     {REREGISTER_HINT}"
+                     so every prompt is denied (config_invalid); fix or remove the bad file, then \
+                     {}",
+                    approve_hint(registration_id)
                 ),
             ));
             None
@@ -1514,9 +1521,10 @@ pub fn doctor_checks(state_dir: &Path, registration_id: &str) -> Vec<DoctorCheck
                     CheckLevel::Error,
                     format!(
                         "no registration \"{}\" in {}; every prompt is denied (config_invalid); \
-                         {REREGISTER_HINT}",
+                         add the registration file there, then {}",
                         sanitize(registration_id),
-                        home.join("registrations").display()
+                        home.join("registrations").display(),
+                        approve_hint(registration_id)
                     ),
                 ));
                 None
@@ -1525,8 +1533,12 @@ pub fn doctor_checks(state_dir: &Path, registration_id: &str) -> Vec<DoctorCheck
                 out.push(check(
                     "enterprise_registration",
                     CheckLevel::Error,
-                    "the registration is disabled, so every prompt is denied (config_invalid); \
-                     set \"enabled\": true and re-approve it",
+                    format!(
+                        "the registration is disabled, so every prompt is denied (config_invalid); \
+                         run `libra-governor corporate-budget enable {id}`, then `libra-governor \
+                         corporate-budget approve {id}`",
+                        id = sanitize(registration_id)
+                    ),
                 ));
                 None
             }
@@ -1536,7 +1548,8 @@ pub fn doctor_checks(state_dir: &Path, registration_id: &str) -> Vec<DoctorCheck
                     CheckLevel::Error,
                     format!(
                         "the registration is not approved, so every prompt is denied \
-                         (config_invalid); {REREGISTER_HINT}"
+                         (config_invalid); {}",
+                        approve_hint(registration_id)
                     ),
                 ));
                 None
@@ -1568,14 +1581,20 @@ pub fn doctor_checks(state_dir: &Path, registration_id: &str) -> Vec<DoctorCheck
             Err(IdentityError::Io(..) | IdentityError::FileTooLarge(_)) => check(
                 "enterprise_connector_digest",
                 CheckLevel::Error,
-                "the connector executable or a declared runtime file cannot be read, so every \
-                 prompt is denied (approval drift); restore it or re-approve the registration",
+                format!(
+                    "the connector executable or a declared runtime file cannot be read, so \
+                     every prompt is denied (approval drift); restore it, then {}",
+                    approve_hint(registration_id)
+                ),
             ),
             Err(_) => check(
                 "enterprise_connector_digest",
                 CheckLevel::Error,
-                "the connector or its registration changed since approval, so every prompt is \
-                 denied (approval drift); review the change and re-approve the registration",
+                format!(
+                    "the connector or its registration changed since approval, so every prompt \
+                     is denied (approval drift); review the change, then {}",
+                    approve_hint(registration_id)
+                ),
             ),
         },
     });
