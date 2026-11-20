@@ -2424,6 +2424,33 @@ impl LedgerStore {
         Ok(SharedPoolReleaseOutcome::Released(Box::new(released)))
     }
 
+    /// Expires one `active` turn hold now, exactly as the stale sweep would at
+    /// its expiry time, and keeps its prompt rows: unlike
+    /// [`Self::release_and_forget_unstarted_shared`] this is for a hold that
+    /// carried turns, whose spend a later record in the lane re-measures (or
+    /// that stays counted at the authority as an orphan). Returns the hold
+    /// when this call expired it; `None` for a missing, final or gateway hold.
+    pub fn expire_shared_hold(
+        &mut self,
+        id: SharedPoolReservationId,
+        now: OffsetDateTime,
+    ) -> Result<Option<SharedPoolReservation>, LedgerError> {
+        let tx = begin(&mut self.conn, TransactionBehavior::Immediate)?;
+        let changed = tx.execute(
+            "UPDATE shared_pool_reservations SET state = 'expired', released_at = ?1
+             WHERE id = ?2 AND state = 'active'
+               AND NOT (COALESCE(charge_source, '') = 'gateway' AND is_charge = 0)",
+            rusqlite::params![rfc3339(now)?, id.0.to_string()],
+        )?;
+        let expired = if changed == 1 {
+            Self::get_shared_reservation_tx(&tx, id)?
+        } else {
+            None
+        };
+        tx.commit()?;
+        Ok(expired)
+    }
+
     /// The hold that accepted `prompt_id` for this session, if one was recorded.
     pub fn hold_for_prompt(
         &self,
