@@ -22,10 +22,12 @@ use libra_governor_domain::{
     LOCAL_BUDGET_OWNER,
 };
 use libra_governor_ledger::{
-    CapacitySource, EnterpriseReserveOutcome, EnterpriseOpState, ExecutorAttribution, LedgerStore,
+    CapacitySource, EnterpriseOpState, EnterpriseReserveOutcome, ExecutorAttribution, LedgerStore,
     MeteredReserveRequest, SharedPoolReleaseOutcome, SharedPoolReserveRequest,
 };
-use libra_governor_protocol::{SharedBudgetCheckState, SharedBudgetDenyReason, SharedBudgetOutcome};
+use libra_governor_protocol::{
+    SharedBudgetCheckState, SharedBudgetDenyReason, SharedBudgetOutcome,
+};
 use serde_json::{json, Value};
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
@@ -190,7 +192,7 @@ impl Node {
         }
         let clock = Arc::new(ManualClock::new(at(START)));
         let rt = SharedBudgetRuntime::load(dir.path()).with_clock(clock.clone());
-        let ledger = LedgerStore::open(&dir.path().join("ledger.sqlite3")).unwrap();
+        let ledger = LedgerStore::open(dir.path().join("ledger.sqlite3")).unwrap();
         Self {
             dir,
             clock,
@@ -298,9 +300,7 @@ fn a_new_hold_is_granted_by_the_authority_and_journalled_acked() {
         .unwrap();
     assert_eq!(acked.len(), 1);
     assert_eq!(acked[0].reservation_id, Some(hold.id));
-    assert!(acked[0]
-        .request_id
-        .starts_with(&format!("{installation}:")));
+    assert!(acked[0].request_id.starts_with(&format!("{installation}:")));
 }
 
 #[test]
@@ -382,9 +382,7 @@ fn concurrent_installations_never_over_reserve_one_500_dollar_pool() {
     let state = rig.state();
     assert_eq!(state["calls"]["reserve"], 8);
     assert!(
-        state["limit"].as_i64().unwrap()
-            - state["spent_settled"].as_i64().unwrap()
-            - rig.held()
+        state["limit"].as_i64().unwrap() - state["spent_settled"].as_i64().unwrap() - rig.held()
             >= 0
     );
 }
@@ -542,7 +540,10 @@ fn check_admits_only_a_lane_the_authority_acknowledged() {
     let rig = Rig::new();
     let mut node = Node::new(&rig, 100_000, 1_000);
     let before = shared_budget::check(&node.ledger, &node.rt, "s1", None, None).unwrap();
-    assert!(matches!(before, SharedBudgetOutcome::Denied { .. }), "{before:?}");
+    assert!(
+        matches!(before, SharedBudgetOutcome::Denied { .. }),
+        "{before:?}"
+    );
 
     allowed(node.admit("s1", Some("p1")));
     let after = shared_budget::check(&node.ledger, &node.rt, "s1", None, None).unwrap();
@@ -634,7 +635,11 @@ fn a_codex_lane_stays_local_and_never_reaches_the_authority() {
     fs::write(node.dir.path().join("shared-budget.codex"), "").unwrap();
     allowed(node.admit_for("c2", Some("t2"), Some("codex")));
     assert_eq!(rig.calls("reserve"), 0);
-    assert!(!node.dir.path().join("corporate-budget/installation_id").exists());
+    assert!(!node
+        .dir
+        .path()
+        .join("corporate-budget/installation_id")
+        .exists());
     assert_eq!(node.sql_count("enterprise_budget_ops"), 0);
 }
 
@@ -655,7 +660,10 @@ fn without_the_block_the_local_path_is_untouched() {
     ));
     let now = node.rt.now();
     node.ledger.settle_shared(hold.id, Some(100), now).unwrap();
-    assert_eq!(node.reconcile(8), enterprise_budget::ReconcileReport::default());
+    assert_eq!(
+        node.reconcile(8),
+        enterprise_budget::ReconcileReport::default()
+    );
 
     // No connector call, no identity, no registration directory, no rows.
     assert_eq!(rig.calls("reserve") + rig.calls("settle"), 0);
