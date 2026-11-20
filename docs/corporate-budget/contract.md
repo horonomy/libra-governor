@@ -240,11 +240,18 @@ heartbeat, the explicit `Reconcile` request and daemon start.
 The heartbeat is a daemon tick, not request traffic: every 60 s (plus up to
 12.5% jitter) while an `enterprise` block is in force, it asks the accept loop
 for one `Reconcile`, so a connector spawn is serialised with `Admit` and never
-overlaps it. A pass that is paused (open circuit, unusable registration) or
-that only failed doubles the wait, up to 15 minutes, and resets on the next
-pass that makes headway. Each pass first sweeps expired local holds, then makes
-at most 8 calls, and reports in-doubt reserves, rejected ops and the owed
-backlog. Without the block no tick pass runs.
+overlaps it. The accept loop is serial and a hook client gives up after 5 s, so
+a tick pass is small: at most 2 calls, and no new call starts once 3 s have
+elapsed (a call already running finishes; the first call is always allowed). A
+pass that is paused (open circuit, unusable registration) or that only failed
+doubles the wait, up to 15 minutes, and resets on the next pass that makes
+headway; a tick that gets no answer because the daemon is busy does not back
+off. Each pass first sweeps expired local holds, then reports in-doubt
+reserves, rejected ops and the owed backlog. The up-to-8-call budget is for
+daemon start and the explicit `Reconcile` request, which carries no wall-clock
+bound by default and so can hold the accept loop for as long as its calls take.
+Without the block no tick pass runs; removing the block live switches
+enterprise mode off at the next request or reconcile, not at the heartbeat.
 
 ## 6. Lease and lapse
 
