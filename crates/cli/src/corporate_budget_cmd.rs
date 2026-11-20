@@ -13,7 +13,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use corporate_budget::binding::BindingError;
@@ -27,8 +27,10 @@ use libra_governor_daemon::enterprise_budget::{
 };
 use libra_governor_daemon::shared_budget::SharedBudgetRuntime;
 use libra_governor_daemon::shared_budget_file::LoadedSharedBudget;
+use libra_governor_daemon::write_lock::{acquire_private, WriteLockGuard};
 use libra_governor_ledger::LedgerStore;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 const HELP: &str = "Usage:\n  \
     libra-governor corporate-budget register --registration-id <id> --connector-id <id> --connector-version <v> --executable <abs-path> [--arg <a>]... [--runtime-file <abs-path>]... --authority-id <id> --pool-fingerprint <f> --pool-alias <a> --amount-basis <basis> --endpoint-owner <text> --consented-by <text> --consent-reference <text> [--max-staleness-secs <n>] [--lease-secs <n>] [--timeout-ms <n>]\n  \
@@ -210,12 +212,38 @@ fn state_dir() -> Outcome<PathBuf> {
     libra_governor_daemon::paths::state_dir().map_err(|e| fail("no_state_directory", e.to_string()))
 }
 
-fn home() -> Outcome<PathBuf> {
-    Ok(state_dir()?.join(HOME_DIR_NAME))
+/// The registration store is operator-trusted state: a symlink in its place
+/// could redirect reads and writes elsewhere.
+fn refuse_symlink_dir(path: &Path) -> Outcome<()> {
+    match fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_symlink() => {
+            Err(fail("path_is_symlink", path.display().to_string()))
+        }
+        Ok(m) if !m.is_dir() => Err(fail("path_not_directory", path.display().to_string())),
+        _ => Ok(()),
+    }
 }
 
-fn registrations_dir(home: &Path) -> PathBuf {
-    home.join("registrations")
+fn home() -> Outcome<PathBuf> {
+    let home = state_dir()?.join(HOME_DIR_NAME);
+    refuse_symlink_dir(&home)?;
+    Ok(home)
+}
+
+fn registrations_dir(home: &Path) -> Outcome<PathBuf> {
+    let dir = home.join("registrations");
+    refuse_symlink_dir(&dir)?;
+    Ok(dir)
+}
+
+/// Serializes every read-modify-write of the registration store across CLI
+/// processes (the lock is the daemon's private write lock on a sidecar of
+/// `<home>/registrations`, bounded wait).
+fn lock_registrations(home: &Path) -> Outcome<WriteLockGuard> {
+    create_private_dir(home).map_err(|e| fail("registration_unwritable", e.to_string()))?;
+    refuse_symlink_dir(home)?;
+    acquire_private(&home.join("registrations"))
+        .map_err(|e| fail("lock_unavailable", e.to_string()))
 }
 
 fn registration_path(home: &Path, id: &str) -> Outcome<PathBuf> {
@@ -230,7 +258,7 @@ fn registration_path(home: &Path, id: &str) -> Outcome<PathBuf> {
             "registration id must be 1..=128 of [A-Za-z0-9._-] and not start with '.'",
         ));
     }
-    Ok(registrations_dir(home).join(format!("{id}.json")))
+    Ok(registrations_dir(home)?.join(format!("{id}.json")))
 }
 
 fn create_private_dir(path: &Path) -> std::io::Result<()> {
@@ -304,7 +332,7 @@ fn load_one(home: &Path, id: &str) -> Outcome<(PathBuf, Registration)> {
 /// Every registration on disk, failing on any unreadable file: one that
 /// could not be read might hide a second enabled binding for the pool.
 fn load_all(home: &Path) -> Outcome<Vec<Registration>> {
-    let dir = registrations_dir(home);
+    let dir = registrations_dir(home)?;
     if !dir.exists() {
         return Ok(Vec::new());
     }
@@ -313,6 +341,9 @@ fn load_all(home: &Path) -> Outcome<Vec<Registration>> {
 
 fn installation_id(home: &Path, create: bool) -> Outcome<String> {
     let path = home.join("installation_id");
+    if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(fail("path_is_symlink", path.display().to_string()));
+    }
     let read = || {
         fs::read_to_string(&path)
             .map(|t| t.trim().to_owned())
@@ -438,6 +469,7 @@ fn register(args: &[String]) -> Outcome<()> {
 
     let home = home()?;
     let path = registration_path(&home, id)?;
+    let _lock = lock_registrations(&home)?;
     if path.exists() {
         return Err(fail("registration_exists", id));
     }
@@ -446,7 +478,7 @@ fn register(args: &[String]) -> Outcome<()> {
     check_uniqueness(&all).map_err(|e| fail("registration_conflict", e.to_string()))?;
 
     installation_id(&home, true)?;
-    create_private_dir(&registrations_dir(&home))
+    create_private_dir(&registrations_dir(&home)?)
         .map_err(|e| fail("registration_unwritable", e.to_string()))?;
     match publish_new(&path, &render(&registration)) {
         Ok(()) => {}
@@ -589,7 +621,7 @@ fn list(args: &[String]) -> Outcome<()> {
     if !opts.positional.is_empty() {
         return Err(usage("list takes no arguments"));
     }
-    let dir = registrations_dir(&home()?);
+    let dir = registrations_dir(&home()?)?;
     let mut paths: Vec<PathBuf> = match fs::read_dir(&dir) {
         Ok(entries) => entries
             .filter_map(|e| e.ok().map(|e| e.path()))
@@ -709,6 +741,7 @@ fn set_enabled(args: &[String], enabled: bool) -> Outcome<()> {
     let opts = Opts::parse(args, &[], &[])?;
     let id = opts.id()?;
     let home = home()?;
+    let _lock = lock_registrations(&home)?;
     let (path, mut registration) = load_one(&home, id)?;
     if registration.enabled == enabled {
         println!(
