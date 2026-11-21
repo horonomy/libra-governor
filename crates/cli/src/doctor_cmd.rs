@@ -481,8 +481,9 @@ fn enterprise_runtime_findings(e: &libra_governor_protocol::EnterpriseStatus) ->
                 Severity::Warn
             },
             message: format!(
-                "{} op(s) were refused for good by the authority ({}; {} unsynced_conflict), so \
-                 the pool does not reflect them and they are never retried; review them with \
+                "{} op(s) were rejected, by the authority or locally before it was asked (code \
+                 classes: {}; {} unsynced_conflict, counting authority `conflict` answers only), \
+                 so the pool may not reflect them and they are never retried; review them with \
                  the authority's operator",
                 e.rejected_ops,
                 classes(&e.rejected_by_code),
@@ -493,7 +494,7 @@ fn enterprise_runtime_findings(e: &libra_governor_protocol::EnterpriseStatus) ->
         Finding {
             id: "enterprise_rejected",
             severity: Severity::Ok,
-            message: "no op was refused for good by the authority".to_string(),
+            message: "no op was rejected, by the authority or locally".to_string(),
         }
     });
     if alarming(&e.in_doubt_by_code) {
@@ -2574,9 +2575,13 @@ mod tests {
             e.rejected_by_code.insert("conflict".into(), 2);
             e.unsynced_conflict = 2;
         });
-        assert!(find(&findings, "enterprise_rejected")
-            .message
-            .contains("2 unsynced_conflict"));
+        let message = &find(&findings, "enterprise_rejected").message;
+        assert!(message.contains("2 unsynced_conflict"), "{message}");
+        assert!(message.contains("by the authority or locally"), "{message}");
+        assert!(
+            !message.contains("refused for good by the authority"),
+            "{message}"
+        );
     }
 
     #[test]
