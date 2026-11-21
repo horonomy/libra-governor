@@ -769,10 +769,14 @@ fn untrusted_file(label: &str, path: &str) -> Option<String> {
     {
         dirs.extend(parent.ancestors().map(Path::to_path_buf));
     }
-    // The directories as written too: the one that holds a symlink is above
-    // neither canonical path, yet whoever can write there can repoint the link
+    // Every directory the OS visits resolving the path as written, hop by hop:
+    // the one that holds each symlink passed through is above neither
+    // canonical path, yet whoever can write there can repoint the link
     // between the digest and the exec.
-    dirs.extend(Path::new(path).ancestors().skip(1).map(Path::to_path_buf));
+    match directories_on_path(Path::new(path)) {
+        Ok(visited) => dirs.extend(visited),
+        Err(()) => return Some(format!("too_many_symlinks: {label} {shown}")),
+    }
     dirs.into_iter().find_map(|dir| {
         let why = judge(&Facts::of(&fs::metadata(&dir).ok()?), true, me)?;
         Some(format!(
@@ -780,6 +784,58 @@ fn untrusted_file(label: &str, path: &str) -> Option<String> {
             sanitize(&dir.to_string_lossy(), 4_096)
         ))
     })
+}
+
+/// Symlinks one path may pass through before it is refused (the kernel's own
+/// limit is 40 on Linux, 32 on macOS).
+const MAX_SYMLINK_HOPS: usize = 40;
+
+/// The directories visited resolving an absolute `path` one component at a
+/// time: each directory that contains a component, including the directory
+/// that holds every symlink passed through and every directory a link leads
+/// into, however many hops. `Err(())` when the hop limit is exceeded. An
+/// unreadable component ends the walk (measurement reports it).
+fn directories_on_path(path: &Path) -> Result<Vec<PathBuf>, ()> {
+    fn push_reversed(stack: &mut Vec<std::ffi::OsString>, path: &Path) {
+        for component in path.components().rev() {
+            stack.push(component.as_os_str().to_os_string());
+        }
+    }
+    let mut visited: Vec<PathBuf> = Vec::new();
+    let mut current = PathBuf::from("/");
+    let mut pending: Vec<std::ffi::OsString> = Vec::new();
+    push_reversed(&mut pending, path);
+    let mut hops = 0usize;
+    while let Some(name) = pending.pop() {
+        if name == "/" {
+            current = PathBuf::from("/");
+            continue;
+        }
+        if name == "." {
+            continue;
+        }
+        if name == ".." {
+            current.pop();
+            continue;
+        }
+        visited.push(current.clone());
+        let next = current.join(&name);
+        match fs::symlink_metadata(&next) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                hops += 1;
+                if hops > MAX_SYMLINK_HOPS {
+                    return Err(());
+                }
+                let Ok(target) = fs::read_link(&next) else {
+                    return Ok(visited);
+                };
+                push_reversed(&mut pending, &target);
+            }
+            Ok(_) => current = next,
+            Err(_) => return Ok(visited),
+        }
+    }
+    Ok(visited)
 }
 
 fn untrusted(registration: &Registration) -> Option<String> {
@@ -1248,5 +1304,50 @@ mod tests {
         fs::set_permissions(&writable, fs::Permissions::from_mode(0o777)).unwrap();
         let why = untrusted_file("executable", path).expect("a writable link directory is refused");
         assert!(why.starts_with("world_writable: directory"), "{why}");
+    }
+
+    #[test]
+    fn a_directory_holding_a_symlink_further_along_a_chain_is_judged() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let root = tempfile::tempdir().unwrap();
+        let private = root.path().join("c");
+        let hop = root.path().join("m");
+        let real = root.path().join("b");
+        for dir in [&private, &hop, &real] {
+            fs::create_dir(dir).unwrap();
+        }
+        let exe = real.join("exe");
+        fs::write(&exe, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).unwrap();
+        // c/l1 -> m/l2 -> b: `m` holds the second link and is on neither the
+        // written path (c/l1/exe) nor the canonical one (b/exe).
+        symlink(&real, hop.join("l2")).unwrap();
+        symlink(hop.join("l2"), private.join("l1")).unwrap();
+        let path_buf = private.join("l1").join("exe");
+        let path = path_buf.to_str().unwrap();
+
+        fs::set_permissions(&hop, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(untrusted_file("executable", path), None);
+        fs::set_permissions(&hop, fs::Permissions::from_mode(0o777)).unwrap();
+        let why =
+            untrusted_file("executable", path).expect("the second link's directory is refused");
+        assert!(why.starts_with("world_writable: directory"), "{why}");
+    }
+
+    #[test]
+    fn a_symlink_loop_is_refused_not_followed_forever() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().unwrap();
+        let a = root.path().join("a");
+        let b = root.path().join("b");
+        symlink(&b, &a).unwrap();
+        symlink(&a, &b).unwrap();
+        assert_eq!(
+            directories_on_path(&a.join("exe")),
+            Err(()),
+            "a loop exceeds the hop limit"
+        );
     }
 }
