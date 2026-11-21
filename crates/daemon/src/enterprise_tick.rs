@@ -312,6 +312,62 @@ mod tests {
     }
 
     #[test]
+    fn a_connect_that_blocks_past_its_deadline_is_reported_as_none() {
+        let (release, blocked) = channel::<()>();
+        let stuck = connect_bounded(
+            move || {
+                let _ = blocked.recv();
+                UnixStream::pair().map(|(a, _)| a)
+            },
+            Duration::from_millis(50),
+        );
+        assert!(matches!(stuck, Ok(None)));
+        drop(release);
+
+        let prompt = connect_bounded(
+            || UnixStream::pair().map(|(a, _)| a),
+            Duration::from_secs(5),
+        );
+        assert!(matches!(prompt, Ok(Some(_))));
+        let refused = connect_bounded(
+            || Err(std::io::Error::from(std::io::ErrorKind::ConnectionRefused)),
+            Duration::from_secs(5),
+        );
+        assert!(refused.is_err());
+    }
+
+    #[test]
+    fn a_few_unanswered_passes_keep_the_cadence_then_back_off_until_an_answer() {
+        let config = TickConfig::bounded(Duration::from_secs(60), Duration::from_secs(900));
+        let secs = |p: &Pacing| p.delay(&config).as_secs();
+        let mut pacing = Pacing::default();
+        assert_eq!(pacing.observe(Observed::Busy), None);
+        assert_eq!(pacing.observe(Observed::Busy), None);
+        assert_eq!(secs(&pacing), 60, "two unanswered passes do not back off");
+
+        assert_eq!(pacing.observe(Observed::Busy), Some(3));
+        assert_eq!(secs(&pacing), 120);
+        assert_eq!(pacing.observe(Observed::Busy), Some(4));
+        assert_eq!(secs(&pacing), 240);
+
+        assert_eq!(pacing.observe(Observed::Progress), None);
+        assert_eq!(secs(&pacing), 60);
+        assert_eq!(pacing.observe(Observed::Busy), None, "the count restarted");
+    }
+
+    #[test]
+    fn a_real_stall_resets_the_unanswered_count_and_backs_off_on_its_own() {
+        let config = TickConfig::bounded(Duration::from_secs(60), Duration::from_secs(900));
+        let mut pacing = Pacing::default();
+        pacing.observe(Observed::Busy);
+        pacing.observe(Observed::Busy);
+        assert_eq!(pacing.observe(Observed::Stall), None);
+        assert_eq!(pacing.delay(&config).as_secs(), 120);
+        assert_eq!(pacing.observe(Observed::Busy), None, "busy count was reset");
+        assert_eq!(pacing.delay(&config).as_secs(), 120, "a lone busy keeps it");
+    }
+
+    #[test]
     fn a_production_interval_cannot_be_zero() {
         let config = TickConfig::bounded(Duration::ZERO, Duration::from_secs(900));
         assert_eq!(config.interval, MIN_INTERVAL);
