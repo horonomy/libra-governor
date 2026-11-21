@@ -515,7 +515,11 @@ fn enterprise_segment(e: &EnterpriseStatus) -> String {
     if e.connector_state != "ready" {
         return "budget company: registration unusable WARN".to_string();
     }
-    let mut warn = e.breaker_open || e.freshness != "fresh" || e.rejected_ops > 0;
+    let mut warn = e.breaker_open
+        || e.freshness != "fresh"
+        || e.rejected_ops > 0
+        || e.unsynced_conflict > 0
+        || e.lease_lapsed_holds > 0;
     let figure = match (&e.balance, e.freshness.as_str()) {
         (Some(b), "stale") => format!(
             "budget company {} left (stale {})",
@@ -1698,6 +1702,14 @@ mod tests {
             e.mirror_backlog_oldest_age_secs = Some(BACKLOG_WARN_AGE_SECS + 1);
         })
         .ends_with(" · backlog 3 WARN"));
+        assert_eq!(
+            segment(|e| e.unsynced_conflict = 1),
+            "budget company $450.25 left (42s) WARN"
+        );
+        assert_eq!(
+            segment(|e| e.lease_lapsed_holds = 1),
+            "budget company $450.25 left (42s) WARN"
+        );
         assert_eq!(
             segment(|e| e.connector_state = "unusable".into()),
             "budget company: registration unusable WARN"
