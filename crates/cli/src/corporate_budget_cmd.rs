@@ -769,6 +769,10 @@ fn untrusted_file(label: &str, path: &str) -> Option<String> {
     {
         dirs.extend(parent.ancestors().map(Path::to_path_buf));
     }
+    // The directories as written too: the one that holds a symlink is above
+    // neither canonical path, yet whoever can write there can repoint the link
+    // between the digest and the exec.
+    dirs.extend(Path::new(path).ancestors().skip(1).map(Path::to_path_buf));
     dirs.into_iter().find_map(|dir| {
         let why = judge(&Facts::of(&fs::metadata(&dir).ok()?), true, me)?;
         Some(format!(
@@ -1217,5 +1221,32 @@ mod tests {
         );
         // A setgid directory is ordinary.
         assert_eq!(judge(&facts(ME, 20, 0o042755), true, ME), None);
+    }
+
+    #[test]
+    fn the_directory_holding_a_symlink_on_the_path_is_judged_too() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let root = tempfile::tempdir().unwrap();
+        let writable = root.path().join("a");
+        let real = root.path().join("b");
+        fs::create_dir(&writable).unwrap();
+        fs::create_dir(&real).unwrap();
+        let exe = real.join("exe");
+        fs::write(&exe, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o755)).unwrap();
+        symlink(&real, writable.join("link")).unwrap();
+        let through_link = writable.join("link").join("exe");
+        let path = through_link.to_str().unwrap();
+
+        // `a` is private: the link's own directory is fine.
+        fs::set_permissions(&writable, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(untrusted_file("executable", path), None);
+
+        // `a` becomes world-writable (not sticky): anyone could repoint the
+        // link, and neither canonical path (`b/exe`) passes through `a`.
+        fs::set_permissions(&writable, fs::Permissions::from_mode(0o777)).unwrap();
+        let why = untrusted_file("executable", path).expect("a writable link directory is refused");
+        assert!(why.starts_with("world_writable: directory"), "{why}");
     }
 }
