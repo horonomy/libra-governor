@@ -471,16 +471,29 @@ fn enterprise_runtime_findings(e: &libra_governor_protocol::EnterpriseStatus) ->
     let alarming = |counts: &std::collections::BTreeMap<String, u64>| {
         counts.keys().any(|c| ALARM_CODES.contains(&c.as_str()))
     };
-    findings.push(if e.rejected_ops > 0 {
-        Finding {
-            id: "enterprise_rejected",
-            // Contract section 5: these code classes are doctor Errors.
-            severity: if alarming(&e.rejected_by_code) {
-                Severity::Error
-            } else {
-                Severity::Warn
-            },
-            message: format!(
+    findings.push(
+        if e.rejected_ops > 0 && shared_budget_view::rejected_are_plain_denials(&e.rejected_by_code)
+        {
+            Finding {
+                id: "enterprise_rejected",
+                severity: Severity::Ok,
+                message: format!(
+                "{} reserve request(s) were denied by the authority in ordinary operation ({}); \
+                 nothing was reserved, so nothing is owed",
+                e.rejected_ops,
+                classes(&e.rejected_by_code)
+            ),
+            }
+        } else if e.rejected_ops > 0 {
+            Finding {
+                id: "enterprise_rejected",
+                // Contract section 5: these code classes are doctor Errors.
+                severity: if alarming(&e.rejected_by_code) {
+                    Severity::Error
+                } else {
+                    Severity::Warn
+                },
+                message: format!(
                 "{} op(s) were rejected, by the authority or locally before it was asked (code \
                  classes: {}; {} unsynced_conflict, counting authority `conflict` answers only), \
                  so the pool may not reflect them and they are never retried; review them with \
@@ -489,14 +502,15 @@ fn enterprise_runtime_findings(e: &libra_governor_protocol::EnterpriseStatus) ->
                 classes(&e.rejected_by_code),
                 e.unsynced_conflict
             ),
-        }
-    } else {
-        Finding {
-            id: "enterprise_rejected",
-            severity: Severity::Ok,
-            message: "no op was rejected, by the authority or locally".to_string(),
-        }
-    });
+            }
+        } else {
+            Finding {
+                id: "enterprise_rejected",
+                severity: Severity::Ok,
+                message: "no op was rejected, by the authority or locally".to_string(),
+            }
+        },
+    );
     if alarming(&e.in_doubt_by_code) {
         findings.push(Finding {
             id: "enterprise_authority_error",
@@ -2564,6 +2578,26 @@ mod tests {
         }
         let findings = runtime_findings(|e| {
             e.rejected_ops = 1;
+            e.rejected_by_code.insert("not_authorized".into(), 1);
+        });
+        assert_eq!(
+            find(&findings, "enterprise_rejected").severity,
+            Severity::Warn
+        );
+        // Plain reserve denials reserved nothing: listed, but not a finding.
+        for code in ["insufficient", "pool_closed", "amount_too_large"] {
+            let findings = runtime_findings(|e| {
+                e.rejected_ops = 1;
+                e.rejected_by_code.insert(code.into(), 1);
+            });
+            let f = find(&findings, "enterprise_rejected");
+            assert_eq!(f.severity, Severity::Ok, "{code}");
+            assert!(f.message.contains(&format!("{code}=1")), "{}", f.message);
+        }
+        // One non-plain code among them keeps the Warn.
+        let findings = runtime_findings(|e| {
+            e.rejected_ops = 2;
+            e.rejected_by_code.insert("insufficient".into(), 1);
             e.rejected_by_code.insert("not_authorized".into(), 1);
         });
         assert_eq!(
