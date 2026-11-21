@@ -100,12 +100,18 @@ fingerprint, the binding it would bind, the capability gate result
 (`reserve settle release charge get` must all be true and the registration's
 `amount_basis` must be among the accepted bases), accepted bases, max hold and
 the authority's scope. Read the executable path and digests; this is the
-consent step. `--yes` without a matching `--expect` writes nothing. If the
+consent step. The fingerprint covers the three digests and also the registration
+file's owner, the consent fields and the stable part of the `describe` answer
+(scope, authority, capabilities, accepted bases, max hold); it never includes a
+balance or a timestamp. `--yes` without a matching `--expect` writes nothing. If the
 connector changed between preview and confirmation you get
 `identity_changed_since_preview` or `identity_changed_during_approval`; run it
 again from the preview. The connector is refused (`executable_untrusted`) if the
 executable or a runtime file is not a regular file, is setuid/setgid,
-world-writable, or sits under a world-writable non-sticky directory.
+world-writable, group-writable (`group_writable`; only group 0, and `admin` on
+macOS, are trusted), not owned by root or you (`not_owned_by_trusted_user`), or
+sits under a world-writable non-sticky directory. `verify` and `test` run the
+same trust check before they start the connector.
 
 Check the result without running the connector: `corporate-budget show <id>`
 reports `identity: ok` or `drift: ...` and `trust: ok` or `untrusted: ...`.
@@ -161,8 +167,11 @@ acknowledged hold; there is no local-only admit.
 Background work: every 60 s (up to 12.5% jitter; the interval is not an
 operator setting and never goes below 1 s) while the block is in force the
 daemon asks itself for a reconcile pass of at most 2 connector calls, starting
-no new call after 3 s (the tick waits at most that budget plus 15 s for the
-daemon's answer; no answer because the daemon is busy does not back off). A pass that stalls (open breaker, unusable registration,
+no new call after 3 s (the tick connects to the daemon within 2 s and waits at
+most that budget plus 15 s for its answer). A pass the daemon does not answer
+(busy, or not reachable) keeps the 60 s cadence for the first two in a row and
+backs off like a stall from the third consecutive one, so a wedged daemon is
+not hammered; the first answered pass with headway resets it. A pass that stalls (open breaker, unusable registration,
 or only failures) doubles the wait, up to 15 minutes; a pass with headway resets
 it. The daemon also drains up to 8 ops at start, and runs one bounded
 reconcile call after each request other than admit, check or status. An
@@ -270,7 +279,7 @@ control characters and cut. Exit codes: 0 ok, 1 failure, 2 usage, 3
 confirmation required. Common codes: `registration_missing`,
 `registration_exists`, `registration_conflict`, `registration_disabled`,
 `registration_invalid`, `invalid_registration`, `executable_untrusted` (detail names why: not a regular file, setuid/setgid,
-world-writable, or under a world-writable non-sticky directory),
+world-writable, `group_writable`, `not_owned_by_trusted_user`, or under a world-writable non-sticky directory),
 `measurement_failed`, `capability_gate_failed`, `describe_failed`,
 `call_failed`, `confirmation_required`, `lock_unavailable`,
 `identity_changed_since_preview`, `identity_changed_during_approval`,
