@@ -1136,3 +1136,86 @@ fn rotate(args: &[String]) -> Outcome<()> {
         Err(other) => Err(fail("rotate_failed", other.to_string())),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ME: u32 = 501;
+
+    fn facts(uid: u32, gid: u32, mode: u32) -> Facts {
+        Facts { uid, gid, mode }
+    }
+
+    #[test]
+    fn own_and_root_files_are_trusted() {
+        assert_eq!(judge(&facts(ME, 20, 0o100755), false, ME), None);
+        assert_eq!(judge(&facts(0, 0, 0o100755), false, ME), None);
+        assert_eq!(judge(&facts(ME, 20, 0o040700), true, ME), None);
+    }
+
+    #[test]
+    fn another_owner_is_refused_even_when_not_writable() {
+        assert_eq!(
+            judge(&facts(502, 20, 0o100755), false, ME),
+            Some("not_owned_by_trusted_user")
+        );
+        assert_eq!(
+            judge(&facts(502, 0, 0o041777), true, ME),
+            Some("not_owned_by_trusted_user")
+        );
+    }
+
+    #[test]
+    fn setuid_setgid_and_world_writable_files_are_refused() {
+        assert_eq!(
+            judge(&facts(ME, 20, 0o104755), false, ME),
+            Some("setuid_or_setgid")
+        );
+        assert_eq!(
+            judge(&facts(ME, 20, 0o102755), false, ME),
+            Some("setuid_or_setgid")
+        );
+        assert_eq!(
+            judge(&facts(ME, 20, 0o100757), false, ME),
+            Some("world_writable")
+        );
+        // The sticky bit does not excuse a world-writable file.
+        assert_eq!(
+            judge(&facts(ME, 20, 0o101757), false, ME),
+            Some("world_writable")
+        );
+    }
+
+    #[test]
+    fn group_write_needs_a_root_only_group() {
+        assert_eq!(
+            judge(&facts(ME, 20, 0o100775), false, ME),
+            Some("group_writable")
+        );
+        assert_eq!(judge(&facts(ME, 0, 0o100775), false, ME), None);
+        let admin = judge(&facts(ME, 80, 0o100775), false, ME);
+        if cfg!(target_os = "macos") {
+            assert_eq!(admin, None);
+        } else {
+            assert_eq!(admin, Some("group_writable"));
+        }
+    }
+
+    #[test]
+    fn directories_follow_the_tmp_rule() {
+        // /tmp: root-owned, sticky, world-writable.
+        assert_eq!(judge(&facts(0, 0, 0o041777), true, ME), None);
+        assert_eq!(judge(&facts(ME, 20, 0o041777), true, ME), None);
+        assert_eq!(
+            judge(&facts(0, 0, 0o040777), true, ME),
+            Some("world_writable")
+        );
+        assert_eq!(
+            judge(&facts(ME, 20, 0o040775), true, ME),
+            Some("group_writable")
+        );
+        // A setgid directory is ordinary.
+        assert_eq!(judge(&facts(ME, 20, 0o042755), true, ME), None);
+    }
+}
