@@ -434,9 +434,14 @@ class Node:
 def classify_admit(rc, out, secs):
     text = out.strip()
     result = {"rc": rc, "secs": round(secs, 3), "stdout": text[:400], "kind": "admitted", "reason": None}
+    parsed = True
     try:
         obj = json.loads(text.splitlines()[-1]) if text else {}
+        if not isinstance(obj, dict):
+            parsed = False
+            obj = {}
     except ValueError:
+        parsed = False
         obj = {}
     if obj.get("decision") == "block":
         reason = obj.get("reason", "")
@@ -452,8 +457,11 @@ def classify_admit(rc, out, secs):
                 break
         else:
             result["kind"] = "blocked_other"
-    elif rc != 0 or not text:
+    elif rc != 0 or not text or not parsed:
         result["kind"] = "hook_error"
+    elif "preflight skipped" in text:
+        # the hook's own best-effort fallback (unreadable or unwired payload): not an admission decision
+        result["kind"] = "preflight_skipped"
     return result
 
 

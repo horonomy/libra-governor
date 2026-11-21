@@ -156,12 +156,15 @@ def s3_settle_charge_overrun(sc, binary):
         sc.check(all(replay) and (w.holds().get(rid_a), list(w.charges())) == before,
                  "replaying the settle and charge frames is a no-op at the authority (idempotent)",
                  replay=replay)
+        sent_before = (len(w.calls("settle")), len(w.calls("charge")))
         n.restart()
         w.drain(lambda: not ent(n).get("mirror_backlog") and not ent(n).get("unresolved_reserves"), 120)
+        sent_after = (len(w.calls("settle")), len(w.calls("charge")))
         sc.check(w.holds().get(rid_a, {}).get("final") == 700 and [c["amount"] for c in w.charges()] == [500]
-                 and ent(n).get("rejected_ops") == 0,
-                 "a daemon restart re-mirrors nothing twice: still one settle result, one charge, no rejected ops",
-                 rejected=ent(n).get("rejected_ops"))
+                 and ent(n).get("rejected_ops") == 0 and sent_after == sent_before,
+                 "a daemon restart re-mirrors nothing twice: no settle or charge is re-sent (the authority is "
+                 "idempotent, so call counts, not its state, prove it), one charge, no rejected ops",
+                 rejected=ent(n).get("rejected_ops"), sent_before=sent_before, sent_after=sent_after)
         sc.note("release mirror: Libra sends `release` only for a hold proved never started (in-doubt recovery); "
                 "no operator-surface path releases an acked hold, so it is proved in scenario S4. "
                 "seq amend needs a post-expiry settle, which needs the local TTL to elapse: NOT_RUN.")
@@ -278,7 +281,8 @@ def s5_lease_lapse(sc, binary):
                  "past the lease the authority lapses the hold into a provisional charge (counted once, not released)",
                  balance=bal)
         chk = n.check_tool("jrn-s5-a")
-        sc.check(not chk["denied"], "a mid-turn PreToolUse on the lapsed hold is still admitted", check=chk)
+        sc.check(chk["rc"] == 0 and not chk["denied"],
+                 "a mid-turn PreToolUse on the lapsed hold is still admitted (hook exits 0, no deny)", check=chk)
         n.stop_turn("jrn-s5-a")
         ok = w.drain(lambda: w.holds().get(rid1, {}).get("state") == "settled", 240)
         bal = w.balance()
@@ -360,7 +364,7 @@ def s6_fail_closed(sc, binary):
             r = n.admit("jrn-s6-c%d" % i)
             reserves = [c for c in w.calls()[mark:] if c["op"] == "reserve"]
             e = ent(n)
-            sc.check(r["kind"] == want_kind and len(reserves) == 1 and bool(e.get("breaker_open")) == want_breaker,
+            sc.check(r["kind"] == want_kind and len(reserves) == 1 and bool(e) and bool(e.get("breaker_open")) == want_breaker,
                      "%s: fails closed as %s (no local-only admit), one connector call, breaker_open=%s"
                      % (name, want_kind, want_breaker),
                      result=r["kind"], reserve_calls=len(reserves), breaker_open=e.get("breaker_open"),
@@ -375,7 +379,7 @@ def s6_fail_closed(sc, binary):
                          "%s: doctor and the statusline tell the truth (breaker finding, WARN)" % name,
                          doctor_breaker=doctor.get("enterprise_breaker"), statusline=line)
             blob = " ".join([r["stdout"], doctor_raw, line, json.dumps(n.status())])
-            if DEAD_END in blob or "\x1b" in blob:
+            if DEAD_END in blob or "\x1b" in blob or "\\u001b" in blob or "\\x1b" in blob:
                 leaked.append(name)
             w.fault("none")
             w.set_control({"mode": "none"})
@@ -497,7 +501,7 @@ def s8_upgrade_rollback_local_regression(sc, binary):
             r = n.admit("jrn-s8-cx-%d" % marker, codex=True, turn_id="t-%d" % marker)
             codex_modes.append({"marker": marker, "kind": r["kind"], "authority_calls": len(w.calls()) - before})
         n.write_codex_marker(False)
-        sc.check(all(m["authority_calls"] == 0 for m in codex_modes),
+        sc.check(all(m["authority_calls"] == 0 and m["kind"] == "admitted" for m in codex_modes),
                  "a Codex lane admit never contacts the authority (with and without the codex marker)",
                  codex=codex_modes)
         # rollback: stop, remove only the block, restart
