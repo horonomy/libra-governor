@@ -1,6 +1,6 @@
 # Enterprise shared budget: acceptance matrix (R11, HORO-2570)
 
-Living document. Subject: integration head `02b6613`
+Living document. Subject: integration head `e5ff5dd52daebc095946bf4dd4a7b064c9d58637` (tree `4fcc7b0e`)
 (`v0.0.5/HORO-2570/feat/enterprise_integration`: P3 to P9 plus the status and
 doctor alarm work). R11 in `docs/release-procedure-v0.0.5.md` is met only when
 every row is `PASS` at the final SHA; **a skipped or unrun check is not
@@ -23,7 +23,11 @@ private target dir and `SIGINT` reset.
 | Output | Head | Scope | Result |
 |---|---|---|---|
 | `ent-integ-3.out` | `02b6613` (integration) | whole workspace | fmt 0, clippy `-D warnings` 0, compile 0, tests 0: 180 targets (181 `test result` lines), 3514 passed, 0 failed, 40 ignored |
-| `p11-journey.results.json`, `p11-journey.out` | tree `3c3c330` = integration `02b6613` + journey harness (branch `v0.0.5/HORO-2570/test/enterprise_golden_journey`) | golden journey S1 to S8, one binary, sha256 `f2b97cd5ec63dbf0f64b2f9dbc3a859b3e47bf8e6f5248d34cd5537ad6f6a8a2` identical at start and end of every scenario | Scenarios 8 PASS, 0 FAIL, 93 recorded checks (the results file lists 93, not 103). The driver exited 1 because of a summary-writer bug (fixed in `4813ba9`); a clean-exit rerun is pending |
+| `ent-integ-5.out` | `e5ff5dd` (integration, tree `4fcc7b0efd5ea58598405f11bc58092606aadaab`) | whole workspace, private target | fmt 0, clippy `-D warnings` 0, compile 0, tests 0: 181 targets, 3526 passed, 0 failed, 40 ignored; both `pacing` source guards and `launch_run kill_dash_signal…` pass |
+| `ent-integ-4.out` | `3166ba5` | whole workspace | FAIL (2 targets): the `pacing` source guards matched P7's `Pacing` type name. Fixed by the rename `96b026f` (behavior unchanged); superseded by `ent-integ-5.out` |
+| `p11-journey-3.results.json`, `p11-journey-3.out` | tree `e5bc8d54` = integration `e5ff5dd` + journey harness, head `d271c9f` | golden journey S1 to S8, one binary, sha256 `93d043291b4f71d932d47201b4affd505ba61451b35960f33f48a9818fa18f6e` identical at start and end of every scenario | Scenarios 8 PASS, 0 FAIL, 93 recorded checks, driver exit 0 |
+| `p11-journey-2.results.json` | tree `45a00212` (`1c1316b`, before the `pacing` rename) | same journey | 8 PASS, 0 FAIL, exit 0; superseded by `p11-journey-3` |
+| `p11-journey.results.json`, `p11-journey.out` | tree `3c3c330` = integration `02b6613` + journey harness (branch `v0.0.5/HORO-2570/test/enterprise_golden_journey`) | golden journey S1 to S8, one binary, sha256 `f2b97cd5ec63dbf0f64b2f9dbc3a859b3e47bf8e6f5248d34cd5537ad6f6a8a2` identical at start and end of every scenario | Scenarios 8 PASS, 0 FAIL, 93 recorded checks (the results file lists 93, not 103). The driver exited 1 because of a summary-writer bug (fixed in `4813ba9`); a clean-exit rerun passed (`p11-journey-2`, `p11-journey-3`) |
 | `ent-integ-1.out` | `b340bec` | workspace | FAIL (fmt 1, clippy 101, compile 101: broken merged test file). Historical; repaired in `8a627ed`, superseded by `ent-integ-3.out` |
 | `p6-fix-verify.out`, `p6-fix-verify-2.out`, `p7-verify-2.out`, `p8-verify.out`, `p9-verify.out` | `3963a64`, `ee3fa7b`, `e8da120`, `881f864`, `f14f7f3` | per-slice branches (earlier heads) | each fmt 0, clippy 0, tests exit 0; superseded by the `02b6613` run |
 | `ENT-VERIFY-3-SUMMARY.md`, `ENT-341-DIAGNOSIS.md` | old P3/P4/P6 heads; #341 | baseline and diagnosis | Not pass candidates; kept as records |
@@ -51,22 +55,22 @@ running and are `NOT_VERIFIED` until recorded.
 
 | # | Owner requirement | Evidence pointer | Status |
 |---|---|---|---|
-| 1 | One USD 500 pool shared across installations; concurrent admission never exceeds it at the authority | `enterprise_admission::concurrent_installations_never_over_reserve_one_500_dollar_pool` ok in `ent-integ-3.out` at `02b6613`; journey S2 (two daemons, 64 concurrent admits) PASS | PASS (at `02b6613`; journey on tree `3c3c330`) |
-| 2 | Limit, spent, remaining, window, version, age, freshness in `shared-budget status`, JSON, statusline and `doctor`; none spawns the connector | `enterprise_status.rs`, `doctor_cmd::tests::*` and `shared_budget_view` tests in `ent-integ-3.out`; journey S6 | PASS (at `02b6613`; journey on `3c3c330`) |
-| 3 | Turn starts only after an authority grant; settle, charge, release reach the authority at least once, applied once | `enterprise_admission::{a_new_hold_is_granted_by_the_authority_and_journalled_acked, settled_and_released_holds_are_mirrored_exactly_once, a_post_hoc_charge_is_mirrored_once_under_its_own_id}` and `crates/ledger/tests/enterprise_ops.rs` in `ent-integ-3.out`; journey S3 | PASS (at `02b6613`; journey on `3c3c330`) |
-| 4a | Digest drift fails closed | `corporate_budget_cli::a_connector_change_after_approval_is_drift_and_fails_closed`, `enterprise_status::connector_drift_after_approval_fails_without_running_it`, `verify_fails_closed_on_drift_and_when_not_approved` in `ent-integ-3.out` | PASS (at `02b6613`) |
-| 4b | Connector upgrade and rollback with no Core rebuild | Journey S8 PASS with one binary, sha256 unchanged. The journey driver exited 1 (summary-writer bug); clean-exit rerun pending | PASS (scenario result at tree `3c3c330`); caveat: clean-exit rerun not yet done |
-| 5 | Unauthorized and wrong-pool rejection; modified connector is drift; loaders reject each other's files | `enterprise_admission::{a_response_for_the_wrong_pool_is_not_trusted, an_unapproved_registration_denies_config_invalid_without_a_connector_call}`, `crates/corporate-budget/tests/{binding,registration}.rs` in `ent-integ-3.out`; journey S6 | PASS (at `02b6613`; journey on `3c3c330`) |
-| 6 | Outage denies closed, opens the circuit, keeps an acked hold admitted, reconciler drains after recovery | `enterprise_admission::{an_unavailable_authority_fails_closed_and_the_circuit_denies_before_journalling, an_open_circuit_leaves_the_old_hold_in_service, check_admits_only_a_lane_the_authority_acknowledged}`, tick unit tests in `ent-integ-3.out`; journey S6 | PASS (at `02b6613`; journey on `3c3c330`) |
-| 7a | No double charge on retries, restart, in-doubt, lease lapse | `enterprise_admission::{a_lost_answer_is_recovered_by_get_then_release_exactly_once, a_crash_between_the_journal_and_the_connector_call_recovers_exactly_once, a_lease_that_elapses_in_a_running_daemon_expires_the_hold_never_releases_it, a_superseded_expiry_is_mirrored_as_a_local_expiry_settle_never_a_release}` in `ent-integ-3.out`; journey S4, S5 | PASS (at `02b6613`; journey on `3c3c330`) |
+| 1 | One USD 500 pool shared across installations; concurrent admission never exceeds it at the authority | `enterprise_admission::concurrent_installations_never_over_reserve_one_500_dollar_pool` ok in `ent-integ-5.out` at `e5ff5dd`; journey S2 (two daemons, 64 concurrent admits) PASS | PASS (at `e5ff5dd`; journey on tree `3c3c330`) |
+| 2 | Limit, spent, remaining, window, version, age, freshness in `shared-budget status`, JSON, statusline and `doctor`; none spawns the connector | `enterprise_status.rs`, `doctor_cmd::tests::*` and `shared_budget_view` tests in `ent-integ-5.out`; journey S6 | PASS (`e5ff5dd`; journey `p11-journey-3`) |
+| 3 | Turn starts only after an authority grant; settle, charge, release reach the authority at least once, applied once | `enterprise_admission::{a_new_hold_is_granted_by_the_authority_and_journalled_acked, settled_and_released_holds_are_mirrored_exactly_once, a_post_hoc_charge_is_mirrored_once_under_its_own_id}` and `crates/ledger/tests/enterprise_ops.rs` in `ent-integ-5.out`; journey S3 | PASS (`e5ff5dd`; journey `p11-journey-3`) |
+| 4a | Digest drift fails closed | `corporate_budget_cli::a_connector_change_after_approval_is_drift_and_fails_closed`, `enterprise_status::connector_drift_after_approval_fails_without_running_it`, `verify_fails_closed_on_drift_and_when_not_approved` in `ent-integ-5.out` | PASS (at `e5ff5dd`) |
+| 4b | Connector upgrade and rollback with no Core rebuild | Journey S8 PASS with one binary, sha256 unchanged, clean driver exit | PASS (`p11-journey-3`, tree `e5bc8d54`, exit 0; earlier `p11-journey-2` also exit 0) |
+| 5 | Unauthorized and wrong-pool rejection; modified connector is drift; loaders reject each other's files | `enterprise_admission::{a_response_for_the_wrong_pool_is_not_trusted, an_unapproved_registration_denies_config_invalid_without_a_connector_call}`, `crates/corporate-budget/tests/{binding,registration}.rs` in `ent-integ-5.out`; journey S6 | PASS (`e5ff5dd`; journey `p11-journey-3`) |
+| 6 | Outage denies closed, opens the circuit, keeps an acked hold admitted, reconciler drains after recovery | `enterprise_admission::{an_unavailable_authority_fails_closed_and_the_circuit_denies_before_journalling, an_open_circuit_leaves_the_old_hold_in_service, check_admits_only_a_lane_the_authority_acknowledged}`, tick unit tests in `ent-integ-5.out`; journey S6 | PASS (`e5ff5dd`; journey `p11-journey-3`) |
+| 7a | No double charge on retries, restart, in-doubt, lease lapse | `enterprise_admission::{a_lost_answer_is_recovered_by_get_then_release_exactly_once, a_crash_between_the_journal_and_the_connector_call_recovers_exactly_once, a_lease_that_elapses_in_a_running_daemon_expires_the_hold_never_releases_it, a_superseded_expiry_is_mirrored_as_a_local_expiry_settle_never_a_release}` in `ent-integ-5.out`; journey S4, S5 | PASS (`e5ff5dd`; journey `p11-journey-3`) |
 | 7b | Settle `seq` amend and a release mirror outside recovery | Ledger rules are unit-tested; the daemon never sends a second `seq`; the journey does not cover either | NOT_RUN end to end |
-| 8a | Codex stays on the local path with the block | `enterprise_admission::a_codex_lane_stays_local_and_never_reaches_the_authority` in `ent-integ-3.out`; journey S8 | PASS (at `02b6613`; journey on `3c3c330`) |
-| 8b | `doctor` raises an Error for the Codex marker plus `enterprise` | `doctor_cmd::tests::the_codex_marker_with_an_enterprise_block_is_an_error` ok in `ent-integ-3.out` (id `enterprise_codex_unsupported`) | PASS (at `02b6613`) |
-| 8c | `egress_static_guard` and `metered_pool_no_production_feed` unloosened | Both files are unchanged from the base (`42537c4`) and both ran green inside `ent-integ-3.out`. They were not extended for the connector | PASS (unloosened); extension NOT_RUN |
+| 8a | Codex stays on the local path with the block | `enterprise_admission::a_codex_lane_stays_local_and_never_reaches_the_authority` in `ent-integ-5.out`; journey S8 | PASS (`e5ff5dd`; journey `p11-journey-3`) |
+| 8b | `doctor` raises an Error for the Codex marker plus `enterprise` | `doctor_cmd::tests::the_codex_marker_with_an_enterprise_block_is_an_error` ok in `ent-integ-5.out` (id `enterprise_codex_unsupported`) | PASS (at `e5ff5dd`) |
+| 8c | `egress_static_guard` and `metered_pool_no_production_feed` unloosened | Both files are unchanged from the base (`42537c4`) and both ran green inside `ent-integ-5.out`. They were not extended for the connector | PASS (unloosened); extension NOT_RUN |
 | 8d | Local path byte-identical goldens (wire and ledger) with no block | Journey S8 shows the local path unaffected behaviourally only; no byte-identical goldens exist | NOT_RUN |
-| 9a | Integration run at the integration head | `ent-integ-3.out` at `02b6613` | PASS (local run, not hosted CI) |
+| 9a | Integration run at the integration head | `ent-integ-5.out` at `e5ff5dd` | PASS (local run, not hosted CI) |
 | 9b | Hosted CI | `HOSTED-CI-STATE-2026-11-21.md`: no run; Actions budget 0 | CI_UNAVAILABLE_EXTERNAL (not `CI_PASS`) |
-| 9c | Independent review of the final heads | Earlier heads passed; final-head reviews running | NOT_VERIFIED |
+| 9c | Independent review of the final heads | Independent reviews, blocking 0: P3 `06765d2`, P4 `1f02284`, P6 `330a1cc`, P7 `32be5f8`, P8 `b9b9cb6`, P9 `1d2d316`, and a delta review of the final-round commits (P7 `85a8774`/`96b026f`, P8 `c64a241`, P9 `2237877`) read at integration `e5ff5dd` (`REVIEW-DELTA-e5ff5dd.md`; 5 Low, tracked). No single review read the whole `e5ff5dd` diff | PASS (composed as stated) |
 
 ## HORO-2570 acceptance criteria 1 to 10 (E1)
 
@@ -78,7 +82,7 @@ running and are `NOT_VERIFIED` until recorded.
 | 4 | Settle, charge, release via durable journal, across restart and outage | 3, 7a | PASS (seq amend NOT_RUN, row 7b) |
 | 5 | In-doubt reserves resolved by `get` then `release` | 7a | PASS |
 | 6 | Two installations, one USD 500 pool, through the real CLI and daemon | 1 | PASS (journey S2) |
-| 7 | Upgrade and rollback on the same Core binary; drift fails closed | 4a, 4b | PASS; caveat on 4b (clean-exit rerun pending) |
+| 7 | Upgrade and rollback on the same Core binary; drift fails closed | 4a, 4b | PASS |
 | 8 | Status, JSON, statusline, doctor show the figures; none spawns the connector | 2 | PASS |
 | 9 | No block: Claude Code and Codex unchanged | 8a, 8d | Codex PASS; byte-identical goldens NOT_RUN |
 | 10 | Docs, sample and fake authority, walkthrough, egress inventory; release text uses only the label | below | see below |
@@ -88,7 +92,7 @@ running and are `NOT_VERIFIED` until recorded.
 | Item | Status |
 |---|---|
 | ADR-0027, contract, schemas | present on the base (merged, #340) |
-| Operator guide, this matrix, release notes | NOT_VERIFIED (written from the code at `02b6613`; independent review not recorded) |
+| Operator guide, this matrix, release notes | NOT_VERIFIED (operator guide re-checked against the code by reading at `e5ff5dd`; no independent review of the documents recorded) |
 | Runnable sample connector for operators | DEFERRED (#343 open, not in this tree; `crates/daemon/tests/fixtures/fake_authority.py` is test-only) |
 | `walkthrough.md`, `conformance.md` | NOT_RUN (not written) |
 | `docs/egress-inventory.md` row for the connector | NOT_RUN |
@@ -97,10 +101,10 @@ running and are `NOT_VERIFIED` until recorded.
 
 | Evidence | Status |
 |---|---|
-| Fail-closed table tests (outage, timeout, malformed, wrong pool, unauthorized, stale, unavailable, digest drift) | PASS: tests in `ent-integ-3.out` and journey S6 |
+| Fail-closed table tests (outage, timeout, malformed, wrong pool, unauthorized, stale, unavailable, digest drift) | PASS: tests in `ent-integ-5.out` and journey S6 |
 | Sample authority passes the contract conformance items | NOT_RUN |
-| Golden-journey log with its SHA | PASS for scenarios (`p11-journey.results.json`, tree `3c3c330`); clean-exit rerun pending |
-| Upgrade and rollback transcript with the unchanged binary sha256 | PASS (S8 records sha256 `f2b97cd5...6a8a2`); caveat as row 4b |
+| Golden-journey log with its SHA | PASS (`p11-journey-3.results.json`, tree `e5bc8d54`, exit 0) |
+| Upgrade and rollback transcript with the unchanged binary sha256 | PASS (S8 records sha256 `93d04329...f18f6e`) |
 | Admit p50 and p95 latency on the release Mac | NOT_RUN |
 | Release text uses only the label and carries the not-covered list | NOT_VERIFIED (draft: [release notes](../release-candidate-v0.0.5-enterprise-notes.md)) |
 

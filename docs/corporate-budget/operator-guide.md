@@ -6,13 +6,13 @@ format, retry rules, lease rules and failure table:
 [contract.md](contract.md) (this guide links to it and does not repeat it).
 Claim-by-claim status: [ACCEPTANCE-ENTERPRISE.md](../acceptance/ACCEPTANCE-ENTERPRISE.md).
 
-**Verification status.** This guide was checked against the code at `02b6613`
+**Verification status.** This guide was checked against the code at `e5ff5dd`
 (integration branch `v0.0.5/HORO-2570/feat/enterprise_integration`) by reading
-it. At `02b6613` the whole workspace passed fmt, clippy and tests
-(`ent-jobs/ent-integ-3.out`), and a golden journey of eight scenarios passed
-against one unchanged binary on a tree that contains that code
-(`ent-jobs/p11-journey.results.json`; its driver exited 1 on a summary-writer
-bug and a clean-exit rerun is pending). Hosted CI has not run
+it. At `e5ff5dd` the whole workspace passed fmt, clippy and tests (181 targets,
+3526 passed, 0 failed, 40 ignored; `ent-jobs/ent-integ-5.out`), and a golden
+journey of eight scenarios passed with a clean exit against one unchanged
+binary on the tree that contains that code
+(`ent-jobs/p11-journey-3.results.json`). Hosted CI has not run
 (`CI_UNAVAILABLE_EXTERNAL`). Details and exact heads:
 [acceptance matrix](../acceptance/ACCEPTANCE-ENTERPRISE.md).
 
@@ -290,7 +290,7 @@ world-writable, `group_writable`, `not_owned_by_trusted_user`, or under a world-
 
 `doctor` exits 1 if any finding is an Error. Enterprise findings appear only
 when the file carries the block (except `enterprise_mode_orphaned`). An id can
-appear once per check; the ids and severities below are those of `02b6613`.
+appear once per check; the ids and severities below are those of `e5ff5dd`.
 
 | Finding id | Severity | Meaning and fix |
 |---|---|---|
@@ -356,7 +356,7 @@ external file.
 
 Golden-journey scenario S8 ran upgrade and rollback against one `libra-governor`
 binary whose sha256 was identical at the start and end of every scenario
-(`p11-journey.results.json`).
+(`p11-journey-3.results.json`).
 
 Upgrading Libra itself: restart the daemon, then confirm
 `shared-budget status --json` contains an `enterprise` object; `doctor` warns
