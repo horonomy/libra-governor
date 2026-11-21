@@ -13,7 +13,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use corporate_budget::binding::BindingError;
@@ -45,9 +45,10 @@ const HELP: &str = "Usage:\n  \
     libra-governor corporate-budget rotate-installation-id\n\n\
     approve measures the connector, runs one describe, prints what it would bind and writes \
     the approval only with --yes and the fingerprint the preview printed. enable and disable clear the approval (the manifest digest \
-    covers `enabled`), so run approve again after enable. verify re-measures the approved identity \
+    covers `enabled`), so run approve again after enable. approve, verify and test refuse a connector that is not owned by root or you, or that is \
+    group- or world-writable (or under such a directory). verify re-measures the approved identity \
     and sends one describe (contract s2), nothing else. test sends one describe and one \
-    balance. Neither ever sends a reserve.";
+    balance. None of them ever sends a reserve.";
 
 const DISPLAY_CHARS: usize = 64;
 const ERROR_CHARS: usize = 240;
@@ -539,25 +540,27 @@ fn approve(args: &[String]) -> Outcome<()> {
     // The CLI measures; no digest ever arrives from a flag.
     let measured = identity::measure_identity(&registration)
         .map_err(|e| fail("measurement_failed", e.to_string()))?;
-    let fingerprint = measurement_fingerprint(id, &measured);
-    if yes {
-        match opts.values.get("expect").map(Vec::as_slice) {
-            Some([expected]) if *expected == fingerprint => {}
-            Some([_]) => {
-                return Err(fail(
-                    "identity_changed_since_preview",
-                    "the measurement differs from the preview; run approve again without --yes",
-                ));
-            }
-            _ => return Err(confirmation_required(&fingerprint)),
-        }
-    }
     let candidate = identity::approve(registration.clone(), measured.clone())
         .map_err(|e| fail("measurement_failed", e.to_string()))?;
     let installation = installation_id(&home, false)?;
     let described = Client::new(candidate.clone(), installation)
         .describe()
         .map_err(|e| describe_failure(&e))?;
+    // Everything the preview shows is bound: what a fresh describe says now
+    // must match what the operator saw, or `--yes` is refused.
+    let fingerprint = measurement_fingerprint(id, &measured, &candidate, &described);
+    if yes {
+        match opts.values.get("expect").map(Vec::as_slice) {
+            Some([expected]) if *expected == fingerprint => {}
+            Some([_]) => {
+                return Err(fail(
+                    "identity_changed_since_preview",
+                    "what is being approved differs from the preview; run approve again without --yes",
+                ));
+            }
+            _ => return Err(confirmation_required(&fingerprint)),
+        }
+    }
 
     println!("approving registration {id}");
     println!(
@@ -628,25 +631,55 @@ fn confirmation_required(fingerprint: &str) -> Fail {
     }
 }
 
-/// Identifies what a preview measured (registration id, the three approval
-/// digests and every runtime file digest), so `--yes` can be bound to it.
-fn measurement_fingerprint(id: &str, measured: &MeasuredIdentity) -> String {
+/// Identifies everything an approval preview shows and binds (registration
+/// id, the three approval digests, runtime-file digests, endpoint owner and
+/// consent, and the stable fields of the connector's describe answer: scope,
+/// authority, capabilities, accepted bases and max hold; never balances or
+/// timestamps), so `--yes` can be bound to exactly that.
+fn measurement_fingerprint(
+    id: &str,
+    measured: &MeasuredIdentity,
+    candidate: &Registration,
+    described: &Frame<DescribeResult>,
+) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(id.as_bytes());
-    for digest in [
-        &measured.executable_sha256,
-        &measured.manifest_sha256,
-        &measured.launch_tuple_sha256,
-    ] {
+    // Length-prefixed, so no two different field lists hash alike.
+    let mut put = |text: &str| {
+        hasher.update(text.len().to_string().as_bytes());
+        hasher.update(b":");
+        hasher.update(text.as_bytes());
         hasher.update(b"\n");
-        hasher.update(digest.as_bytes());
-    }
+    };
+    put(id);
+    put(&measured.executable_sha256);
+    put(&measured.manifest_sha256);
+    put(&measured.launch_tuple_sha256);
     for (path, digest) in &measured.runtime_file_digests {
-        hasher.update(b"\n");
-        hasher.update(path.as_bytes());
-        hasher.update(b"\n");
-        hasher.update(digest.as_bytes());
+        put(path);
+        put(digest);
     }
+    let approval = &candidate.approval;
+    put(&approval.endpoint_owner);
+    put(&approval.consent.consented_by);
+    put(&approval.consent.recorded_at_reference);
+    let envelope = &described.envelope;
+    put(envelope.authority_id.as_str());
+    put(&format!("{:?}", envelope.scope.kind));
+    put(envelope.scope.id.as_str());
+    put(&envelope.scope.display);
+    let capabilities = &described.result.capabilities;
+    put(&format!(
+        "{} {} {} {} {}",
+        capabilities.reserve,
+        capabilities.settle,
+        capabilities.release,
+        capabilities.charge,
+        capabilities.get
+    ));
+    for basis in &described.result.accepted_bases {
+        put(basis.as_str());
+    }
+    put(described.result.max_hold.as_str());
     let bytes: [u8; 32] = hasher.finalize().into();
     bytes[..16].iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -664,29 +697,65 @@ fn path_display(path: &str) -> String {
     }
 }
 
-fn world_writable_without_sticky(dir: &Path) -> bool {
-    fs::metadata(dir).is_ok_and(|m| {
-        let mode = m.permissions().mode();
-        mode & 0o002 != 0 && mode & 0o1000 == 0
-    })
+/// Owner, group and mode of one file or directory.
+struct Facts {
+    uid: u32,
+    gid: u32,
+    mode: u32,
 }
 
-/// Why `path` must not be run as a budget connector, if so: not a regular
-/// file, setuid/setgid, world-writable, or reachable through a world-writable
-/// non-sticky directory (resolved through symlinks, both the link's own
-/// directory and the target's). An unreadable path is left to measurement.
+impl Facts {
+    fn of(metadata: &fs::Metadata) -> Self {
+        Facts {
+            uid: metadata.uid(),
+            gid: metadata.gid(),
+            mode: metadata.mode(),
+        }
+    }
+}
+
+/// Root-only groups: gid 0, and macOS `admin` (80), whose members can
+/// already administer the machine.
+fn trusted_gid(gid: u32) -> bool {
+    gid == 0 || (cfg!(target_os = "macos") && gid == 80)
+}
+
+/// Why something on the connector's path cannot be trusted, in a fixed
+/// vocabulary. `me` is the current uid. A sticky world-writable directory
+/// (`/tmp`) is accepted because other users cannot replace our entries in it.
+fn judge(facts: &Facts, is_dir: bool, me: u32) -> Option<&'static str> {
+    let world_writable = facts.mode & 0o002 != 0;
+    if facts.uid != 0 && facts.uid != me {
+        return Some("not_owned_by_trusted_user");
+    }
+    if !is_dir && facts.mode & 0o6000 != 0 {
+        return Some("setuid_or_setgid");
+    }
+    if is_dir && world_writable && facts.mode & 0o1000 != 0 {
+        return None;
+    }
+    if world_writable {
+        return Some("world_writable");
+    }
+    if facts.mode & 0o020 != 0 && !trusted_gid(facts.gid) {
+        return Some("group_writable");
+    }
+    None
+}
+
+/// `<why>: <what>` for the first reason `path` must not be run as a budget
+/// connector: not a regular file, or the file or any directory above it
+/// (resolved through symlinks, both the link's own directory and the
+/// target's) fails [`judge`]. An unreadable path is left to measurement.
 fn untrusted_file(label: &str, path: &str) -> Option<String> {
+    let me = rustix::process::geteuid().as_raw();
     let shown = sanitize(path, 4_096);
     let target = fs::metadata(path).ok()?;
-    let mode = target.permissions().mode();
     if !target.is_file() {
-        return Some(format!("{label} is not a regular file: {shown}"));
+        return Some(format!("not_regular_file: {label} {shown}"));
     }
-    if mode & 0o6000 != 0 {
-        return Some(format!("{label} is setuid or setgid: {shown}"));
-    }
-    if mode & 0o002 != 0 {
-        return Some(format!("{label} is world-writable: {shown}"));
+    if let Some(why) = judge(&Facts::of(&target), false, me) {
+        return Some(format!("{why}: {label} {shown}"));
     }
     let canonical = fs::canonicalize(path).ok()?;
     let mut dirs: Vec<PathBuf> = canonical
@@ -700,14 +769,13 @@ fn untrusted_file(label: &str, path: &str) -> Option<String> {
     {
         dirs.extend(parent.ancestors().map(Path::to_path_buf));
     }
-    dirs.into_iter()
-        .find(|dir| world_writable_without_sticky(dir))
-        .map(|dir| {
-            format!(
-                "{label} is under a world-writable directory: {}",
-                sanitize(&dir.to_string_lossy(), 4_096)
-            )
-        })
+    dirs.into_iter().find_map(|dir| {
+        let why = judge(&Facts::of(&fs::metadata(&dir).ok()?), true, me)?;
+        Some(format!(
+            "{why}: directory {} of {label} {shown}",
+            sanitize(&dir.to_string_lossy(), 4_096)
+        ))
+    })
 }
 
 fn untrusted(registration: &Registration) -> Option<String> {
@@ -945,6 +1013,9 @@ fn verify(args: &[String]) -> Outcome<()> {
     let id = opts.id()?;
     let home = home()?;
     let (_, registration) = load_one(&home, id)?;
+    if let Some(why) = untrusted(&registration) {
+        return Err(fail("executable_untrusted", why));
+    }
     let mut client = Client::new(registration, installation_id(&home, false)?);
     let described = client.describe().map_err(|e| call_failure(&e))?;
     if opts.switches.contains("json") {
@@ -969,6 +1040,9 @@ fn probe(args: &[String]) -> Outcome<()> {
     let id = opts.id()?;
     let home = home()?;
     let (_, registration) = load_one(&home, id)?;
+    if let Some(why) = untrusted(&registration) {
+        return Err(fail("executable_untrusted", why));
+    }
     let mut client = Client::new(registration, installation_id(&home, false)?);
 
     let described = client.describe().map_err(|e| call_failure(&e))?;
@@ -1060,5 +1134,88 @@ fn rotate(args: &[String]) -> Outcome<()> {
             "no enterprise block is in force",
         )),
         Err(other) => Err(fail("rotate_failed", other.to_string())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ME: u32 = 501;
+
+    fn facts(uid: u32, gid: u32, mode: u32) -> Facts {
+        Facts { uid, gid, mode }
+    }
+
+    #[test]
+    fn own_and_root_files_are_trusted() {
+        assert_eq!(judge(&facts(ME, 20, 0o100755), false, ME), None);
+        assert_eq!(judge(&facts(0, 0, 0o100755), false, ME), None);
+        assert_eq!(judge(&facts(ME, 20, 0o040700), true, ME), None);
+    }
+
+    #[test]
+    fn another_owner_is_refused_even_when_not_writable() {
+        assert_eq!(
+            judge(&facts(502, 20, 0o100755), false, ME),
+            Some("not_owned_by_trusted_user")
+        );
+        assert_eq!(
+            judge(&facts(502, 0, 0o041777), true, ME),
+            Some("not_owned_by_trusted_user")
+        );
+    }
+
+    #[test]
+    fn setuid_setgid_and_world_writable_files_are_refused() {
+        assert_eq!(
+            judge(&facts(ME, 20, 0o104755), false, ME),
+            Some("setuid_or_setgid")
+        );
+        assert_eq!(
+            judge(&facts(ME, 20, 0o102755), false, ME),
+            Some("setuid_or_setgid")
+        );
+        assert_eq!(
+            judge(&facts(ME, 20, 0o100757), false, ME),
+            Some("world_writable")
+        );
+        // The sticky bit does not excuse a world-writable file.
+        assert_eq!(
+            judge(&facts(ME, 20, 0o101757), false, ME),
+            Some("world_writable")
+        );
+    }
+
+    #[test]
+    fn group_write_needs_a_root_only_group() {
+        assert_eq!(
+            judge(&facts(ME, 20, 0o100775), false, ME),
+            Some("group_writable")
+        );
+        assert_eq!(judge(&facts(ME, 0, 0o100775), false, ME), None);
+        let admin = judge(&facts(ME, 80, 0o100775), false, ME);
+        if cfg!(target_os = "macos") {
+            assert_eq!(admin, None);
+        } else {
+            assert_eq!(admin, Some("group_writable"));
+        }
+    }
+
+    #[test]
+    fn directories_follow_the_tmp_rule() {
+        // /tmp: root-owned, sticky, world-writable.
+        assert_eq!(judge(&facts(0, 0, 0o041777), true, ME), None);
+        assert_eq!(judge(&facts(ME, 20, 0o041777), true, ME), None);
+        assert_eq!(
+            judge(&facts(0, 0, 0o040777), true, ME),
+            Some("world_writable")
+        );
+        assert_eq!(
+            judge(&facts(ME, 20, 0o040775), true, ME),
+            Some("group_writable")
+        );
+        // A setgid directory is ordinary.
+        assert_eq!(judge(&facts(ME, 20, 0o042755), true, ME), None);
     }
 }

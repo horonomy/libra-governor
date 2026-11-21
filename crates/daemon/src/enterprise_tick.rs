@@ -122,7 +122,7 @@ fn run(
     shutdown: &Receiver<()>,
 ) {
     let mut delay = tick.interval;
-    let mut stalls = 0u32;
+    let mut backoff = TickBackoff::default();
     loop {
         if !matches!(
             shutdown.recv_timeout(jittered(delay)),
@@ -131,18 +131,25 @@ fn run(
             return;
         }
         if !block_in_force(rt) {
-            stalls = 0;
+            backoff = TickBackoff::default();
             delay = tick.interval;
             continue;
         }
         let answer = request_pass(socket, &tick);
-        let stall = match &answer {
-            Ok(Answer::Report(report)) => stalled(report),
-            Ok(Answer::NotConfigured | Answer::Busy) => false,
-            Err(_) => true,
+        let observed = match &answer {
+            Ok(Answer::Report(report)) if stalled(report) => Observed::Stall,
+            Ok(Answer::Report(_) | Answer::NotConfigured) => Observed::Progress,
+            Ok(Answer::Busy | Answer::Unconnected) => Observed::Busy,
+            Err(_) => Observed::Stall,
         };
-        stalls = if stall { stalls.saturating_add(1) } else { 0 };
-        delay = next_delay(&tick, stalls);
+        let unresponsive = backoff.observe(observed);
+        delay = backoff.delay(&tick);
+        if let Some(passes) = unresponsive {
+            log::append_line(
+                log_path,
+                &format!("enterprise reconcile tick: daemon unresponsive for {passes} passes"),
+            );
+        }
         match answer {
             Ok(Answer::Report(report)) if report.calls > 0 || report.paused.is_some() => {
                 log::append_line(
@@ -154,14 +161,64 @@ fn run(
                 );
             }
             // The daemon is still serving something else, or this pass: not a
-            // fault of the authority, so no backoff.
+            // fault of the authority, so no backoff until it keeps happening.
             Ok(Answer::Busy) => log::append_line(
                 log_path,
                 "enterprise reconcile tick: no answer yet, the daemon is busy",
             ),
+            Ok(Answer::Unconnected) => log::append_line(
+                log_path,
+                "enterprise reconcile tick: no connection yet, the accept queue is full",
+            ),
             Err(e) => log::append_line(log_path, &format!("enterprise reconcile tick failed: {e}")),
             Ok(_) => {}
         }
+    }
+}
+
+/// What one pass told the tick about the daemon and the authority.
+#[derive(Clone, Copy)]
+enum Observed {
+    Progress,
+    Stall,
+    Busy,
+}
+
+/// Consecutive unanswered passes after which the tick starts backing off.
+const BUSY_LIMIT: u32 = 3;
+
+/// The tick's backoff state. An unanswered pass is not the authority's fault,
+/// so a few leave the cadence alone; a daemon that stays unresponsive is
+/// backed off from like any stall, and any real answer resets it.
+#[derive(Default)]
+struct TickBackoff {
+    stalls: u32,
+    busy: u32,
+}
+
+impl TickBackoff {
+    /// Records one pass. `Some(n)` when the daemon has now been unresponsive
+    /// for `n >= BUSY_LIMIT` passes in a row (the caller logs it).
+    fn observe(&mut self, observed: Observed) -> Option<u32> {
+        match observed {
+            Observed::Progress => *self = Self::default(),
+            Observed::Stall => {
+                self.busy = 0;
+                self.stalls = self.stalls.saturating_add(1);
+            }
+            Observed::Busy => {
+                self.busy = self.busy.saturating_add(1);
+                if self.busy >= BUSY_LIMIT {
+                    self.stalls = self.stalls.saturating_add(1);
+                    return Some(self.busy);
+                }
+            }
+        }
+        None
+    }
+
+    fn delay(&self, config: &TickConfig) -> Duration {
+        next_delay(config, self.stalls)
     }
 }
 
@@ -170,10 +227,40 @@ enum Answer {
     NotConfigured,
     /// No answer within the timeout while the daemon was still working.
     Busy,
+    /// No connection within [`CONNECT_TIMEOUT`]: the accept queue is full.
+    Unconnected,
+}
+
+/// Longest the tick waits for the daemon to accept its connection.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Runs `connect` on a helper thread and waits at most `deadline` for it:
+/// `std` has no connect timeout, and a full accept queue would otherwise
+/// block the tick silently. On expiry the helper finishes (or stays blocked)
+/// on its own and its stream is dropped; `Ok(None)` is returned.
+fn connect_bounded(
+    connect: impl FnOnce() -> std::io::Result<UnixStream> + Send + 'static,
+    deadline: Duration,
+) -> std::io::Result<Option<UnixStream>> {
+    let (tx, rx) = channel();
+    let _detached = std::thread::Builder::new()
+        .name("libra-enterprise-tick-connect".to_string())
+        .spawn(move || {
+            let _ = tx.send(connect());
+        })?;
+    match rx.recv_timeout(deadline) {
+        Ok(connected) => connected.map(Some),
+        Err(_) => Ok(None),
+    }
 }
 
 fn request_pass(socket: &Path, tick: &TickConfig) -> Result<Answer, String> {
-    let stream = UnixStream::connect(socket).map_err(|e| e.to_string())?;
+    let path = socket.to_path_buf();
+    let Some(stream) = connect_bounded(move || UnixStream::connect(path), CONNECT_TIMEOUT)
+        .map_err(|e| e.to_string())?
+    else {
+        return Ok(Answer::Unconnected);
+    };
     let timeout = tick.answer_timeout();
     stream
         .set_read_timeout(Some(timeout))
@@ -222,6 +309,70 @@ mod tests {
         let secs = |stalls| next_delay(&config, stalls).as_secs();
         assert_eq!((secs(0), secs(1), secs(2), secs(3)), (60, 120, 240, 480));
         assert_eq!((secs(4), secs(40), secs(u32::MAX)), (900, 900, 900));
+    }
+
+    #[test]
+    fn a_connect_that_blocks_past_its_deadline_is_reported_as_none() {
+        let (release, blocked) = channel::<()>();
+        let stuck = connect_bounded(
+            move || {
+                let _ = blocked.recv();
+                UnixStream::pair().map(|(a, _)| a)
+            },
+            Duration::from_millis(50),
+        );
+        assert!(matches!(stuck, Ok(None)));
+        drop(release);
+
+        let prompt = connect_bounded(
+            || UnixStream::pair().map(|(a, _)| a),
+            Duration::from_secs(5),
+        );
+        assert!(matches!(prompt, Ok(Some(_))));
+        let refused = connect_bounded(
+            || Err(std::io::Error::from(std::io::ErrorKind::ConnectionRefused)),
+            Duration::from_secs(5),
+        );
+        assert!(refused.is_err());
+    }
+
+    #[test]
+    fn a_few_unanswered_passes_keep_the_cadence_then_back_off_until_an_answer() {
+        let config = TickConfig::bounded(Duration::from_secs(60), Duration::from_secs(900));
+        let secs = |p: &TickBackoff| p.delay(&config).as_secs();
+        let mut backoff = TickBackoff::default();
+        assert_eq!(backoff.observe(Observed::Busy), None);
+        assert_eq!(backoff.observe(Observed::Busy), None);
+        assert_eq!(secs(&backoff), 60, "two unanswered passes do not back off");
+
+        assert_eq!(backoff.observe(Observed::Busy), Some(3));
+        assert_eq!(secs(&backoff), 120);
+        assert_eq!(backoff.observe(Observed::Busy), Some(4));
+        assert_eq!(secs(&backoff), 240);
+
+        assert_eq!(backoff.observe(Observed::Progress), None);
+        assert_eq!(secs(&backoff), 60);
+        assert_eq!(backoff.observe(Observed::Busy), None, "the count restarted");
+    }
+
+    #[test]
+    fn a_real_stall_resets_the_unanswered_count_and_backs_off_on_its_own() {
+        let config = TickConfig::bounded(Duration::from_secs(60), Duration::from_secs(900));
+        let mut backoff = TickBackoff::default();
+        backoff.observe(Observed::Busy);
+        backoff.observe(Observed::Busy);
+        assert_eq!(backoff.observe(Observed::Stall), None);
+        assert_eq!(backoff.delay(&config).as_secs(), 120);
+        assert_eq!(
+            backoff.observe(Observed::Busy),
+            None,
+            "busy count was reset"
+        );
+        assert_eq!(
+            backoff.delay(&config).as_secs(),
+            120,
+            "a lone busy keeps it"
+        );
     }
 
     #[test]

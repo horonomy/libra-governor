@@ -5,7 +5,7 @@
 
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -700,6 +700,76 @@ fn approve_yes_is_bound_to_the_previewed_measurement() {
 }
 
 #[test]
+fn approve_yes_is_refused_when_the_described_scope_changes() {
+    let rig = Rig::new();
+    assert_eq!(rig.register().code, 0);
+    let fingerprint = rig.fingerprint();
+
+    rig.frame("describe", &describe_frame("Another team", true));
+    let out = rig
+        .sandbox
+        .run(&["approve", REG, "--yes", "--expect", &fingerprint]);
+    assert_eq!(out.code, 1);
+    assert!(
+        out.stderr
+            .contains("error: identity_changed_since_preview:"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(
+        rig.sandbox.json(&["show", REG, "--json"])["state"],
+        "unapproved"
+    );
+
+    // Unchanged again: the same fingerprint is accepted.
+    rig.frame("describe", &describe_frame("Engineering", true));
+    let out = rig
+        .sandbox
+        .run(&["approve", REG, "--yes", "--expect", &fingerprint]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+}
+
+#[test]
+fn approve_yes_is_refused_when_the_endpoint_owner_changes() {
+    let rig = Rig::new();
+    assert_eq!(rig.register().code, 0);
+    let fingerprint = rig.fingerprint();
+
+    let file = rig.sandbox.registration_file();
+    let mut doc: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    doc["approval"]["endpoint_owner"] = json!("Someone Else");
+    fs::write(&file, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+
+    let out = rig
+        .sandbox
+        .run(&["approve", REG, "--yes", "--expect", &fingerprint]);
+    assert_eq!(out.code, 1);
+    assert!(
+        out.stderr
+            .contains("error: identity_changed_since_preview:"),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
+fn verify_and_test_refuse_an_untrusted_connector() {
+    let rig = Rig::new();
+    rig.approved();
+    fs::set_permissions(&rig.script, fs::Permissions::from_mode(0o757)).unwrap();
+    for command in ["verify", "test"] {
+        let out = rig.sandbox.run(&[command, REG]);
+        assert_eq!(out.code, 1, "{command}");
+        assert!(
+            out.stderr
+                .contains("executable_untrusted: world_writable: executable"),
+            "{command}: {}",
+            out.stderr
+        );
+    }
+}
+
+#[test]
 fn a_connector_change_while_approving_is_refused() {
     let rig = Rig::new();
     assert_eq!(rig.register().code, 0);
@@ -767,7 +837,7 @@ fn approve_refuses_untrusted_connector_files() {
     assert_eq!(out.code, 1);
     assert!(
         out.stderr
-            .contains("executable_untrusted: executable is world-writable"),
+            .contains("executable_untrusted: world_writable: executable"),
         "{}",
         out.stderr
     );
@@ -780,7 +850,22 @@ fn approve_refuses_untrusted_connector_files() {
     fs::set_permissions(&rig.script, fs::Permissions::from_mode(0o4755)).unwrap();
     let out = rig.sandbox.run(&["approve", REG]);
     assert_eq!(out.code, 1);
-    assert!(out.stderr.contains("setuid or setgid"), "{}", out.stderr);
+    assert!(out.stderr.contains("setuid_or_setgid"), "{}", out.stderr);
+
+    // Group-writable by a group that is not root-only (skipped when the
+    // files already belong to such a group, e.g. under root).
+    fs::set_permissions(&rig.script, fs::Permissions::from_mode(0o775)).unwrap();
+    let gid = fs::metadata(&rig.script).unwrap().gid();
+    if gid != 0 && gid != 80 {
+        let out = rig.sandbox.run(&["approve", REG]);
+        assert_eq!(out.code, 1);
+        assert!(
+            out.stderr
+                .contains("executable_untrusted: group_writable: executable"),
+            "{}",
+            out.stderr
+        );
+    }
 
     fs::set_permissions(&rig.script, fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(rig.sandbox.run(&["approve", REG]).code, 3);
@@ -803,7 +888,7 @@ fn approve_refuses_a_world_writable_directory_but_allows_a_sticky_one() {
     let out = rig.sandbox.run(&["approve", REG]);
     assert_eq!(out.code, 1);
     assert!(
-        out.stderr.contains("under a world-writable directory"),
+        out.stderr.contains("world_writable: directory"),
         "{}",
         out.stderr
     );
