@@ -408,7 +408,10 @@ pub struct EnterpriseStatus {
     pub mirror_backlog_unjournalled: u64,
     pub rejected_ops: u64,
     /// Rejected ops by their stored error-code class (`conflict`,
-    /// `request_fenced`, ...); never connector text.
+    /// `request_fenced`, ...); never connector text. Rejections made locally
+    /// before the authority was asked carry their own classes
+    /// (`circuit_open`, `registration_invalid`, `approval_drift`,
+    /// `request_invalid`), so `conflict` is always an authority answer.
     #[serde(default)]
     pub rejected_by_code: BTreeMap<String, u64>,
     /// In-doubt reserves by the code of their last failed attempt.
