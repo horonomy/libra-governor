@@ -505,6 +505,25 @@ fn age_text(secs: u64) -> String {
     }
 }
 
+/// The one reserve denial that is a passing condition (contract section 5):
+/// the pool was low, the request reserved nothing, nothing is owed, and a
+/// top-up clears the cause. It is still counted and listed, but it does not
+/// raise a WARN or a doctor finding (a rejected op is final and never ages
+/// out, so a momentary shortfall would otherwise warn for good). Every other
+/// denial stays an alarm because it is a standing condition the operator
+/// must act on: `pool_closed`, `amount_too_large` (the turn hold exceeds the
+/// authority's cap) and `not_authorized` (wrong credential or scope).
+const PLAIN_DENIAL_CODES: [&str; 1] = ["insufficient"];
+
+/// True only when there are rejected ops and every one of them carries a
+/// plain denial code. An empty code map (an unknown cause) is never plain.
+pub(crate) fn rejected_are_plain_denials(counts: &std::collections::BTreeMap<String, u64>) -> bool {
+    !counts.is_empty()
+        && counts
+            .keys()
+            .all(|c| PLAIN_DENIAL_CODES.contains(&c.as_str()))
+}
+
 /// `budget company $450.25 left (42s)`, with ` (stale 12m)`, a breaker or
 /// backlog note and ` WARN` when the figure cannot be trusted as current.
 /// Fixed fields only: nothing the connector sent is echoed.
@@ -517,7 +536,7 @@ fn enterprise_segment(e: &EnterpriseStatus) -> String {
     }
     let mut warn = e.breaker_open
         || e.freshness != "fresh"
-        || e.rejected_ops > 0
+        || (e.rejected_ops > 0 && !rejected_are_plain_denials(&e.rejected_by_code))
         || e.unsynced_conflict > 0
         || e.lease_lapsed_holds > 0;
     let figure = match (&e.balance, e.freshness.as_str()) {
@@ -1710,6 +1729,34 @@ mod tests {
             segment(|e| e.lease_lapsed_holds = 1),
             "budget company $450.25 left (42s) WARN"
         );
+        // A low-pool denial reserved nothing and a top-up clears it: counted, not a warning.
+        assert_eq!(
+            segment(|e| {
+                e.rejected_ops = 2;
+                e.rejected_by_code.insert("insufficient".into(), 2);
+            }),
+            "budget company $450.25 left (42s)"
+        );
+        // Standing denials, anything else rejected, or an unknown cause still warn.
+        for codes in [
+            vec![("insufficient", 1), ("not_authorized", 1)],
+            vec![("insufficient", 1), ("conflict", 1)],
+            vec![("pool_closed", 1)],
+            vec![("amount_too_large", 1)],
+            vec![("conflict", 1)],
+            vec![],
+        ] {
+            assert_eq!(
+                segment(|e| {
+                    e.rejected_ops = 1;
+                    for (c, n) in &codes {
+                        e.rejected_by_code.insert((*c).into(), *n);
+                    }
+                }),
+                "budget company $450.25 left (42s) WARN",
+                "{codes:?}"
+            );
+        }
         assert_eq!(
             segment(|e| e.connector_state = "unusable".into()),
             "budget company: registration unusable WARN"
