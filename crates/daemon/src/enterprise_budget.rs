@@ -1367,6 +1367,11 @@ pub fn rotate_installation_id(
     let active = active_mut(&mut guard);
     ensure_mode(active, ledger, now)?;
     let id = active.installation_id.clone();
+    // Rotation runs with the daemon down, so nothing else recovers a reserve a
+    // crash left `pending` (journalled, answer unknown). Recover it exactly as
+    // start-up does, so the drain below resolves it with `get` then `release`
+    // instead of leaving a hold at the authority under an id nobody will use.
+    ledger.recover_pending_enterprise_ops(now).map_err(op_err)?;
     // A live hold booked under this id would settle under it, and a rotated
     // daemon would never find it again: refuse until none is active.
     for op in ledger
@@ -1426,9 +1431,17 @@ pub fn rotate_installation_id(
             "an expired hold is not yet settled or superseded",
         ));
     }
-    ledger
+    // Turning the mode off makes the ledger's final charge tag. Anything it
+    // tags now was booked after the drain above and would be owed under the
+    // old id, never mirrored once the id changes: refuse and leave the id.
+    let late = ledger
         .set_enterprise_mode(&id, false, now)
         .map_err(op_err)?;
+    if late > 0 {
+        return Err(RotateError::Undrained(
+            "a charge was booked after the drain; run the rotation again",
+        ));
+    }
     let fresh = Uuid::new_v4().to_string();
     let home = state_dir(rt)
         .map(|d| d.join(HOME_DIR_NAME))

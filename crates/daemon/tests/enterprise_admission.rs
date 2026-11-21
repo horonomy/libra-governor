@@ -969,6 +969,72 @@ fn removing_the_block_switches_the_ledger_mode_off_at_the_next_start() {
 }
 
 #[test]
+fn rotation_recovers_a_reserve_left_pending_by_a_crash_instead_of_orphaning_it() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    let seed = allowed(node.admit("s0", Some("p0")));
+    let old = node.installation_id();
+
+    // A crash between the journal and the connector call leaves the reserve
+    // `pending`; rotation runs with the daemon down, so only rotation can
+    // recover it.
+    let now = node.rt.now();
+    let request_id = format!("{old}:{}", uuid::Uuid::new_v4());
+    let pool = PoolId(seed.pool_id);
+    let principal = PrincipalId(LOCAL_BUDGET_OWNER.to_string());
+    let outcome = node
+        .ledger
+        .reserve_shared_with_enterprise_op(
+            MeteredReserveRequest {
+                base: SharedPoolReserveRequest {
+                    pool_id: &pool,
+                    principal_id: &principal,
+                    session_id: "crashy",
+                    amount: 1_000,
+                    unit: &QuotaUnit::UsdCents,
+                    idempotency_key: "k-rotate-crash",
+                    now,
+                    ttl_secs: 3_600,
+                    attribution: ExecutorAttribution::main_executor(Some(ChargeSource::TurnHold)),
+                },
+                session_cap: None,
+                capacity_source: CapacitySource::LocalConfigured { cap: 100_000 },
+            },
+            None,
+            &old,
+            &request_id,
+        )
+        .unwrap();
+    let EnterpriseReserveOutcome::Granted { op, .. } = outcome else {
+        panic!("expected a journalled grant");
+    };
+    assert_eq!(op.state, EnterpriseOpState::Pending);
+    // The seed hold is still active under the old id, so settle it first: the
+    // rotation refusal for an active hold is covered by its own test.
+    node.ledger
+        .settle_shared(seed.id, Some(300), node.rt.now())
+        .unwrap();
+
+    let fresh = enterprise_budget::rotate_installation_id(&mut node.ledger, &node.rt).unwrap();
+    assert_ne!(fresh, old);
+    // The pending reserve was resolved with a lookup (the authority never saw
+    // it, which fences the id), not left under the old installation id.
+    let op = node.ledger.enterprise_op(&request_id).unwrap().unwrap();
+    assert_eq!(op.state, EnterpriseOpState::Resolved);
+    assert_eq!(rig.calls("get"), 1);
+    assert!(rig.state()["fenced"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|id| id == request_id.as_str()));
+    assert!(node
+        .ledger
+        .enterprise_reserve_ops_in_state(&old, EnterpriseOpState::Pending)
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
 fn rotation_refuses_while_a_hold_is_active_under_the_old_id() {
     let rig = Rig::new();
     let mut node = Node::new(&rig, 100_000, 1_000);
