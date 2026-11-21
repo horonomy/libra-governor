@@ -12,7 +12,7 @@ it. At `e5ff5dd` the whole workspace passed fmt, clippy and tests (181 targets,
 3526 passed, 0 failed, 40 ignored; `ent-jobs/ent-integ-5.out`), and a golden
 journey of eight scenarios passed with a clean exit against one unchanged
 binary on the tree that contains that code
-(`ent-jobs/p11-journey-3.results.json`). Hosted CI has not run
+(`ent-jobs/p11-journey-4.results.json`). Hosted CI has not run
 (`CI_UNAVAILABLE_EXTERNAL`). Details and exact heads:
 [acceptance matrix](../acceptance/ACCEPTANCE-ENTERPRISE.md).
 
@@ -359,7 +359,7 @@ external file.
 
 Golden-journey scenario S8 ran upgrade and rollback against one `libra-governor`
 binary whose sha256 was identical at the start and end of every scenario
-(`p11-journey-3.results.json`).
+(`p11-journey-4.results.json`).
 
 Upgrading Libra itself: restart the daemon, then confirm
 `shared-budget status --json` contains an `enterprise` object; `doctor` warns

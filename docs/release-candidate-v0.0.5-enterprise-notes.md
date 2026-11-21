@@ -83,7 +83,7 @@ Nothing below may be claimed beyond this list.
   concurrent admission, settle and charge once, crash recovery, lease lapse,
   fail-closed faults, block removal and rotation, upgrade and rollback. All
   scenarios passed (93 recorded checks) and the driver exited 0, on the tree
-  that contains `e5ff5dd`.
+  that contains `e5ff5dd` plus the hardened harness.
 - Not covered by the journey: settle `seq` amend and a release mirror outside
   recovery.
 - Not run: hosted CI, byte-identical no-`enterprise` goldens, Admit latency,
