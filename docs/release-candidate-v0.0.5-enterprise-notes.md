@@ -6,7 +6,7 @@ publishing is a separate founder decision. Paste into
 `docs/release-procedure-v0.0.5.md` is met at the final SHA and each sentence is
 re-checked against the evidence in
 [`ACCEPTANCE-ENTERPRISE.md`](acceptance/ACCEPTANCE-ENTERPRISE.md). At the time
-of writing the feature is implemented on the integration branch (`e5ff5dd`),
+of writing the feature is implemented on the integration branch (`905df2c`),
 the whole workspace passed locally at that head, an eight-scenario journey
 passed against one unchanged binary, and hosted CI has not run
 (`CI_UNAVAILABLE_EXTERNAL`: the org Actions budget is exhausted).
@@ -76,20 +76,24 @@ See the [operator guide](corporate-budget/operator-guide.md).
 
 Nothing below may be claimed beyond this list.
 
-- Whole workspace at `e5ff5dd`: fmt, clippy `-D warnings`, compile and tests
+- Whole workspace at `905df2c`: fmt, clippy `-D warnings`, compile and tests
   all exit 0 (181 targets, 3526 passed, 0 failed, 40 ignored), local run.
 - Golden journey, eight scenarios, two daemons and one fictional USD 500
   pool, against a loopback fake authority and one binary (sha256 unchanged):
   concurrent admission, settle and charge once, crash recovery, lease lapse,
   fail-closed faults, block removal and rotation, upgrade and rollback. All
   scenarios passed (93 recorded checks) and the driver exited 0, on the tree
-  that contains `e5ff5dd` plus the hardened harness.
+  that contains `905df2c` plus the hardened harness.
 - Not covered by the journey: settle `seq` amend and a release mirror outside
   recovery.
 - Not run: hosted CI, byte-identical no-`enterprise` goldens, Admit latency,
-  any real authority. Independent review covered the slice heads and a delta
-  review of the final-round commits, not one read of the whole `e5ff5dd` diff;
-  five Low findings from that delta review are tracked in the pull request.
+  any real authority. Independent review covered the slice heads, a delta
+  review of the final-round commits, a whole-diff review of the integration
+  pull request at `e5ff5dd` and a review of the two later status/doctor
+  commits at `905df2c`; the whole-diff review did not read every line (it
+  skipped the 31 CLI test bodies, most of `corporate_budget_cmd.rs` and most of
+  `ledger/enterprise_ops.rs`). The Low findings are tracked in the pull
+  request.
 
 Related: [operator guide](corporate-budget/operator-guide.md),
 [contract](corporate-budget/contract.md),

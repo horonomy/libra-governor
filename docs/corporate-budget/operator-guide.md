@@ -6,13 +6,13 @@ format, retry rules, lease rules and failure table:
 [contract.md](contract.md) (this guide links to it and does not repeat it).
 Claim-by-claim status: [ACCEPTANCE-ENTERPRISE.md](../acceptance/ACCEPTANCE-ENTERPRISE.md).
 
-**Verification status.** This guide was checked against the code at `e5ff5dd`
+**Verification status.** This guide was checked against the code at `905df2c`
 (integration branch `v0.0.5/HORO-2570/feat/enterprise_integration`) by reading
-it. At `e5ff5dd` the whole workspace passed fmt, clippy and tests (181 targets,
-3526 passed, 0 failed, 40 ignored; `ent-jobs/ent-integ-5.out`), and a golden
+it. At `905df2c` the whole workspace passed fmt, clippy and tests (181 targets,
+3526 passed, 0 failed, 40 ignored; `ent-jobs/ent-integ-8.out`), and a golden
 journey of eight scenarios passed with a clean exit against one unchanged
 binary on the tree that contains that code
-(`ent-jobs/p11-journey-4.results.json`). Hosted CI has not run
+(`ent-jobs/p11-journey-6.results.json`). Hosted CI has not run
 (`CI_UNAVAILABLE_EXTERNAL`). Details and exact heads:
 [acceptance matrix](../acceptance/ACCEPTANCE-ENTERPRISE.md).
 
@@ -226,7 +226,7 @@ Statusline segment (legacy statusline, see [statusline.md](../statusline.md)):
 | `budget company: registration unusable WARN` | Registration missing, disabled, unapproved or unreadable |
 | ` · breaker open` | Circuit breaker open; ` WARN` appended |
 | ` · backlog N` | Mirror ops plus in-doubt reserves owed to the authority |
-| ` WARN` also | A rejected op, a backlog item older than 15 minutes or one not yet journalled, an unsynced conflict, lapsed leases, an open breaker, or freshness other than `fresh` |
+| ` WARN` also | A rejected op other than a low-pool (`insufficient`) denial, a backlog item older than 15 minutes or one not yet journalled, an unsynced conflict, lapsed leases, an open breaker, or freshness other than `fresh` |
 
 ### 3.6 Rotate the installation id
 
@@ -293,7 +293,7 @@ world-writable, `group_writable`, `not_owned_by_trusted_user`, or under a world-
 
 `doctor` exits 1 if any finding is an Error. Enterprise findings appear only
 when the file carries the block (except `enterprise_mode_orphaned`). An id can
-appear once per check; the ids and severities below are those of `e5ff5dd`.
+appear once per check; the ids and severities below are those of `905df2c`.
 
 | Finding id | Severity | Meaning and fix |
 |---|---|---|
@@ -305,7 +305,7 @@ appear once per check; the ids and severities below are those of `e5ff5dd`.
 | `enterprise_breaker` | Error when open | Open after N consecutive failures: new prompts are denied `authority_unavailable`. Fix the connector/endpoint; one probe is allowed after the backoff |
 | `enterprise_balance` | Warn | Cached balance older than `max_staleness_secs`, or none cached since start (normal before the first admission) |
 | `enterprise_backlog` | Warn | Journalled op older than 15 minutes, any not yet journalled (age unknown), or an in-doubt reserve: the reconciler retries; check the connector and breaker |
-| `enterprise_rejected` | Error / Warn | Op(s) refused for good by the authority, listed by code with the `unsynced_conflict` count; they are never retried and the pool does not reflect them. Error when a code is `conflict`, `wrong_pool`, `request_fenced`, `unauthenticated`, `invalid` or `incompatible`; otherwise Warn. Review with the authority's operator |
+| `enterprise_rejected` | Error / Warn | Op(s) refused for good by the authority, listed by code with the `unsynced_conflict` count; they are never retried and the pool does not reflect them. Error when a code is `conflict`, `wrong_pool`, `request_fenced`, `unauthenticated`, `invalid` or `incompatible`; Ok when every code is `insufficient` (the pool was short, nothing was reserved or owed, a top-up clears it; still counted and listed); otherwise Warn (including `pool_closed`, `amount_too_large`, `not_authorized`). Review with the authority's operator |
 | `enterprise_authority_error` | Error | Appears only when an in-doubt reserve last failed with one of those same six codes: recovery (`get`, then `release`) stalls and an orphan grant stays a provisional charge. Fix the connector or its credential |
 | `enterprise_lease_lapsed` | Warn | `lease_lapsed_holds` > 0: the authority counts the full hold provisionally until a settle replaces it; a daemon restart also counts every lease as elapsed. No action unless it persists |
 | `enterprise_codex_unsupported` | Error | The Codex marker file and the `enterprise` block are both present. Codex lanes stay ungated by the authority; remove the marker or the block |
@@ -359,7 +359,7 @@ external file.
 
 Golden-journey scenario S8 ran upgrade and rollback against one `libra-governor`
 binary whose sha256 was identical at the start and end of every scenario
-(`p11-journey-4.results.json`).
+(`p11-journey-6.results.json`).
 
 Upgrading Libra itself: restart the daemon, then confirm
 `shared-budget status --json` contains an `enterprise` object; `doctor` warns
