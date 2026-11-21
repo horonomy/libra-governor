@@ -489,6 +489,131 @@ fn a_response_for_the_wrong_pool_is_not_trusted() {
     assert_eq!(node.ops_in(EnterpriseOpState::Acked), 0);
 }
 
+/// Contract section 5, denial rows: the prompt is denied `authority_denied`,
+/// the reserve is journalled `rejected` (final), nothing is held and the
+/// circuit stays closed (the next prompt reaches the connector again).
+#[test]
+fn section_5_denials_reject_finally_hold_nothing_and_keep_the_circuit_closed() {
+    for code in [
+        "not_authorized",
+        "pool_closed",
+        "amount_too_large",
+        "request_fenced",
+    ] {
+        let rig = Rig::new();
+        let mut node = Node::new(&rig, 100_000, 1_000);
+        rig.set_mode(&format!("deny:{code}"));
+        let (reason, detail) = denied(node.admit("s1", Some("p1")));
+        assert_eq!(reason, SharedBudgetDenyReason::AuthorityDenied, "{code}");
+        assert!(
+            detail.as_deref().is_some_and(|d| d.contains(code)),
+            "{code}: {detail:?}"
+        );
+        assert_eq!(node.ops_in(EnterpriseOpState::Rejected), 1, "{code}");
+        for other in [
+            EnterpriseOpState::Pending,
+            EnterpriseOpState::InDoubt,
+            EnterpriseOpState::Acked,
+        ] {
+            assert_eq!(node.ops_in(other), 0, "{code}: {other:?}");
+        }
+        assert_eq!(rig.held(), 0, "{code}: nothing is held");
+        let (reason, _) = denied(node.admit("s2", Some("p2")));
+        assert_eq!(reason, SharedBudgetDenyReason::AuthorityDenied, "{code}");
+        assert_eq!(
+            rig.calls("reserve"),
+            2,
+            "{code}: the circuit stays closed, the second prompt reached the connector"
+        );
+    }
+}
+
+/// Contract section 5, error rows: the deny reason, the journal state and
+/// whether the circuit opens (an open circuit denies the next prompt before
+/// any connector call and before journalling).
+#[test]
+fn section_5_error_codes_deny_journal_and_trip_the_circuit_as_tabled() {
+    let cases = [
+        (
+            "unauthenticated",
+            SharedBudgetDenyReason::AuthorityUnavailable,
+            EnterpriseOpState::InDoubt,
+            true,
+        ),
+        (
+            "not_authorized",
+            SharedBudgetDenyReason::AuthorityDenied,
+            EnterpriseOpState::Rejected,
+            false,
+        ),
+        (
+            "conflict",
+            SharedBudgetDenyReason::AuthorityUnavailable,
+            EnterpriseOpState::InDoubt,
+            false,
+        ),
+        (
+            "invalid",
+            SharedBudgetDenyReason::AuthorityUnavailable,
+            EnterpriseOpState::InDoubt,
+            true,
+        ),
+        (
+            "incompatible",
+            SharedBudgetDenyReason::ConfigInvalid,
+            EnterpriseOpState::InDoubt,
+            true,
+        ),
+    ];
+    for (code, want_reason, want_state, opens) in cases {
+        let rig = Rig::new();
+        let mut node = Node::new(&rig, 100_000, 1_000);
+        rig.set_mode(&format!("error:{code}:never"));
+        let (reason, _) = denied(node.admit("s1", Some("p1")));
+        assert_eq!(reason, want_reason, "{code}");
+        assert_eq!(node.ops_in(want_state), 1, "{code}: {want_state:?}");
+        assert_eq!(node.ops_in(EnterpriseOpState::Acked), 0, "{code}");
+        let (reason, _) = denied(node.admit("s2", Some("p2")));
+        assert_ne!(reason, SharedBudgetDenyReason::CapExhausted, "{code}");
+        assert_eq!(
+            rig.calls("reserve"),
+            if opens { 1 } else { 2 },
+            "{code}: circuit {}",
+            if opens { "opens" } else { "stays closed" }
+        );
+    }
+}
+
+/// Contract section 5, partial grant: a hold smaller than asked is not
+/// trusted. The prompt is denied, the reserve is in doubt and recovery
+/// (get, then release) frees the hold the authority applied.
+#[test]
+fn a_partial_grant_is_not_trusted_and_is_recovered_by_get_then_release() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    rig.set_mode("partial_grant");
+    let (reason, _) = denied(node.admit("s1", Some("p1")));
+    assert_eq!(reason, SharedBudgetDenyReason::AuthorityUnavailable);
+    assert_eq!(node.ops_in(EnterpriseOpState::InDoubt), 1);
+    assert_eq!(node.ops_in(EnterpriseOpState::Acked), 0);
+    assert_eq!(rig.held(), 999, "the authority applied the smaller hold");
+
+    // The circuit opened: the next prompt is denied before any connector call.
+    let (reason, _) = denied(node.admit("s2", Some("p2")));
+    assert_eq!(reason, SharedBudgetDenyReason::AuthorityUnavailable);
+    assert_eq!(rig.calls("reserve"), 1);
+
+    rig.set_mode("ok");
+    node.restart();
+    assert!(node.startup().is_empty());
+    assert_eq!(rig.held(), 0);
+    assert_eq!(node.ops_in(EnterpriseOpState::Resolved), 1);
+    assert_eq!(
+        (rig.calls("reserve"), rig.calls("get"), rig.calls("release")),
+        (1, 1, 1)
+    );
+}
+
 #[test]
 fn a_lost_answer_is_recovered_by_get_then_release_exactly_once() {
     let rig = Rig::new();

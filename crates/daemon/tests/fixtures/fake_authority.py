@@ -110,6 +110,11 @@ def handle(request, state, mode, control):
     rid = request.get("request_id")
     state["calls"][op] = state["calls"].get(op, 0) + 1
     state["log"].append([op, rid])
+    if mode.startswith("error:"):
+        # error:<code>:<retry>, e.g. error:conflict:never (contract section 5).
+        _, code, retry = mode.split(":")
+        save(state)
+        return error(code, retry)
     if mode == "unavailable":
         save(state)
         return error("unavailable")
@@ -122,6 +127,35 @@ def handle(request, state, mode, control):
             save(state)
             sys.exit(1)
         amount = int(request["amount"])
+        if mode.startswith("deny:"):
+            # deny:<code>: a denial the authority answers, nothing held.
+            save(state)
+            return reply(
+                state, mode, op, rid, {"decision": "denied", "code": mode.split(":", 1)[1]}
+            )
+        if mode == "partial_grant":
+            # Applies a hold smaller than asked and says so: Libra must not trust it.
+            state["version"] += 1
+            holds[rid] = {
+                "state": "granted",
+                "amount": amount - 1,
+                "n": state["version"],
+                "seq": 0,
+                "final": 0,
+            }
+            save(state)
+            return reply(
+                state,
+                mode,
+                op,
+                rid,
+                {
+                    "decision": "granted",
+                    "hold_ref": "hold-" + str(state["version"]),
+                    "amount": str(amount - 1),
+                    "lease_expires_at": "2026-11-16T14:00:00Z",
+                },
+            )
         if rid in state["fenced"]:
             result = {"decision": "denied", "code": "request_fenced"}
         elif rid in holds:
