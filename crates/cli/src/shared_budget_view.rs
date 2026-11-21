@@ -505,13 +505,15 @@ fn age_text(secs: u64) -> String {
     }
 }
 
-/// Reserve denials the authority answers in ordinary operation (contract
-/// section 5): the request reserved nothing, so nothing is owed and nothing
-/// needs the operator. They are still counted and listed, but they do not
-/// raise a WARN or a doctor finding (a pool that was briefly low would
-/// otherwise warn for good, since a rejected op is final and never ages out).
-/// `not_authorized` stays out: it means the credential or scope is wrong.
-const PLAIN_DENIAL_CODES: [&str; 3] = ["insufficient", "pool_closed", "amount_too_large"];
+/// The one reserve denial that is a passing condition (contract section 5):
+/// the pool was low, the request reserved nothing, nothing is owed, and a
+/// top-up clears the cause. It is still counted and listed, but it does not
+/// raise a WARN or a doctor finding (a rejected op is final and never ages
+/// out, so a momentary shortfall would otherwise warn for good). Every other
+/// denial stays an alarm because it is a standing condition the operator
+/// must act on: `pool_closed`, `amount_too_large` (the turn hold exceeds the
+/// authority's cap) and `not_authorized` (wrong credential or scope).
+const PLAIN_DENIAL_CODES: [&str; 1] = ["insufficient"];
 
 /// True only when there are rejected ops and every one of them carries a
 /// plain denial code. An empty code map (an unknown cause) is never plain.
@@ -1727,18 +1729,20 @@ mod tests {
             segment(|e| e.lease_lapsed_holds = 1),
             "budget company $450.25 left (42s) WARN"
         );
-        // A plain reserve denial reserved nothing: counted, but not a warning.
+        // A low-pool denial reserved nothing and a top-up clears it: counted, not a warning.
         assert_eq!(
             segment(|e| {
                 e.rejected_ops = 2;
-                e.rejected_by_code.insert("insufficient".into(), 1);
-                e.rejected_by_code.insert("pool_closed".into(), 1);
+                e.rejected_by_code.insert("insufficient".into(), 2);
             }),
             "budget company $450.25 left (42s)"
         );
-        // Anything else rejected, or an unknown cause, still warns.
+        // Standing denials, anything else rejected, or an unknown cause still warn.
         for codes in [
             vec![("insufficient", 1), ("not_authorized", 1)],
+            vec![("insufficient", 1), ("conflict", 1)],
+            vec![("pool_closed", 1)],
+            vec![("amount_too_large", 1)],
             vec![("conflict", 1)],
             vec![],
         ] {

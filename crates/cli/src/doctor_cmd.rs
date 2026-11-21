@@ -478,8 +478,8 @@ fn enterprise_runtime_findings(e: &libra_governor_protocol::EnterpriseStatus) ->
                 id: "enterprise_rejected",
                 severity: Severity::Ok,
                 message: format!(
-                "{} reserve request(s) were denied by the authority in ordinary operation ({}); \
-                 nothing was reserved, so nothing is owed",
+                "{} reserve request(s) were denied because the pool was short ({}); nothing was \
+                 reserved, so nothing is owed and a top-up clears the cause",
                 e.rejected_ops,
                 classes(&e.rejected_by_code)
             ),
@@ -2584,16 +2584,37 @@ mod tests {
             find(&findings, "enterprise_rejected").severity,
             Severity::Warn
         );
-        // Plain reserve denials reserved nothing: listed, but not a finding.
-        for code in ["insufficient", "pool_closed", "amount_too_large"] {
+        // A low-pool denial reserved nothing and a top-up clears it: listed, not a finding.
+        let findings = runtime_findings(|e| {
+            e.rejected_ops = 1;
+            e.rejected_by_code.insert("insufficient".into(), 1);
+        });
+        let f = find(&findings, "enterprise_rejected");
+        assert_eq!(f.severity, Severity::Ok);
+        assert!(f.message.contains("insufficient=1"), "{}", f.message);
+        // Standing denials stay a Warn: the operator has to act on them.
+        for code in ["pool_closed", "amount_too_large", "not_authorized"] {
             let findings = runtime_findings(|e| {
                 e.rejected_ops = 1;
                 e.rejected_by_code.insert(code.into(), 1);
             });
-            let f = find(&findings, "enterprise_rejected");
-            assert_eq!(f.severity, Severity::Ok, "{code}");
-            assert!(f.message.contains(&format!("{code}=1")), "{}", f.message);
+            assert_eq!(
+                find(&findings, "enterprise_rejected").severity,
+                Severity::Warn,
+                "{code}"
+            );
         }
+        // A plain code mixed with an alarming one is still the alarm.
+        let findings = runtime_findings(|e| {
+            e.rejected_ops = 2;
+            e.rejected_by_code.insert("insufficient".into(), 1);
+            e.rejected_by_code.insert("conflict".into(), 1);
+            e.unsynced_conflict = 1;
+        });
+        assert_eq!(
+            find(&findings, "enterprise_rejected").severity,
+            Severity::Error
+        );
         // One non-plain code among them keeps the Warn.
         let findings = runtime_findings(|e| {
             e.rejected_ops = 2;
