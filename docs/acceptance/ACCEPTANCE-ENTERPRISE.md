@@ -75,7 +75,7 @@ record, NOT_VERIFIED for the rest; no single review read the whole integration d
 | 8d | Local path byte-identical goldens (wire and ledger) with no block | Journey S8 shows the local path unaffected behaviourally only; no byte-identical goldens exist | NOT_RUN |
 | 9a | Integration run at the integration head | `ent-integ-8.out` at `905df2c` | PASS (local run, not hosted CI) |
 | 9b | Hosted CI | `HOSTED-CI-STATE-2026-11-21.md`: no run; Actions budget 0 | CI_UNAVAILABLE_EXTERNAL (not `CI_PASS`) |
-| 9c | Independent review of the final heads | Reviews, none Critical/High: P3 `06765d2`, P4 `1f02284`, P6 `330a1cc` (markers on #344, #345, #346); a delta review of the final-round commits (`REVIEW-DELTA-e5ff5dd.md`); a whole-diff review of #347 at `e5ff5dd`; a review of the two later status/doctor commits `d60e8d3`, `c0e43c0` at `905df2c`; the harness (#348) at `d271c9f` and its hardening at `dd5af2e`; the documents (#349) at `fada707`. Its stated read coverage did not include the bodies of the 31 CLI tests, most of `corporate_budget_cmd.rs` (only `rotate` and the trust tests) or `ledger/enterprise_ops.rs` (only the rejected-ops query) | PASS for the reviews listed. NOT_VERIFIED: a full-line read of those three areas, and the P7, P8 and P9 slice-review reports (cited in the marker on #347, not stored as files) |
+| 9c | Independent review of the final heads | Reviews, none Critical/High: P3 `06765d2`, P4 `1f02284`, P6 `330a1cc` (markers on #344, #345, #346); a delta review of the final-round commits (`REVIEW-DELTA-e5ff5dd.md`); a whole-diff review of #347 at `e5ff5dd`; a review of the two later status/doctor commits `d60e8d3`, `c0e43c0` at `905df2c`; the harness (#348) at `d271c9f` and its hardening at `dd5af2e`; the documents (#349) at `fada707`. The #347 whole-diff review's stated read coverage did not include the bodies of the 31 CLI tests, most of `corporate_budget_cmd.rs` (only `rotate` and the trust tests) or `ledger/enterprise_ops.rs` (only the rejected-ops query) | PASS for the reviews listed. NOT_VERIFIED: a full-line read of those three areas, and the P7, P8 and P9 slice-review reports (cited in the marker on #347, not stored as files) |
 
 ## HORO-2570 acceptance criteria 1 to 10 (E1)
 
@@ -97,7 +97,7 @@ record, NOT_VERIFIED for the rest; no single review read the whole integration d
 | Item | Status |
 |---|---|
 | ADR-0027, contract, schemas | present on the base (merged, #340) |
-| Operator guide, this matrix, release notes | NOT_VERIFIED (operator guide re-checked against the code by reading at `905df2c`; no independent review of the documents recorded) |
+| Operator guide, this matrix, release notes | NOT_VERIFIED (operator guide re-checked against the code by reading at `905df2c`; the documents were independently reviewed at `fada707` (text of `e5ff5dd`) and the later edits at `1be7630` (see row 9c); no review of any later head is recorded) |
 | Runnable sample connector for operators | DEFERRED (#343 open, not in this tree; `crates/daemon/tests/fixtures/fake_authority.py` is test-only) |
 | `walkthrough.md`, `conformance.md` | NOT_RUN (not written) |
 | `docs/egress-inventory.md` row for the connector | NOT_RUN |
