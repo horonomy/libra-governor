@@ -584,6 +584,53 @@ fn section_5_error_codes_deny_journal_and_trip_the_circuit_as_tabled() {
     }
 }
 
+/// Contract section 5 and R11(a): a connector that is slow, crashes, speaks
+/// garbage, adds output after the frame, overruns the response cap or echoes
+/// another request is never trusted. Every row denies `authority_unavailable`,
+/// leaves the reserve `in_doubt` (never `acked`) and opens the circuit.
+#[test]
+fn transport_and_framing_faults_deny_journal_in_doubt_and_trip_the_circuit() {
+    for mode in [
+        "garbage",
+        "trailing",
+        "oversize",
+        "echo_mismatch",
+        "crash_before_apply",
+        "slow",
+    ] {
+        let rig = Rig::new();
+        let mut node = Node::new(&rig, 100_000, 1_000);
+        if mode == "slow" {
+            // Longer than the 1.5 s deadline the rig registers.
+            rig.set_control(serde_json::json!({"mode": "ok", "delay_ms": 4000}));
+        } else {
+            rig.set_mode(mode);
+        }
+        let (reason, _) = denied(node.admit("s1", Some("p1")));
+        assert_eq!(
+            reason,
+            SharedBudgetDenyReason::AuthorityUnavailable,
+            "{mode}"
+        );
+        assert_eq!(node.ops_in(EnterpriseOpState::InDoubt), 1, "{mode}");
+        assert_eq!(node.ops_in(EnterpriseOpState::Acked), 0, "{mode}");
+        let (reason, detail) = denied(node.admit("s2", Some("p2")));
+        assert_eq!(
+            reason,
+            SharedBudgetDenyReason::AuthorityUnavailable,
+            "{mode}"
+        );
+        assert_eq!(detail.as_deref(), Some("circuit_open"), "{mode}");
+        // A slow connector is killed before it records the call.
+        let reached = u64::from(mode != "slow");
+        assert_eq!(
+            rig.calls("reserve"),
+            reached,
+            "{mode}: the open circuit spawns nothing"
+        );
+    }
+}
+
 /// Contract section 5, partial grant: a hold smaller than asked is not
 /// trusted. The prompt is denied, the reserve is in doubt and recovery
 /// (get, then release) frees the hold the authority applied.
