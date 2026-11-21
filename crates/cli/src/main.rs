@@ -321,8 +321,9 @@ fn main() {
         // (`tests/write_lock_cross_process.rs`). Not part of the public
         // CLI surface — deliberately absent from USAGE/--help. Acquires
         // the real cross-process lock on `<config-path>`'s sidecar via
-        // `write_lock::acquire`, prints exactly one line ("LOCKED" on
-        // success, "LOCK_FAILED: <message>" on failure) and flushes
+        // `write_lock::acquire`, prints exactly one stdout line ("LOCKED" on
+        // success, "LOCK_FAILED: <message>" on failure; one diagnostic
+        // `LOCK_WAIT_US=<n>` line goes to stderr) and flushes
         // stdout immediately so a parent test process can synchronize on
         // it without sleeping, then holds the lock for `<hold-ms>`
         // milliseconds (releasing it on exit, or immediately on
