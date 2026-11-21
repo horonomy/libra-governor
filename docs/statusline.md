@@ -197,8 +197,8 @@ of the authority's last answer, or `(stale 12m)` once it is older than the
 registration's `max_staleness_secs`. ` · breaker open` and ` · backlog N`
 (settlements, releases, charges and in-doubt reserves still owed to the
 authority) are appended when they apply, and ` WARN` marks a stale or missing
-answer, an open breaker, a rejected op (including an `unsynced_conflict`), a
-`lease_lapsed` hold, a backlog older than 15 minutes, or any backlog item not yet
+answer, an open breaker, a rejected op other than a low-pool (`insufficient`)
+denial (including an `unsynced_conflict`), a `lease_lapsed` hold, a backlog older than 15 minutes, or any backlog item not yet
 journalled (its age is unknown). With
 no answer cached it reads `budget company: unavailable WARN`; with an unusable
 registration, `budget company: registration unusable WARN`. The segment is at
