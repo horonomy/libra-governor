@@ -6,7 +6,7 @@ publishing is a separate founder decision. Paste into
 `docs/release-procedure-v0.0.5.md` is met at the final SHA and each sentence is
 re-checked against the evidence in
 [`ACCEPTANCE-ENTERPRISE.md`](acceptance/ACCEPTANCE-ENTERPRISE.md). At the time
-of writing the feature is implemented on the integration branch (`905df2c`),
+of writing the feature is implemented on the integration branch (`ffbf88a`),
 the whole workspace passed locally at that head, an eight-scenario journey
 passed against one unchanged binary, and hosted CI has not run
 (`CI_UNAVAILABLE_EXTERNAL`: the org Actions budget is exhausted).
@@ -76,24 +76,27 @@ See the [operator guide](corporate-budget/operator-guide.md).
 
 Nothing below may be claimed beyond this list.
 
-- Whole workspace at `905df2c`: fmt, clippy `-D warnings`, compile and tests
-  all exit 0 (181 targets, 3526 passed, 0 failed, 40 ignored), local run.
+- Whole workspace at `ffbf88a`: fmt, clippy `-D warnings`, compile and tests
+  all exit 0 (181 targets, 3530 passed, 0 failed, 40 ignored), local run.
 - Golden journey, eight scenarios, two daemons and one fictional USD 500
   pool, against a loopback fake authority and one binary (sha256 unchanged):
   concurrent admission, settle and charge once, crash recovery, lease lapse,
   fail-closed faults, block removal and rotation, upgrade and rollback. All
   scenarios passed (93 recorded checks) and the driver exited 0, on the tree
-  that contains `905df2c` plus the hardened harness.
+  that contains `ffbf88a` plus the hardened harness.
 - Not covered by the journey: settle `seq` amend and a release mirror outside
   recovery.
 - Not run: hosted CI, byte-identical no-`enterprise` goldens, Admit latency,
   any real authority. Independent review covered the slice heads, a delta
   review of the final-round commits, a whole-diff review of the integration
-  pull request at `e5ff5dd` and a review of the two later status/doctor
-  commits at `905df2c`; the whole-diff review did not read every line (it
-  skipped the 31 CLI test bodies, most of `corporate_budget_cmd.rs` and most of
-  `ledger/enterprise_ops.rs`). The Low findings are tracked in the pull
-  request.
+  pull request at `e5ff5dd`, a review of the two later status/doctor
+  commits, three full-area reviews of the ledger operations, the corporate
+  budget command and the enterprise tests, and a review of the fixes those
+  raised. Open, recorded in the pull request and the acceptance matrix: the
+  directory-permission check is not repeated at the daemon's spawn, a cloned
+  state directory must rotate its installation id and the drain runs under the
+  shared id first, and several contract fail-closed codes have no end-to-end
+  test.
 
 Related: [operator guide](corporate-budget/operator-guide.md),
 [contract](corporate-budget/contract.md),

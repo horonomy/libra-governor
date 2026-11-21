@@ -6,13 +6,13 @@ format, retry rules, lease rules and failure table:
 [contract.md](contract.md) (this guide links to it and does not repeat it).
 Claim-by-claim status: [ACCEPTANCE-ENTERPRISE.md](../acceptance/ACCEPTANCE-ENTERPRISE.md).
 
-**Verification status.** This guide was checked against the code at `905df2c`
+**Verification status.** This guide was checked against the code at `ffbf88a`
 (integration branch `v0.0.5/HORO-2570/feat/enterprise_integration`) by reading
-it. At `905df2c` the whole workspace passed fmt, clippy and tests (181 targets,
-3526 passed, 0 failed, 40 ignored; `ent-jobs/ent-integ-8.out`), and a golden
+it. At `ffbf88a` the whole workspace passed fmt, clippy and tests (181 targets,
+3530 passed, 0 failed, 40 ignored; `ent-jobs/ent-integ-10.out`), and a golden
 journey of eight scenarios passed with a clean exit against one unchanged
 binary on the tree that contains that code
-(`ent-jobs/p11-journey-6.results.json`). Hosted CI has not run
+(`ent-jobs/p11-journey-8.results.json`). Hosted CI has not run
 (`CI_UNAVAILABLE_EXTERNAL`). Details and exact heads:
 [acceptance matrix](../acceptance/ACCEPTANCE-ENTERPRISE.md).
 
@@ -112,7 +112,13 @@ executable or a runtime file is not a regular file, is setuid/setgid,
 world-writable, group-writable (`group_writable`; only group 0, and `admin` on
 macOS, are trusted), not owned by root or you (`not_owned_by_trusted_user`), or
 sits under a world-writable non-sticky directory. `verify` and `test` run the
-same trust check before they start the connector.
+same trust check before they start the connector. The path is resolved one
+component at a time (up to 40 symlinks, a loop is refused as
+`too_many_symlinks`) and every directory entered, and every directory that holds
+a symlink passed through, is judged. This check runs in the CLI only: the
+daemon re-measures the connector's digests before every spawn but does not
+repeat the directory-mode check, so keep the connector's directories writable
+by you alone.
 
 Check the result without running the connector: `corporate-budget show <id>`
 reports `identity: ok` or `drift: ...` and `trust: ok` or `untrusted: ...`.
@@ -239,14 +245,18 @@ libra-governor corporate-budget rotate-installation-id
 libra-governor daemon run
 ```
 
-It first drains everything owed under the old id (recovers in-doubt reserves,
-mirrors settle/release/charge), then switches the ledger's enterprise mode off
+It first recovers any reserve a crash left `pending` (as the daemon does at
+start), then drains everything owed under the old id (recovers in-doubt
+reserves, mirrors settle/release/charge), then switches the ledger's enterprise mode off
 for the old id and writes the new UUID atomically. It leaves the id unchanged and
 fails with: `rotate_refused_daemon_running`, `rotate_refused_not_enterprise`
 (no valid `enterprise` block), `ledger_missing`, `rotate_refused_undrained`
 (detail: an active hold still booked under the id; authority unreachable or
 backing off; too many passes; or an expired hold not yet settled or
-superseded), or `rotate_failed`. Wait for active turns to end and retry.
+superseded; or a charge was booked after the drain), or `rotate_failed`. Wait for
+active turns to end and retry. On a cloned state directory the drain sends the
+owed ops under the id the clone still shares with the original, so stop and
+drain the original first; `register` itself does not change the id.
 
 ### 3.7 Disable, and removing the block
 
@@ -293,7 +303,7 @@ world-writable, `group_writable`, `not_owned_by_trusted_user`, or under a world-
 
 `doctor` exits 1 if any finding is an Error. Enterprise findings appear only
 when the file carries the block (except `enterprise_mode_orphaned`). An id can
-appear once per check; the ids and severities below are those of `905df2c`.
+appear once per check; the ids and severities below are those of `ffbf88a`.
 
 | Finding id | Severity | Meaning and fix |
 |---|---|---|
@@ -359,7 +369,7 @@ external file.
 
 Golden-journey scenario S8 ran upgrade and rollback against one `libra-governor`
 binary whose sha256 was identical at the start and end of every scenario
-(`p11-journey-6.results.json`).
+(`p11-journey-8.results.json`).
 
 Upgrading Libra itself: restart the daemon, then confirm
 `shared-budget status --json` contains an `enterprise` object; `doctor` warns
