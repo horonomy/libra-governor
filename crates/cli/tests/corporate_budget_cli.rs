@@ -441,6 +441,7 @@ fn a_connector_change_after_approval_is_drift_and_fails_closed() {
         .open(&rig.script)
         .unwrap();
     script.write_all(b"\n# tampered\n").unwrap();
+    let spawned = rig.requests().len();
 
     let shown = rig.sandbox.json(&["show", REG, "--json"]);
     assert!(
@@ -453,6 +454,11 @@ fn a_connector_change_after_approval_is_drift_and_fails_closed() {
     let out = rig.sandbox.run(&["test", REG]);
     assert_eq!(out.code, 1);
     assert!(out.stderr.contains("error: call_failed:"), "{}", out.stderr);
+    assert_eq!(
+        rig.requests().len(),
+        spawned,
+        "a drifted connector must be refused before it is ever spawned"
+    );
 }
 
 #[test]
@@ -529,9 +535,15 @@ fn verify_fails_closed_on_drift_and_when_not_approved() {
 
     rig.approved_after_register();
     rig.tamper();
+    let spawned = rig.requests().len();
     let out = rig.sandbox.run(&["verify", REG]);
     assert_eq!(out.code, 1);
     assert!(out.stderr.contains("error: call_failed:"), "{}", out.stderr);
+    assert_eq!(
+        rig.requests().len(),
+        spawned,
+        "a drifted connector must be refused before it is ever spawned"
+    );
 }
 
 #[test]
@@ -554,6 +566,25 @@ fn list_and_show_json_shapes_carry_no_secrets() {
         shown["registration"]["capability"],
         "corporate_budget_authority"
     );
+
+    // None of these views prints the installation id (register created it).
+    let installation = fs::read_to_string(rig.sandbox.home().join("installation_id"))
+        .expect("register created the installation id");
+    let installation = installation.trim();
+    assert!(!installation.is_empty());
+    let mut seen = vec![human.stdout.clone(), human.stderr.clone()];
+    for args in [
+        &["list", "--json"][..],
+        &["show", REG][..],
+        &["show", REG, "--json"][..],
+    ] {
+        let out = rig.sandbox.run(args);
+        seen.push(out.stdout);
+        seen.push(out.stderr);
+    }
+    for text in &seen {
+        assert!(!text.contains(installation), "{text}");
+    }
 }
 
 #[test]
@@ -633,13 +664,20 @@ fn hostile_connector_text_is_sanitized_and_bounded() {
     assert!(out.stdout.contains("EVILowned"), "{}", out.stdout);
 
     // A failure caused by connector-controlled text stays on one clean line.
-    let mut bad = describe_frame("x", true);
+    let mut bad = describe_frame(hostile, true);
     bad["contract_version"] = json!(format!("\u{1b}[31m{}\nsecond line", "v".repeat(500)));
     rig.frame("describe", &bad);
     let out = rig
         .sandbox
         .run(&["approve", REG, "--yes", "--expect", &fingerprint]);
     assert_eq!(out.code, 1);
+    // The error this test is about, not a stale fingerprint: the display is
+    // unchanged, so only the hostile contract_version can have failed it.
+    assert!(
+        out.stderr.contains("error: describe_failed:"),
+        "{}",
+        out.stderr
+    );
     assert!(!out.stderr.contains('\u{1b}'));
     assert_eq!(out.stderr.trim_end().lines().count(), 1, "{}", out.stderr);
     assert!(out.stderr.len() < 400);
@@ -757,6 +795,7 @@ fn verify_and_test_refuse_an_untrusted_connector() {
     let rig = Rig::new();
     rig.approved();
     fs::set_permissions(&rig.script, fs::Permissions::from_mode(0o757)).unwrap();
+    let spawned = rig.requests().len();
     for command in ["verify", "test"] {
         let out = rig.sandbox.run(&[command, REG]);
         assert_eq!(out.code, 1, "{command}");
@@ -767,6 +806,11 @@ fn verify_and_test_refuse_an_untrusted_connector() {
             out.stderr
         );
     }
+    assert_eq!(
+        rig.requests().len(),
+        spawned,
+        "an untrusted connector must be refused before it is ever spawned"
+    );
 }
 
 #[test]
@@ -840,6 +884,11 @@ fn approve_refuses_untrusted_connector_files() {
             .contains("executable_untrusted: world_writable: executable"),
         "{}",
         out.stderr
+    );
+    assert_eq!(
+        rig.requests().len(),
+        0,
+        "an untrusted connector must be refused before it is ever spawned"
     );
     let shown = rig.sandbox.json(&["show", REG, "--json"]);
     assert!(shown["trust_check"]
