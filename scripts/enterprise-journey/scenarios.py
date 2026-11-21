@@ -1,4 +1,4 @@
-"""The eight enterprise journey scenarios (HORO-2570 P11). Each check can fail; a scenario that
+"""The nine enterprise journey scenarios (HORO-2570 P11, S9 = R11(f) latency). Each check can fail; a scenario that
 cannot establish its precondition fails rather than passing vacuously."""
 import json
 import os
@@ -538,6 +538,44 @@ def s8_upgrade_rollback_local_regression(sc, binary):
         w.close()
 
 
+def s9_admit_latency(sc, binary):
+    """R11(f): Admit latency on this machine through a real daemon and the one-shot connector, one
+    admit at a time. Recorded as evidence, never as a pass threshold; the checks only prove the
+    sample is real (every admit granted by the authority, one reserve each)."""
+    import platform
+    import statistics
+
+    w = World(sc, "s9", binary, nodes=1, hold=10)
+    try:
+        n = w.nodes[0]
+        n.write_config()
+        n.onboard()
+        n.start()
+        total = 100
+        lat = []
+        kinds = {}
+        for i in range(total):
+            t0 = time.perf_counter()
+            r = n.admit("jrn-s9-%03d" % i)
+            lat.append((time.perf_counter() - t0) * 1000.0)
+            kinds[r["kind"]] = kinds.get(r["kind"], 0) + 1
+        lat.sort()
+        pct = lambda q: lat[min(len(lat) - 1, int(round(q * (len(lat) - 1))))]
+        stats = {"n": total, "p50_ms": round(pct(0.50), 1), "p95_ms": round(pct(0.95), 1),
+                 "max_ms": round(lat[-1], 1), "mean_ms": round(statistics.mean(lat), 1),
+                 "host": platform.platform(), "machine": platform.machine(),
+                 "connector": "python fake authority via the one-shot stdio runner (loopback, no network)"}
+        sc.check(kinds.get("admitted") == total, "all %d sequential admits were granted by the authority" % total,
+                 outcomes=kinds)
+        reserves = len(w.calls("reserve"))
+        sc.check(reserves == total, "the authority saw exactly one reserve per admit", reserves=reserves)
+        sc.note("Admit latency, evidence only (no threshold): %s" % json.dumps(stats))
+        sc.check(True, "latency recorded: p50 %.1f ms, p95 %.1f ms over %d admits" % (stats["p50_ms"], stats["p95_ms"], total),
+                 **stats)
+    finally:
+        w.close()
+
+
 SCENARIOS = [
     ("S1", "Pool and approvals: register, measured approve, test = describe+balance only", s1_pool_and_approvals),
     ("S2", "Two daemons share one USD 500 pool under 64 concurrent admits", s2_two_daemons_shared_pool),
@@ -547,4 +585,5 @@ SCENARIOS = [
     ("S6", "Fail closed on every authority and connector fault; breaker, status, doctor, statusline", s6_fail_closed),
     ("S7", "Block removal and re-add; installation id rotation refused then allowed", s7_block_removal_and_rotation),
     ("S8", "Upgrade/rollback on the same binary; local path and Codex lane unaffected", s8_upgrade_rollback_local_regression),
+    ("S9", "Admit latency on this machine (evidence, no threshold)", s9_admit_latency),
 ]
