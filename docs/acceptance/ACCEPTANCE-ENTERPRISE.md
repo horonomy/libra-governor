@@ -48,14 +48,15 @@ in-doubt recovery.
 
 P3 #344, P4 #345, P6 #346, P7 to P9 #347 (open, stacked); #341, #342, #343
 open. The sample connector (#343) is not in this tree. Independent code review:
-earlier heads of P3, P4, P6, P7, P8, P9 passed; reviews of the final heads are
-running and are `NOT_VERIFIED` until recorded.
+P3, P4, P6, P7, P8 and P9 each passed at their slice heads, and a delta review
+read the final-round commits at the integration head (row 9c, a qualified PASS:
+no single review read the whole integration diff).
 
 ## Requirement matrix
 
 | # | Owner requirement | Evidence pointer | Status |
 |---|---|---|---|
-| 1 | One USD 500 pool shared across installations; concurrent admission never exceeds it at the authority | `enterprise_admission::concurrent_installations_never_over_reserve_one_500_dollar_pool` ok in `ent-integ-5.out` at `e5ff5dd`; journey S2 (two daemons, 64 concurrent admits) PASS | PASS (at `e5ff5dd`; journey on tree `3c3c330`) |
+| 1 | One USD 500 pool shared across installations; concurrent admission never exceeds it at the authority | `enterprise_admission::concurrent_installations_never_over_reserve_one_500_dollar_pool` ok in `ent-integ-5.out` at `e5ff5dd`; journey S2 (two daemons, 64 concurrent admits) PASS | PASS (at `e5ff5dd`; journey `p11-journey-3`, tree `e5bc8d54`) |
 | 2 | Limit, spent, remaining, window, version, age, freshness in `shared-budget status`, JSON, statusline and `doctor`; none spawns the connector | `enterprise_status.rs`, `doctor_cmd::tests::*` and `shared_budget_view` tests in `ent-integ-5.out`; journey S6 | PASS (`e5ff5dd`; journey `p11-journey-3`) |
 | 3 | Turn starts only after an authority grant; settle, charge, release reach the authority at least once, applied once | `enterprise_admission::{a_new_hold_is_granted_by_the_authority_and_journalled_acked, settled_and_released_holds_are_mirrored_exactly_once, a_post_hoc_charge_is_mirrored_once_under_its_own_id}` and `crates/ledger/tests/enterprise_ops.rs` in `ent-integ-5.out`; journey S3 | PASS (`e5ff5dd`; journey `p11-journey-3`) |
 | 4a | Digest drift fails closed | `corporate_budget_cli::a_connector_change_after_approval_is_drift_and_fails_closed`, `enterprise_status::connector_drift_after_approval_fails_without_running_it`, `verify_fails_closed_on_drift_and_when_not_approved` in `ent-integ-5.out` | PASS (at `e5ff5dd`) |
@@ -70,7 +71,7 @@ running and are `NOT_VERIFIED` until recorded.
 | 8d | Local path byte-identical goldens (wire and ledger) with no block | Journey S8 shows the local path unaffected behaviourally only; no byte-identical goldens exist | NOT_RUN |
 | 9a | Integration run at the integration head | `ent-integ-5.out` at `e5ff5dd` | PASS (local run, not hosted CI) |
 | 9b | Hosted CI | `HOSTED-CI-STATE-2026-11-21.md`: no run; Actions budget 0 | CI_UNAVAILABLE_EXTERNAL (not `CI_PASS`) |
-| 9c | Independent review of the final heads | Independent reviews, blocking 0: P3 `06765d2`, P4 `1f02284`, P6 `330a1cc`, P7 `32be5f8`, P8 `b9b9cb6`, P9 `1d2d316`, and a delta review of the final-round commits (P7 `85a8774`/`96b026f`, P8 `c64a241`, P9 `2237877`) read at integration `e5ff5dd` (`REVIEW-DELTA-e5ff5dd.md`; 5 Low, tracked). No single review read the whole `e5ff5dd` diff | PASS (composed as stated) |
+| 9c | Independent review of the final heads | Independent reviews, blocking 0: P3 `06765d2`, P4 `1f02284`, P6 `330a1cc`, P7 `32be5f8`, P8 `b9b9cb6`, P9 `1d2d316`, and a delta review of the final-round commits (P7 `85a8774`/`96b026f`, P8 `c64a241`, P9 `2237877`) read at integration `e5ff5dd` (`REVIEW-DELTA-e5ff5dd.md`; 5 Low, tracked). No single review read the whole `e5ff5dd` diff | PASS (qualified: composed as stated; the P7, P8 and P9 slice-review reports are not stored as files, they are cited in the review marker on #347; the P3, P4 and P6 verdicts are the markers on #344, #345 and #346) |
 
 ## HORO-2570 acceptance criteria 1 to 10 (E1)
 

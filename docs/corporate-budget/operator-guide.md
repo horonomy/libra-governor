@@ -100,10 +100,11 @@ fingerprint, the binding it would bind, the capability gate result
 (`reserve settle release charge get` must all be true and the registration's
 `amount_basis` must be among the accepted bases), accepted bases, max hold and
 the authority's scope. Read the executable path and digests; this is the
-consent step. The fingerprint covers the three digests and also the registration
-file's owner, the consent fields and the stable part of the `describe` answer
-(scope, authority, capabilities, accepted bases, max hold); it never includes a
-balance or a timestamp. `--yes` without a matching `--expect` writes nothing. If the
+consent step. The fingerprint covers the registration id, the three digests and every
+runtime-file digest, and also the registration's `endpoint_owner` text, the
+consent fields and the stable part of the `describe` answer (authority, scope,
+capabilities, accepted bases, max hold); it never includes a balance or a
+timestamp. `--yes` without a matching `--expect` writes nothing. If the
 connector changed between preview and confirmation you get
 `identity_changed_since_preview` or `identity_changed_during_approval`; run it
 again from the preview. The connector is refused (`executable_untrusted`) if the
@@ -150,8 +151,9 @@ every prompt is denied `config_invalid`. Then start (or keep) the daemon,
 `libra-governor daemon run`, and run `libra-governor doctor`.
 
 Name note: `corporate-budget enable` and `disable` flip the **registration's**
-`enabled` flag, not the `enterprise` block. Both clear the approval (the
-manifest digest covers `enabled`), so run `approve` again after `enable`.
+`enabled` flag, not the `enterprise` block. A real flip clears the approval (the
+manifest digest covers `enabled`), so run `approve` again after `enable`;
+setting a flag to the value it already has changes nothing.
 
 ### 3.4 Run
 
@@ -174,7 +176,8 @@ backs off like a stall from the third consecutive one, so a wedged daemon is
 not hammered; the first answered pass with headway resets it. A pass that stalls (open breaker, unusable registration,
 or only failures) doubles the wait, up to 15 minutes; a pass with headway resets
 it. The daemon also drains up to 8 ops at start, and runs one bounded
-reconcile call after each request other than admit, check or status. An
+reconcile call after each request other than admit, check, status or an
+explicit `Reconcile`. An
 explicit `Reconcile` request (internal; no CLI sends it) may make up to 8 calls
 and takes optional `max_calls` (clamped 1..=8) and `wall_ms` (clamped to 30 s);
 with no limits it has no wall bound and can hold the daemon's serial accept loop
@@ -223,7 +226,7 @@ Statusline segment (legacy statusline, see [statusline.md](../statusline.md)):
 | `budget company: registration unusable WARN` | Registration missing, disabled, unapproved or unreadable |
 | ` · breaker open` | Circuit breaker open; ` WARN` appended |
 | ` · backlog N` | Mirror ops plus in-doubt reserves owed to the authority |
-| ` WARN` also | A rejected op, a backlog item older than 15 minutes, or one not yet journalled |
+| ` WARN` also | A rejected op, a backlog item older than 15 minutes or one not yet journalled, an unsynced conflict, lapsed leases, an open breaker, or freshness other than `fresh` |
 
 ### 3.6 Rotate the installation id
 
@@ -294,7 +297,7 @@ appear once per check; the ids and severities below are those of `e5ff5dd`.
 
 | Finding id | Severity | Meaning and fix |
 |---|---|---|
-| `enterprise_registration` | Error | Directory missing/unreadable/holds an invalid file; no registration with that id; disabled; or unapproved. Every prompt is denied `config_invalid`. Fix the file, or run `register`/`enable` then `approve`. (Its text for a disabled registration says to set `"enabled": true`; use `corporate-budget enable <id>`, then `approve`.) |
+| `enterprise_registration` | Error | Directory missing/unreadable/holds an invalid file; no registration with that id; disabled; or unapproved. Every prompt is denied `config_invalid`. Fix the file, or run `register`/`enable` then `approve`. |
 | `enterprise_connector_digest` | Error / Warn | Error: connector, manifest, launch tuple or a runtime file changed or cannot be read since approval (`approval_drift`): review the change, `approve` again. Warn: not checked, no usable registration. Measured from disk; the connector is not run |
 | `enterprise_installation_id` | Warn | Missing (created by the first admission), or mode readable by others: `chmod 600`. Error if not a regular file or not inspectable |
 | `enterprise_lane_key` | Error / Warn | Mode readable by others: Error, prompts denied until `chmod 600`. Warn while not yet created. Error if not a regular file |
