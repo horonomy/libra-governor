@@ -539,25 +539,27 @@ fn approve(args: &[String]) -> Outcome<()> {
     // The CLI measures; no digest ever arrives from a flag.
     let measured = identity::measure_identity(&registration)
         .map_err(|e| fail("measurement_failed", e.to_string()))?;
-    let fingerprint = measurement_fingerprint(id, &measured);
-    if yes {
-        match opts.values.get("expect").map(Vec::as_slice) {
-            Some([expected]) if *expected == fingerprint => {}
-            Some([_]) => {
-                return Err(fail(
-                    "identity_changed_since_preview",
-                    "the measurement differs from the preview; run approve again without --yes",
-                ));
-            }
-            _ => return Err(confirmation_required(&fingerprint)),
-        }
-    }
     let candidate = identity::approve(registration.clone(), measured.clone())
         .map_err(|e| fail("measurement_failed", e.to_string()))?;
     let installation = installation_id(&home, false)?;
     let described = Client::new(candidate.clone(), installation)
         .describe()
         .map_err(|e| describe_failure(&e))?;
+    // Everything the preview shows is bound: what a fresh describe says now
+    // must match what the operator saw, or `--yes` is refused.
+    let fingerprint = measurement_fingerprint(id, &measured, &candidate, &described);
+    if yes {
+        match opts.values.get("expect").map(Vec::as_slice) {
+            Some([expected]) if *expected == fingerprint => {}
+            Some([_]) => {
+                return Err(fail(
+                    "identity_changed_since_preview",
+                    "what is being approved differs from the preview; run approve again without --yes",
+                ));
+            }
+            _ => return Err(confirmation_required(&fingerprint)),
+        }
+    }
 
     println!("approving registration {id}");
     println!(
@@ -628,25 +630,55 @@ fn confirmation_required(fingerprint: &str) -> Fail {
     }
 }
 
-/// Identifies what a preview measured (registration id, the three approval
-/// digests and every runtime file digest), so `--yes` can be bound to it.
-fn measurement_fingerprint(id: &str, measured: &MeasuredIdentity) -> String {
+/// Identifies everything an approval preview shows and binds (registration
+/// id, the three approval digests, runtime-file digests, endpoint owner and
+/// consent, and the stable fields of the connector's describe answer: scope,
+/// authority, capabilities, accepted bases and max hold; never balances or
+/// timestamps), so `--yes` can be bound to exactly that.
+fn measurement_fingerprint(
+    id: &str,
+    measured: &MeasuredIdentity,
+    candidate: &Registration,
+    described: &Frame<DescribeResult>,
+) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(id.as_bytes());
-    for digest in [
-        &measured.executable_sha256,
-        &measured.manifest_sha256,
-        &measured.launch_tuple_sha256,
-    ] {
+    // Length-prefixed, so no two different field lists hash alike.
+    let mut put = |text: &str| {
+        hasher.update(text.len().to_string().as_bytes());
+        hasher.update(b":");
+        hasher.update(text.as_bytes());
         hasher.update(b"\n");
-        hasher.update(digest.as_bytes());
-    }
+    };
+    put(id);
+    put(&measured.executable_sha256);
+    put(&measured.manifest_sha256);
+    put(&measured.launch_tuple_sha256);
     for (path, digest) in &measured.runtime_file_digests {
-        hasher.update(b"\n");
-        hasher.update(path.as_bytes());
-        hasher.update(b"\n");
-        hasher.update(digest.as_bytes());
+        put(path);
+        put(digest);
     }
+    let approval = &candidate.approval;
+    put(&approval.endpoint_owner);
+    put(&approval.consent.consented_by);
+    put(&approval.consent.recorded_at_reference);
+    let envelope = &described.envelope;
+    put(envelope.authority_id.as_str());
+    put(&format!("{:?}", envelope.scope.kind));
+    put(envelope.scope.id.as_str());
+    put(&envelope.scope.display);
+    let capabilities = &described.result.capabilities;
+    put(&format!(
+        "{} {} {} {} {}",
+        capabilities.reserve,
+        capabilities.settle,
+        capabilities.release,
+        capabilities.charge,
+        capabilities.get
+    ));
+    for basis in &described.result.accepted_bases {
+        put(basis.as_str());
+    }
+    put(described.result.max_hold.as_str());
     let bytes: [u8; 32] = hasher.finalize().into();
     bytes[..16].iter().map(|b| format!("{b:02x}")).collect()
 }
