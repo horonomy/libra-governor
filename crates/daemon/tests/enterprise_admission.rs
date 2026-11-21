@@ -684,6 +684,20 @@ fn a_superseded_expiry_is_mirrored_as_a_local_expiry_settle_never_a_release() {
     assert_eq!(finals, vec![0, 900]);
     assert_eq!(rig.state()["spent_settled"], 900);
     assert_eq!(rig.calls("release"), 0);
+    // Contract sections 3 and 9: the expiry carries seq 1, actual 0, the
+    // reserved basis `local_expiry` and `usage_known=false`.
+    let expiry = rig
+        .holds_in("settled")
+        .into_iter()
+        .find(|h| h["final"] == 0)
+        .expect("the expired hold was settled at zero");
+    let sent = expiry["settles"]
+        .as_array()
+        .expect("the fake records settles");
+    assert_eq!(sent.len(), 1, "{expiry}");
+    assert_eq!(sent[0]["seq"], 1, "{expiry}");
+    assert_eq!(sent[0]["basis"], "local_expiry", "{expiry}");
+    assert_eq!(sent[0]["usage_known"], false, "{expiry}");
     assert_eq!(
         node.ledger
             .get_shared_reservation(first.id)
