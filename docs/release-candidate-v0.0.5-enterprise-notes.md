@@ -6,7 +6,7 @@ publishing is a separate founder decision. Paste into
 `docs/release-procedure-v0.0.5.md` is met at the final SHA and each sentence is
 re-checked against the evidence in
 [`ACCEPTANCE-ENTERPRISE.md`](acceptance/ACCEPTANCE-ENTERPRISE.md). At the time
-of writing the feature is implemented on the integration branch (`ffbf88a`),
+of writing the feature is implemented on the integration branch (`c532ab8`),
 the whole workspace passed locally at that head, an eight-scenario journey
 passed against one unchanged binary, and hosted CI has not run
 (`CI_UNAVAILABLE_EXTERNAL`: the org Actions budget is exhausted).
@@ -76,14 +76,14 @@ See the [operator guide](corporate-budget/operator-guide.md).
 
 Nothing below may be claimed beyond this list.
 
-- Whole workspace at `ffbf88a`: fmt, clippy `-D warnings`, compile and tests
+- Whole workspace at `c532ab8`: fmt, clippy `-D warnings`, compile and tests
   all exit 0 (181 targets, 3530 passed, 0 failed, 40 ignored), local run.
 - Golden journey, eight scenarios, two daemons and one fictional USD 500
   pool, against a loopback fake authority and one binary (sha256 unchanged):
   concurrent admission, settle and charge once, crash recovery, lease lapse,
   fail-closed faults, block removal and rotation, upgrade and rollback. All
   scenarios passed (93 recorded checks) and the driver exited 0, on the tree
-  that contains `ffbf88a` plus the hardened harness.
+  that contains `c532ab8` plus the hardened harness.
 - Not covered by the journey: settle `seq` amend and a release mirror outside
   recovery.
 - Not run: hosted CI, byte-identical no-`enterprise` goldens, Admit latency,
@@ -91,12 +91,13 @@ Nothing below may be claimed beyond this list.
   review of the final-round commits, a whole-diff review of the integration
   pull request at `e5ff5dd`, a review of the two later status/doctor
   commits, three full-area reviews of the ledger operations, the corporate
-  budget command and the enterprise tests, and a review of the fixes those
-  raised. Open, recorded in the pull request and the acceptance matrix: the
-  directory-permission check is not repeated at the daemon's spawn, a cloned
-  state directory must rotate its installation id and the drain runs under the
-  shared id first, and several contract fail-closed codes have no end-to-end
-  test.
+  budget command and the enterprise tests, a review of the fixes those
+  raised and a review of the test hardening that followed. Open, recorded in
+  the pull request and the acceptance matrix: the directory-permission check
+  is not repeated at the daemon's spawn, a cloned state directory must rotate
+  its installation id and the drain runs under the shared id first, the fake
+  authority is more permissive than the contract, and several contract
+  fail-closed codes have no end-to-end test.
 
 Related: [operator guide](corporate-budget/operator-guide.md),
 [contract](corporate-budget/contract.md),

@@ -6,13 +6,13 @@ format, retry rules, lease rules and failure table:
 [contract.md](contract.md) (this guide links to it and does not repeat it).
 Claim-by-claim status: [ACCEPTANCE-ENTERPRISE.md](../acceptance/ACCEPTANCE-ENTERPRISE.md).
 
-**Verification status.** This guide was checked against the code at `ffbf88a`
+**Verification status.** This guide was checked against the code at `c532ab8`
 (integration branch `v0.0.5/HORO-2570/feat/enterprise_integration`) by reading
-it. At `ffbf88a` the whole workspace passed fmt, clippy and tests (181 targets,
-3530 passed, 0 failed, 40 ignored; `ent-jobs/ent-integ-10.out`), and a golden
+it. At `c532ab8` the whole workspace passed fmt, clippy and tests (181 targets,
+3530 passed, 0 failed, 40 ignored; `ent-jobs/ent-integ-11.out`), and a golden
 journey of eight scenarios passed with a clean exit against one unchanged
 binary on the tree that contains that code
-(`ent-jobs/p11-journey-8.results.json`). Hosted CI has not run
+(`ent-jobs/p11-journey-9.results.json`). Hosted CI has not run
 (`CI_UNAVAILABLE_EXTERNAL`). Details and exact heads:
 [acceptance matrix](../acceptance/ACCEPTANCE-ENTERPRISE.md).
 
@@ -303,7 +303,7 @@ world-writable, `group_writable`, `not_owned_by_trusted_user`, or under a world-
 
 `doctor` exits 1 if any finding is an Error. Enterprise findings appear only
 when the file carries the block (except `enterprise_mode_orphaned`). An id can
-appear once per check; the ids and severities below are those of `ffbf88a`.
+appear once per check; the ids and severities below are those of `c532ab8`.
 
 | Finding id | Severity | Meaning and fix |
 |---|---|---|
@@ -369,7 +369,7 @@ external file.
 
 Golden-journey scenario S8 ran upgrade and rollback against one `libra-governor`
 binary whose sha256 was identical at the start and end of every scenario
-(`p11-journey-8.results.json`).
+(`p11-journey-9.results.json`).
 
 Upgrading Libra itself: restart the daemon, then confirm
 `shared-budget status --json` contains an `enterprise` object; `doctor` warns
