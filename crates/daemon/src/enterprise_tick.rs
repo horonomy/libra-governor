@@ -122,7 +122,7 @@ fn run(
     shutdown: &Receiver<()>,
 ) {
     let mut delay = tick.interval;
-    let mut pacing = Pacing::default();
+    let mut backoff = TickBackoff::default();
     loop {
         if !matches!(
             shutdown.recv_timeout(jittered(delay)),
@@ -131,7 +131,7 @@ fn run(
             return;
         }
         if !block_in_force(rt) {
-            pacing = Pacing::default();
+            backoff = TickBackoff::default();
             delay = tick.interval;
             continue;
         }
@@ -142,8 +142,8 @@ fn run(
             Ok(Answer::Busy | Answer::Unconnected) => Observed::Busy,
             Err(_) => Observed::Stall,
         };
-        let unresponsive = pacing.observe(observed);
-        delay = pacing.delay(&tick);
+        let unresponsive = backoff.observe(observed);
+        delay = backoff.delay(&tick);
         if let Some(passes) = unresponsive {
             log::append_line(
                 log_path,
@@ -187,16 +187,16 @@ enum Observed {
 /// Consecutive unanswered passes after which the tick starts backing off.
 const BUSY_LIMIT: u32 = 3;
 
-/// The tick's pacing state. An unanswered pass is not the authority's fault,
+/// The tick's backoff state. An unanswered pass is not the authority's fault,
 /// so a few leave the cadence alone; a daemon that stays unresponsive is
 /// backed off from like any stall, and any real answer resets it.
 #[derive(Default)]
-struct Pacing {
+struct TickBackoff {
     stalls: u32,
     busy: u32,
 }
 
-impl Pacing {
+impl TickBackoff {
     /// Records one pass. `Some(n)` when the daemon has now been unresponsive
     /// for `n >= BUSY_LIMIT` passes in a row (the caller logs it).
     fn observe(&mut self, observed: Observed) -> Option<u32> {
@@ -339,32 +339,40 @@ mod tests {
     #[test]
     fn a_few_unanswered_passes_keep_the_cadence_then_back_off_until_an_answer() {
         let config = TickConfig::bounded(Duration::from_secs(60), Duration::from_secs(900));
-        let secs = |p: &Pacing| p.delay(&config).as_secs();
-        let mut pacing = Pacing::default();
-        assert_eq!(pacing.observe(Observed::Busy), None);
-        assert_eq!(pacing.observe(Observed::Busy), None);
-        assert_eq!(secs(&pacing), 60, "two unanswered passes do not back off");
+        let secs = |p: &TickBackoff| p.delay(&config).as_secs();
+        let mut backoff = TickBackoff::default();
+        assert_eq!(backoff.observe(Observed::Busy), None);
+        assert_eq!(backoff.observe(Observed::Busy), None);
+        assert_eq!(secs(&backoff), 60, "two unanswered passes do not back off");
 
-        assert_eq!(pacing.observe(Observed::Busy), Some(3));
-        assert_eq!(secs(&pacing), 120);
-        assert_eq!(pacing.observe(Observed::Busy), Some(4));
-        assert_eq!(secs(&pacing), 240);
+        assert_eq!(backoff.observe(Observed::Busy), Some(3));
+        assert_eq!(secs(&backoff), 120);
+        assert_eq!(backoff.observe(Observed::Busy), Some(4));
+        assert_eq!(secs(&backoff), 240);
 
-        assert_eq!(pacing.observe(Observed::Progress), None);
-        assert_eq!(secs(&pacing), 60);
-        assert_eq!(pacing.observe(Observed::Busy), None, "the count restarted");
+        assert_eq!(backoff.observe(Observed::Progress), None);
+        assert_eq!(secs(&backoff), 60);
+        assert_eq!(backoff.observe(Observed::Busy), None, "the count restarted");
     }
 
     #[test]
     fn a_real_stall_resets_the_unanswered_count_and_backs_off_on_its_own() {
         let config = TickConfig::bounded(Duration::from_secs(60), Duration::from_secs(900));
-        let mut pacing = Pacing::default();
-        pacing.observe(Observed::Busy);
-        pacing.observe(Observed::Busy);
-        assert_eq!(pacing.observe(Observed::Stall), None);
-        assert_eq!(pacing.delay(&config).as_secs(), 120);
-        assert_eq!(pacing.observe(Observed::Busy), None, "busy count was reset");
-        assert_eq!(pacing.delay(&config).as_secs(), 120, "a lone busy keeps it");
+        let mut backoff = TickBackoff::default();
+        backoff.observe(Observed::Busy);
+        backoff.observe(Observed::Busy);
+        assert_eq!(backoff.observe(Observed::Stall), None);
+        assert_eq!(backoff.delay(&config).as_secs(), 120);
+        assert_eq!(
+            backoff.observe(Observed::Busy),
+            None,
+            "busy count was reset"
+        );
+        assert_eq!(
+            backoff.delay(&config).as_secs(),
+            120,
+            "a lone busy keeps it"
+        );
     }
 
     #[test]
