@@ -169,6 +169,15 @@ def handle(request, state, mode, control):
             return error("invalid", "never")
         actual = int(request["actual"])
         seq = int(request["seq"])
+        # What the daemon actually sent, so a test can hold it to the contract.
+        hold.setdefault("settles", []).append(
+            {
+                "seq": seq,
+                "actual": actual,
+                "basis": request.get("basis"),
+                "usage_known": request.get("usage_known"),
+            }
+        )
         if hold["state"] == "released":
             result = {"state": "already_final", "final": "0", "version": str(state["version"])}
         elif hold["state"] == "granted":

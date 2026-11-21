@@ -1788,8 +1788,33 @@ mod tests {
         let text = render_human(&Posture::Reported(Box::new(s)), None);
         for line in text.lines() {
             assert!(!line.chars().any(|c| c.is_control()), "{line:?}");
-            assert!(line.chars().count() < 600, "unbounded line: {}", line.len());
         }
+
+        // The same status with short benign values: every field the hostile
+        // one fills renders on the same lines, so a newline that survives
+        // shows up as an extra line, and a field that loses its 120-character
+        // cap shows up as a longer line than two capped fields can explain.
+        let mut benign = enterprise_status();
+        let e = benign.enterprise.as_mut().unwrap();
+        e.registration_id = "reg".into();
+        e.connector_detail = Some("detail".into());
+        e.balance.as_mut().unwrap().window_id = "w".into();
+        e.balance.as_mut().unwrap().as_of = "a".into();
+        let baseline = render_human(&Posture::Reported(Box::new(benign)), None);
+        assert_eq!(
+            text.lines().count(),
+            baseline.lines().count(),
+            "a hostile newline must not add a line:\n{text}"
+        );
+        let longest = |t: &str| t.lines().map(|l| l.chars().count()).max().unwrap_or(0);
+        assert!(
+            longest(&text) <= longest(&baseline) + 2 * 123,
+            "a hostile field exceeded its cap: {} vs {}",
+            longest(&text),
+            longest(&baseline)
+        );
+        // The hostile text is shown, flattened, not dropped.
+        assert!(text.contains("EVIL"), "{text}");
     }
 
     fn sorted_keys(v: &Value) -> Vec<&str> {
