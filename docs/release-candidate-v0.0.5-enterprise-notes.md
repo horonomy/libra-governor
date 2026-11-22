@@ -6,8 +6,8 @@ publishing is a separate founder decision. Paste into
 `docs/release-procedure-v0.0.5.md` is met at the final SHA and each sentence is
 re-checked against the evidence in
 [`ACCEPTANCE-ENTERPRISE.md`](acceptance/ACCEPTANCE-ENTERPRISE.md). At the time
-of writing the feature is implemented on the integration branch (`21f2c5a`),
-the whole workspace passed locally at that head, an eight-scenario journey
+of writing the feature is implemented on the integration branch (`4d70201`),
+the whole workspace passed locally at that head, a nine-scenario journey
 passed against one unchanged binary, and hosted CI has not run
 (`CI_UNAVAILABLE_EXTERNAL`: the org Actions budget is exhausted).
 
@@ -76,18 +76,25 @@ See the [operator guide](corporate-budget/operator-guide.md).
 
 Nothing below may be claimed beyond this list.
 
-- Whole workspace at `21f2c5a`: fmt, clippy `-D warnings`, compile and tests
-  all exit 0 (181 targets, 3533 passed, 0 failed, 40 ignored), local run.
-- Golden journey, eight scenarios, two daemons and one fictional USD 500
+- Whole workspace at `4d70201`: fmt, clippy `-D warnings`, compile and tests
+  all exit 0 (202 targets, 3635 passed, 0 failed, 41 ignored), local run.
+- Local wire format: 15 sample messages are byte-identical to the base `42537c4`
+  when no `enterprise` block is present.
+- Fault handling: garbage, trailing, oversize and mismatched connector output,
+  a crash before apply and a timeout each deny the prompt, leave one in-doubt
+  operation and open the circuit.
+- Golden journey, nine scenarios, two daemons and one fictional USD 500
   pool, against a loopback fake authority and one binary (sha256 unchanged):
   concurrent admission, settle and charge once, crash recovery, lease lapse,
   fail-closed faults, block removal and rotation, upgrade and rollback. All
-  scenarios passed (93 recorded checks) and the driver exited 0, on the tree
-  that contains `21f2c5a` plus the hardened harness.
+  scenarios passed and the driver exited 0, on the tree that contains
+  `4d70201` plus the harness. Admit latency on the release Mac (evidence, no
+  threshold; fake connector over loopback): p50 77.1 ms, p95 92.2 ms over 100
+  admits.
 - Not covered by the journey: settle `seq` amend and a release mirror outside
   recovery.
-- Not run: hosted CI, byte-identical no-`enterprise` goldens, Admit latency,
-  any real authority. Independent review covered the slice heads, a delta
+- Not run: hosted CI, a byte-identical ledger golden, the contract conformance
+  suite against the sample authority, any real authority. Independent review covered the slice heads, a delta
   review of the final-round commits, a whole-diff review of the integration
   pull request at `e5ff5dd`, a review of the two later status/doctor
   commits, three full-area reviews of the ledger operations, the corporate
@@ -96,12 +103,13 @@ Nothing below may be claimed beyond this list.
   the pull request and the acceptance matrix: the directory-permission check
   is not repeated at the daemon's spawn, a cloned state directory must rotate
   its installation id and the drain runs under the shared id first, the fake
-  authority is more permissive than the contract, and a few contract
-  fail-closed rows (error `internal`, timeout, malformed or over-cap output,
-  envelope or echo mismatch, the balance renewal) have no end-to-end test. A
-  pre-existing timing test (`write_lock_cross_process`) failed twice in about
-  25 runs on a loaded host (848 ms and 5.0 s against a 500 ms bound; baseline
-  4 ms); it is recorded, not changed.
+  authority is more permissive than the contract, and two contract
+  rows (the balance renewal and the doctor alarm for `conflict`) have no
+  end-to-end test. A
+  pre-existing timing test (`write_lock_cross_process`) failed three times in
+  about 45 runs (5.0 s, 848 ms and 855 ms against a 500 ms bound; baseline
+  4 ms; HORO-2594); it is recorded, not changed, and passed 20 of 20 on the
+  latest head.
 
 Related: [operator guide](corporate-budget/operator-guide.md),
 [contract](corporate-budget/contract.md),
