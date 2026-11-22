@@ -1148,7 +1148,11 @@ fn a_state_directory_moved_on_the_same_volume_is_not_a_clone() {
     assert_eq!(binding_status(&node.home()), BindingStatus::Bound);
     assert_eq!(node.installation_id(), id);
     allowed(node.admit("s1", Some("p2")));
-    assert!(rig.total_calls() >= calls_before);
+    // A legitimate move is not a clone: the admit goes to the authority.
+    assert!(
+        rig.total_calls() > calls_before,
+        "the moved directory still admits through the authority"
+    );
 }
 
 #[test]
@@ -1245,21 +1249,10 @@ fn a_late_settle_after_a_mirrored_local_expiry_is_sent_as_seq_2_and_amends() {
     // The Stop for the expired turn arrives late.
     let settlement =
         shared_budget::settle_turn(&mut node.ledger, &node.rt, "s1", None, Some("p1")).unwrap();
-    let via_hook = matches!(settlement, shared_budget::TurnSettlement::Settled { .. });
-    if !via_hook {
-        // The Stop hook treats this as a replay; settle through the ledger
-        // seam the hook would have used.
-        node.ledger
-            .settle_shared(hold.id, Some(1_000), node.rt.now())
-            .unwrap();
-    }
-    eprintln!(
-        "row 7b: late settle via {}",
-        if via_hook {
-            "settle_turn (hook path)"
-        } else {
-            "ledger.settle_shared (seam)"
-        }
+    // The production caller: the hook's own settle reaches the expired hold.
+    assert!(
+        matches!(settlement, shared_budget::TurnSettlement::Settled { .. }),
+        "the late Stop settles the expired hold: {settlement:?}"
     );
     node.reconcile(8);
     node.reconcile(8);
