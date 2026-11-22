@@ -19,8 +19,10 @@ binary on the tree that contains that code
 **What you need.** Your own budget authority service and a connector program
 for it (a one-shot executable that speaks the contract over stdio). Libra ships
 the contract and JSON Schemas (`schemas/corporate-budget/0.1/`), not a connector
-for any real service. A runnable sample connector is a separate PR (#343) and
-is not part of this tree.
+for any real service. A runnable sample connector and fake budget service ship
+in `examples/corporate-budget-connector/` (separate PR #343). The
+[conformance suite](conformance.md) maps each contract section 7 item to a test, and the
+[walkthrough](walkthrough.md) is an executed transcript of install, configure, verify, rollback and uninstall.
 
 ## 1. How it works, in four lines
 
