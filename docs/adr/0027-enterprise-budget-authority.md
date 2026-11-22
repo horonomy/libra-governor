@@ -117,8 +117,19 @@ overshoot its hold (ADR-0026 label); the authority records the overrun and
   approved connector, not on a signature. Deleting the `enterprise` block
   is a same-user action: doctor reports an Error when the ledger shows
   enterprise mode was enabled, and rows booked while the block is absent are
-  not mirrored (disclosed). Cloning or restoring a state dir duplicates the
-  installation id; the operator rule is to re-register, which rotates it.
+  not mirrored (disclosed). The installation id is bound locally to its
+  state directory (inode and birth time of `corporate-budget/`, never sent). A
+  copied, restored or cross-volume-moved directory is refused
+  (`installation_cloned`): it admits nothing and sends nothing under the
+  original id. `rotate-installation-id --abandon-copied-ops` gives it a new id
+  and lane key and abandons its copied owed operations locally
+  (`abandoned_clone`); they belong to the original, which mirrors them. A
+  restored backup or a migration whose original is gone is treated the same
+  way, so spend owed by it stays unmirrored (disclosed). A same-user process
+  can rewrite or delete the binding, and block-level copies (disk image, VM
+  clone, filesystem send) keep inodes; both are disclosed, not defended. The
+  daemon re-runs the connector path trust check before every spawn and on
+  Check and Admit.
   Under the block no new turn can start without daemon and authority
   admission; the hook's "daemon unreachable, allow and log" only continues an
   already-admitted turn.
