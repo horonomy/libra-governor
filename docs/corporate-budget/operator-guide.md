@@ -48,11 +48,14 @@ All under the state directory (`$LIBRA_GOVERNOR_STATE_DIR`, else
 | `corporate-budget/` | 0700 | Enterprise home |
 | `corporate-budget/registrations/<id>.json` | 0600 | One registration per file; `<id>` is 1..=128 of `[A-Za-z0-9._-]`, not starting with `.` |
 | `corporate-budget/installation_id` | 0600 | Random UUID, created by `register`, or by the first admission |
+| `corporate-budget/installation_binding` | 0600 | Binds the id to this directory (inode and birth time, never sent); a copy of the directory is refused (`installation_cloned`) |
 | `corporate-budget/lane_key` | 0600 | HMAC key behind the `lane_ref` the authority sees; created by the first admission; the daemon refuses it (`lane_key_permissions`) if group- or world-readable |
 
 Symlinks in place of the home or registrations directory are refused
-(`path_is_symlink`). Do not copy or restore a state directory onto a second
-host: both would share one `installation_id`. Run section 7 on the copy.
+(`path_is_symlink`). A copied or restored state directory is detected and
+refused (`installation_cloned`): it sends nothing under the original id. Drain
+before you move a state directory to another volume or machine; recover a
+copy with section 3.6.
 
 ## 3. End-to-end flow
 
@@ -117,10 +120,12 @@ sits under a world-writable non-sticky directory. `verify` and `test` run the
 same trust check before they start the connector. The path is resolved one
 component at a time (up to 40 symlinks, a loop is refused as
 `too_many_symlinks`) and every directory entered, and every directory that holds
-a symlink passed through, is judged. This check runs in the CLI only: the
-daemon re-measures the connector's digests before every spawn but does not
-repeat the directory-mode check, so keep the connector's directories writable
-by you alone.
+a symlink passed through, is judged. The daemon repeats this check before every
+spawn and on each prompt admission and pre-tool check (`connector_untrusted:<reason>`,
+`config_invalid`); a connector directory made writable after approval is
+denied without running the connector. Fix the owner or mode, then run
+`corporate-budget verify <id>`; the digests are unchanged, so no re-approval is
+needed.
 
 Check the result without running the connector: `corporate-budget show <id>`
 reports `identity: ok` or `drift: ...` and `trust: ok` or `untrusted: ...`.
@@ -238,8 +243,9 @@ Statusline segment (legacy statusline, see [statusline.md](../statusline.md)):
 
 ### 3.6 Rotate the installation id
 
-Needed after cloning a state directory or to start a fresh idempotency
-namespace. The daemon must be stopped first.
+Needed to start a fresh idempotency namespace, and after copying or restoring
+a state directory (the copy is refused until you do this). The daemon must be
+stopped first.
 
 ```bash
 libra-governor daemon stop
@@ -256,9 +262,26 @@ fails with: `rotate_refused_daemon_running`, `rotate_refused_not_enterprise`
 (detail: an active hold still booked under the id; authority unreachable or
 backing off; too many passes; or an expired hold not yet settled or
 superseded; or a charge was booked after the drain), or `rotate_failed`. Wait for
-active turns to end and retry. On a cloned state directory the drain sends the
-owed ops under the id the clone still shares with the original, so stop and
-drain the original first; `register` itself does not change the id.
+active turns to end and retry. `register` itself does not change the id.
+
+**A copied or restored state directory** (`installation_cloned`; `doctor` shows
+`enterprise_installation_binding` as an Error) never drains under the original
+id. Plain `rotate-installation-id` on it fails with `rotate_refused_cloned`
+(exit 3) and changes nothing. After you are sure the original is the one that
+keeps running:
+
+```bash
+libra-governor daemon stop
+libra-governor corporate-budget rotate-installation-id --abandon-copied-ops
+libra-governor daemon run
+```
+
+This gives the copy a new id and lane key and abandons its copied owed
+operations locally (`abandoned_clone`, with the count and amount printed): they
+belong to the original, which mirrors them itself. A restored backup or a
+migration whose original is gone is treated the same way, so spend that backup
+still owed stays unmirrored. `--abandon-copied-ops` on a directory that is not
+a copy fails with `rotate_refused_not_cloned`.
 
 ### 3.7 Disable, and removing the block
 
@@ -284,7 +307,7 @@ started). The detail in parentheses is the stable code to search for.
 |---|---|---|---|
 | `Libra enterprise budget: the budget authority refused this prompt (..)` | `authority_denied` | `insufficient`, `not_authorized`, `pool_closed`, `amount_too_large`, `request_fenced` | `insufficient`: the pool is spent; raise it at the authority. `amount_too_large`: lower `turn_hold_usd_cents`. `not_authorized`: fix the connector credential or the principal's pool membership at the authority. `request_fenced`: next prompt uses a fresh id |
 | `Libra enterprise budget: the budget authority is unavailable or has no acknowledged hold for this lane (..)` | `authority_unavailable` (fails closed, never local) | `circuit_open`, `runtime_busy`, `no_acked_hold`, `unavailable`, `unauthenticated`, `wrong_pool`, `conflict`, `invalid`, `internal`, `connector_failure` | Check the connector and authority endpoint; run `corporate-budget test <id>`; `doctor` |
-| `Libra shared budget file is invalid (..)` | `config_invalid` | `registration_missing`, `registration_disabled`, `registration_unapproved`, `registration_unreadable`, `approval_drift`, `registration_invalid`, `request_invalid`, `incompatible`, `identity_unwritable`, `identity_unreadable`, `installation_unregistered`, `installation_id_invalid`, `lane_key_invalid`, `lane_key_permissions`, `identity_invalid:<reason>` (a session or agent id Libra cannot key a hold on), `prompt_replay`, `pool_unit_mismatch`, `pool_key_conflict` | Fix the file or registration, or re-approve (section 5). Under the block these are denials, never a silent allow |
+| `Libra shared budget file is invalid (..)` | `config_invalid` | `registration_missing`, `registration_disabled`, `registration_unapproved`, `registration_unreadable`, `approval_drift`, `connector_untrusted:<reason>`, `installation_cloned`, `installation_binding_invalid`, `registration_invalid`, `request_invalid`, `incompatible`, `identity_unwritable`, `identity_unreadable`, `installation_unregistered`, `installation_id_invalid`, `lane_key_invalid`, `lane_key_permissions`, `identity_invalid:<reason>` (a session or agent id Libra cannot key a hold on), `prompt_replay`, `pool_unit_mismatch`, `pool_key_conflict` | Fix the file or registration, or re-approve (section 5). Under the block these are denials, never a silent allow |
 | `Libra shared monthly budget exhausted: ...` | `cap_exhausted` | none | Local per-installation ceiling reached; raise `monthly_cap_usd_cents` (applies to the next prompt) |
 | `... daemon unreachable ...` | hook-side | none | Start the daemon. A turn already admitted continues; no new turn can start |
 
@@ -311,6 +334,8 @@ appear once per check; the ids and severities below are those of `21f2c5a`.
 |---|---|---|
 | `enterprise_registration` | Error | Directory missing/unreadable/holds an invalid file; no registration with that id; disabled; or unapproved. Every prompt is denied `config_invalid`. Fix the file, or run `register`/`enable` then `approve`. |
 | `enterprise_connector_digest` | Error / Warn | Error: connector, manifest, launch tuple or a runtime file changed or cannot be read since approval (`approval_drift`): review the change, `approve` again. Warn: not checked, no usable registration. Measured from disk; the connector is not run |
+| `enterprise_connector_trust` | Error / Warn | Error: the connector executable, a runtime file or a directory on their path is untrusted (`world_writable`, `group_writable`, `not_owned_by_trusted_user`, `setuid_or_setgid`, `not_regular_file`, `too_many_symlinks`); every prompt is denied until fixed, then `corporate-budget verify <id>`. Warn: no usable registration to check. Metadata only; the connector is not run |
+| `enterprise_installation_binding` | Ok / Warn / Error | Warn: not created yet, or an id from before the binding existed (it is bound on the next admission). Error: this directory is a copy or restore of another (`installation_cloned`), or the binding file is invalid; fix with section 3.6 |
 | `enterprise_installation_id` | Warn | Missing (created by the first admission), or mode readable by others: `chmod 600`. Error if not a regular file or not inspectable |
 | `enterprise_lane_key` | Error / Warn | Mode readable by others: Error, prompts denied until `chmod 600`. Warn while not yet created. Error if not a regular file |
 | `enterprise_runtime` | Warn | Daemon did not answer, did not report enterprise state (restart it after upgrading), or was busy: runtime checks below were not made. Run again |
@@ -338,8 +363,9 @@ the authority's with its age. Contract section 10 owns the full list. In short,
 - Spend that bypasses Libra hooks is not counted unless the authority's
   `spent_other` includes it. Subagents are charged after the fact, not admitted.
 - Same-user trust boundary: a process of the same OS user can edit
-  `shared-budget.json`, the ledger or the connector, delete the block, clone the
-  state directory or stop the daemon. Digests catch connector drift, not an
+  `shared-budget.json`, the ledger or the connector, delete the block, rewrite the
+  installation binding or stop the daemon. A plain copy of the state directory is
+  detected and refused; a disk image or VM clone keeps inode numbers and is not. Digests catch connector drift, not an
   attacker. Responses are not signed.
 - Amounts are Libra's list-price-equivalent estimates (or flat holds), not your
   invoice.
