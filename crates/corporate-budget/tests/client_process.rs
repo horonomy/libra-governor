@@ -102,6 +102,31 @@ fn reserve_granted_round_trips_and_sends_the_expected_request() {
 }
 
 #[test]
+fn exchange_refuses_an_untrusted_connector_without_spawning() {
+    use corporate_budget::trust::TrustReason;
+    let _guard = SUBPROCESS_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let (rig, mut client) = connect("ok", &reserve_granted(), 1500);
+
+    // Digests are unchanged: only the directory's mode moves after approval.
+    fs::set_permissions(rig.dir.path(), fs::Permissions::from_mode(0o777)).unwrap();
+    let refused = reserve(&mut client).unwrap_err();
+    fs::set_permissions(rig.dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+
+    assert_eq!(refused, CallError::Untrusted(TrustReason::WorldWritable));
+    assert_eq!(refused.certainty(), Certainty::Definite);
+    assert!(!refused.trips_breaker());
+    assert!(!client.breaker().is_open(Instant::now()));
+    // The connector writes the request it reads here when (and only when) it runs.
+    assert!(
+        !rig.capture.exists(),
+        "the connector must not have been spawned"
+    );
+
+    // Once the directory is private again the same client works.
+    assert!(reserve(&mut client).is_ok());
+}
+
+#[test]
 fn authority_denial_is_a_success_frame_and_keeps_the_circuit_closed() {
     let _guard = SUBPROCESS_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let (_rig, mut client) = connect("ok", &reserve_denied(), 1500);
