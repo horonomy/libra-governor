@@ -11,6 +11,11 @@ Control file (optional) `{"mode": ...}`:
   apply_then_crash    reserve is applied, then exit 1 without a frame
   crash_before_apply  reserve exits 1 before applying anything
   wrong_pool          every envelope names another pool
+  garbage             stdout is not JSON, exit 0
+  trailing            a valid frame followed by more output, exit 0
+  oversize            a valid frame larger than the 64 KiB response cap
+  echo_mismatch       the frame echoes a different request id
+  (a slow answer is `delay_ms` above the client deadline)
 Also `{"lapse": true}`: `get` reports a granted hold as `lapsed`, and
 `{"delay_ms": N}`: every op sleeps N ms before it is handled.
 """
@@ -88,7 +93,17 @@ def reply(state, mode, op, request_id, result):
     }
     if request_id is not None:
         frame["request_id"] = request_id
-    sys.stdout.write(json.dumps(frame))
+    if mode == "echo_mismatch" and request_id is not None:
+        frame["request_id"] = "not-" + request_id
+    if mode == "garbage":
+        sys.stdout.write("this is not a frame")
+        return
+    if mode == "oversize":
+        frame["pad"] = "x" * (80 * 1024)
+    text = json.dumps(frame)
+    if mode == "trailing":
+        text += '{"second":"frame"}'
+    sys.stdout.write(text)
 
 
 def error(code, retry="later"):
