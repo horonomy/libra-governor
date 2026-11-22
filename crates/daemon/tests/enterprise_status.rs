@@ -2,7 +2,7 @@
 //! identity checks. Files and ledger only; no connector is ever run.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 
 use corporate_budget::identity;
@@ -54,6 +54,19 @@ fn registration(executable: &Path, approved: bool) -> Registration {
     identity::approve(registration, measured).unwrap()
 }
 
+/// The binding the daemon writes: inode and birth time of `corporate-budget/`.
+fn write_binding(home: &Path) {
+    let metadata = fs::metadata(home).unwrap();
+    let btime = metadata
+        .created()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or_else(|| "none".to_string(), |d| d.as_nanos().to_string());
+    let path = home.join("installation_binding");
+    fs::write(&path, format!("v1 ino={} btime={btime}\n", metadata.ino())).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+}
+
 /// A state dir with an enterprise block, a connector file that is never run,
 /// and (optionally) its registration and identity files.
 struct Fixture {
@@ -94,6 +107,7 @@ impl Fixture {
             for name in ["installation_id", "lane_key"] {
                 fs::set_permissions(home.join(name), fs::Permissions::from_mode(0o600)).unwrap();
             }
+            write_binding(&home);
         }
         Self { dir, connector }
     }
@@ -118,7 +132,7 @@ fn level(checks: &[DoctorCheck], id: &str) -> CheckLevel {
 #[test]
 fn a_healthy_registration_and_identity_pass_every_check() {
     let checks = Fixture::new(Some(true), true).checks();
-    assert_eq!(checks.len(), 5);
+    assert_eq!(checks.len(), 6);
     assert!(
         checks.iter().all(|c| c.level == CheckLevel::Ok),
         "{checks:?}"
@@ -159,6 +173,49 @@ fn an_untrusted_connector_is_a_doctor_error_and_nothing_is_spawned() {
             "enterprise_connector_trust"
         ),
         CheckLevel::Warn
+    );
+}
+
+#[test]
+fn a_copied_state_directory_is_a_doctor_error() {
+    let fixture = Fixture::new(Some(true), true);
+    let copy = tempfile::tempdir().unwrap();
+    let status = std::process::Command::new("/bin/cp")
+        .arg("-R")
+        .arg(fixture.dir.path().join("corporate-budget"))
+        .arg(copy.path().join("corporate-budget"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    let checks = enterprise_budget::doctor_checks(copy.path(), REGISTRATION_ID);
+    assert_eq!(
+        level(&checks, "enterprise_installation_binding"),
+        CheckLevel::Error
+    );
+    let message = message(&checks, "enterprise_installation_binding");
+    assert!(
+        message.contains("rotate-installation-id --abandon-copied-ops"),
+        "{message}"
+    );
+    assert!(message.contains("daemon stop"), "{message}");
+    // The original is untouched and still bound.
+    assert_eq!(
+        level(&fixture.checks(), "enterprise_installation_binding"),
+        CheckLevel::Ok
+    );
+
+    // No id yet is a warning, not an error; a garbled binding is an error.
+    let fresh = Fixture::new(Some(true), false);
+    assert_eq!(
+        level(&fresh.checks(), "enterprise_installation_binding"),
+        CheckLevel::Warn
+    );
+    let home = fixture.dir.path().join("corporate-budget");
+    fs::write(home.join("installation_binding"), "garbage").unwrap();
+    assert_eq!(
+        level(&fixture.checks(), "enterprise_installation_binding"),
+        CheckLevel::Error
     );
 }
 

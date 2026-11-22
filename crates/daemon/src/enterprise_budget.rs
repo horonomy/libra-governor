@@ -20,8 +20,9 @@
 //! # State
 //!
 //! `<state_dir>/corporate-budget/installation_id` (a random UUID, created at
-//! first use, `0600`) and `lane_key` (random, `0600`, the HMAC key of the
-//! `lane_ref` the authority sees). Leases and the cached balance live in
+//! first use, `0600`), `installation_binding` (ties the id to this directory
+//! so a copy is refused, see [`crate::enterprise_binding`]) and `lane_key`
+//! (random, `0600`, the HMAC key of the `lane_ref` the authority sees). Leases and the cached balance live in
 //! process memory only: a restart counts every lease as elapsed.
 
 use std::collections::{BTreeMap, HashMap};
@@ -456,6 +457,10 @@ fn load_identity(home: &Path, create: bool) -> Result<Identity, Denial> {
     if Uuid::parse_str(&installation_id).is_err() {
         return Err(Denial::config("installation_id_invalid"));
     }
+    // A copied state directory carries this id: refuse it (and a garbled
+    // binding) before anything is sent under the id. Binds a legacy id only
+    // where the caller may create state.
+    crate::enterprise_binding::require_bound(home, create).map_err(Denial::config)?;
     let lane_key = identity_file(home, LANE_KEY_FILE, create, || {
         format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
     })?;
@@ -1910,7 +1915,48 @@ pub fn doctor_checks(state_dir: &Path, registration_id: &str) -> Vec<DoctorCheck
     });
 
     out.extend(identity_checks(&home));
+    out.push(binding_check(&home));
     out
+}
+
+fn binding_check(home: &Path) -> DoctorCheck {
+    use crate::enterprise_binding::{binding_status, BindingStatus};
+    const ID: &str = "enterprise_installation_binding";
+    match binding_status(home) {
+        BindingStatus::Bound => check(
+            ID,
+            CheckLevel::Ok,
+            "the installation id is bound to this state directory",
+        ),
+        BindingStatus::Unbound if !home.join(INSTALLATION_FILE).exists() => check(
+            ID,
+            CheckLevel::Warn,
+            "no installation binding yet; it is created with the installation id by the first \
+             admission",
+        ),
+        BindingStatus::Unbound => check(
+            ID,
+            CheckLevel::Warn,
+            "the installation id has no binding to this directory (created before bindings \
+             existed); the next admission binds it",
+        ),
+        BindingStatus::Cloned => check(
+            ID,
+            CheckLevel::Error,
+            "this state directory is a copy: the installation id belongs to the original, so \
+             every prompt is denied (installation_cloned) and nothing is sent under it. Fix: \
+             `libra-governor daemon stop`, then `libra-governor corporate-budget \
+             rotate-installation-id --abandon-copied-ops` (the copied owed ops are abandoned, \
+             never sent; the original keeps them)",
+        ),
+        BindingStatus::Invalid => check(
+            ID,
+            CheckLevel::Error,
+            "installation_binding is unreadable or malformed, so every prompt is denied \
+             (installation_binding_invalid); if this directory is the original, remove the file \
+             and the next admission rebinds it, after checking it is not a copy",
+        ),
+    }
 }
 
 /// Names the file or directory, the reason and the fix. The digests are

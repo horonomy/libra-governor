@@ -377,6 +377,20 @@ fn installation_id(home: &Path, create: bool) -> Outcome<String> {
     if uuid::Uuid::parse_str(&id).is_err() {
         return Err(fail("installation_id_invalid", "not a UUID"));
     }
+    // The same gate as the daemon: a copied state directory must not send
+    // describe or balance under the original's id.
+    libra_governor_daemon::enterprise_binding::require_bound(home, create).map_err(|code| {
+        fail(
+            code,
+            if code == "installation_cloned" {
+                "this state directory is a copy of the one the installation id was created in; \
+                 stop the daemon and run `libra-governor corporate-budget rotate-installation-id \
+                 --abandon-copied-ops`"
+            } else {
+                "the installation binding could not be read or written"
+            },
+        )
+    })?;
     Ok(id)
 }
 

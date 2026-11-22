@@ -1128,7 +1128,21 @@ fn identity_files_are_private_and_a_readable_lane_key_is_refused() {
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .collect();
     names.sort();
-    assert_eq!(names, vec!["installation_id", "lane_key", "registrations"]);
+    assert_eq!(
+        names,
+        vec![
+            "installation_binding",
+            "installation_id",
+            "lane_key",
+            "registrations"
+        ]
+    );
+    let binding_mode = fs::metadata(home.join("installation_binding"))
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(binding_mode, 0o600);
 
     fs::set_permissions(home.join("lane_key"), fs::Permissions::from_mode(0o640)).unwrap();
     let (reason, detail) = denied(node.admit("s2", Some("p2")));
