@@ -1267,10 +1267,11 @@ fn a_late_settle_after_a_mirrored_local_expiry_is_sent_as_seq_2_and_amends() {
     let all = settles(&rig);
     assert_eq!(all.len(), 2, "{all:?}");
     assert_eq!(all[1]["seq"], 2);
-    assert!(
-        all[1]["basis"].is_null(),
-        "a real settle carries no expiry basis"
+    assert_ne!(
+        all[1]["basis"], "local_expiry",
+        "a real settle carries the pricing basis, not the expiry basis"
     );
+    assert!(all[1]["basis"].is_string(), "{all:?}");
     assert_eq!(all[1]["actual"], 1_000);
     let amended = rig.state()["holds"]
         .as_object()
