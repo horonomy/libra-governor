@@ -13,7 +13,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use corporate_budget::binding::BindingError;
@@ -22,6 +22,7 @@ use corporate_budget::identity::{self, MeasuredIdentity};
 use corporate_budget::registration::{
     check_uniqueness, load_registration_file, load_registrations, Registration,
 };
+use corporate_budget::trust::{self, Subject, Untrusted};
 use corporate_budget::wire::{DescribeResult, Frame};
 use libra_governor_daemon::enterprise_budget::{
     rotate_installation_id, RotateError, HOME_DIR_NAME,
@@ -697,155 +698,39 @@ fn path_display(path: &str) -> String {
     }
 }
 
-/// Owner, group and mode of one file or directory.
-struct Facts {
-    uid: u32,
-    gid: u32,
-    mode: u32,
-}
-
-impl Facts {
-    fn of(metadata: &fs::Metadata) -> Self {
-        Facts {
-            uid: metadata.uid(),
-            gid: metadata.gid(),
-            mode: metadata.mode(),
-        }
-    }
-}
-
-/// Root-only groups: gid 0, and macOS `admin` (80), whose members can
-/// already administer the machine.
-fn trusted_gid(gid: u32) -> bool {
-    gid == 0 || (cfg!(target_os = "macos") && gid == 80)
-}
-
-/// Why something on the connector's path cannot be trusted, in a fixed
-/// vocabulary. `me` is the current uid. A sticky world-writable directory
-/// (`/tmp`) is accepted because other users cannot replace our entries in it.
-fn judge(facts: &Facts, is_dir: bool, me: u32) -> Option<&'static str> {
-    let world_writable = facts.mode & 0o002 != 0;
-    if facts.uid != 0 && facts.uid != me {
-        return Some("not_owned_by_trusted_user");
-    }
-    if !is_dir && facts.mode & 0o6000 != 0 {
-        return Some("setuid_or_setgid");
-    }
-    if is_dir && world_writable && facts.mode & 0o1000 != 0 {
-        return None;
-    }
-    if world_writable {
-        return Some("world_writable");
-    }
-    if facts.mode & 0o020 != 0 && !trusted_gid(facts.gid) {
-        return Some("group_writable");
-    }
-    None
-}
-
 /// `<why>: <what>` for the first reason `path` must not be run as a budget
-/// connector: not a regular file, or the file or any directory above it
-/// (resolved through symlinks, both the link's own directory and the
-/// target's) fails [`judge`]. An unreadable path is left to measurement.
+/// connector (see [`trust::check_file`]).
 fn untrusted_file(label: &str, path: &str) -> Option<String> {
-    let me = rustix::process::geteuid().as_raw();
-    let shown = sanitize(path, 4_096);
-    let target = fs::metadata(path).ok()?;
-    if !target.is_file() {
-        return Some(format!("not_regular_file: {label} {shown}"));
-    }
-    if let Some(why) = judge(&Facts::of(&target), false, me) {
-        return Some(format!("{why}: {label} {shown}"));
-    }
-    let canonical = fs::canonicalize(path).ok()?;
-    let mut dirs: Vec<PathBuf> = canonical
-        .ancestors()
-        .skip(1)
-        .map(Path::to_path_buf)
-        .collect();
-    if let Some(parent) = Path::new(path)
-        .parent()
-        .and_then(|p| fs::canonicalize(p).ok())
-    {
-        dirs.extend(parent.ancestors().map(Path::to_path_buf));
-    }
-    // Every directory the OS visits resolving the path as written, hop by hop:
-    // the one that holds each symlink passed through is above neither
-    // canonical path, yet whoever can write there can repoint the link
-    // between the digest and the exec.
-    match directories_on_path(Path::new(path)) {
-        Ok(visited) => dirs.extend(visited),
-        Err(()) => return Some(format!("too_many_symlinks: {label} {shown}")),
-    }
-    dirs.into_iter().find_map(|dir| {
-        let why = judge(&Facts::of(&fs::metadata(&dir).ok()?), true, me)?;
-        Some(format!(
-            "{why}: directory {} of {label} {shown}",
-            sanitize(&dir.to_string_lossy(), 4_096)
-        ))
-    })
+    let subject = if label == "executable" {
+        Subject::Executable
+    } else {
+        Subject::RuntimeFile
+    };
+    trust::check_file(subject, path)
+        .err()
+        .map(|why| describe_untrusted(&why))
 }
 
-/// Symlinks one path may pass through before it is refused (the kernel's own
-/// limit is 40 on Linux, 32 on macOS).
-const MAX_SYMLINK_HOPS: usize = 40;
-
-/// The directories visited resolving an absolute `path` one component at a
-/// time: each directory that contains a component, including the directory
-/// that holds every symlink passed through and every directory a link leads
-/// into, however many hops. `Err(())` when the hop limit is exceeded. An
-/// unreadable component ends the walk (measurement reports it).
-fn directories_on_path(path: &Path) -> Result<Vec<PathBuf>, ()> {
-    fn push_reversed(stack: &mut Vec<std::ffi::OsString>, path: &Path) {
-        for component in path.components().rev() {
-            stack.push(component.as_os_str().to_os_string());
-        }
+fn describe_untrusted(why: &Untrusted) -> String {
+    let label = match why.subject {
+        Subject::Executable => "executable",
+        Subject::RuntimeFile => "runtime file",
+    };
+    let shown = sanitize(&why.path, 4_096);
+    match &why.dir {
+        Some(dir) => format!(
+            "{}: directory {} of {label} {shown}",
+            why.reason.as_str(),
+            sanitize(&dir.to_string_lossy(), 4_096)
+        ),
+        None => format!("{}: {label} {shown}", why.reason.as_str()),
     }
-    let mut visited: Vec<PathBuf> = Vec::new();
-    let mut current = PathBuf::from("/");
-    let mut pending: Vec<std::ffi::OsString> = Vec::new();
-    push_reversed(&mut pending, path);
-    let mut hops = 0usize;
-    while let Some(name) = pending.pop() {
-        if name == "/" {
-            current = PathBuf::from("/");
-            continue;
-        }
-        if name == "." {
-            continue;
-        }
-        if name == ".." {
-            current.pop();
-            continue;
-        }
-        visited.push(current.clone());
-        let next = current.join(&name);
-        match fs::symlink_metadata(&next) {
-            Ok(meta) if meta.file_type().is_symlink() => {
-                hops += 1;
-                if hops > MAX_SYMLINK_HOPS {
-                    return Err(());
-                }
-                let Ok(target) = fs::read_link(&next) else {
-                    return Ok(visited);
-                };
-                push_reversed(&mut pending, &target);
-            }
-            Ok(_) => current = next,
-            Err(_) => return Ok(visited),
-        }
-    }
-    Ok(visited)
 }
 
 fn untrusted(registration: &Registration) -> Option<String> {
-    untrusted_file("executable", &registration.transport.executable).or_else(|| {
-        registration
-            .approval
-            .runtime_files
-            .iter()
-            .find_map(|file| untrusted_file("runtime file", &file.path))
-    })
+    trust::check_registration(registration)
+        .err()
+        .map(|why| describe_untrusted(&why))
 }
 
 /// The operator confirmed what was displayed: refuse if the connector files
@@ -1201,84 +1086,6 @@ fn rotate(args: &[String]) -> Outcome<()> {
 mod tests {
     use super::*;
 
-    const ME: u32 = 501;
-
-    fn facts(uid: u32, gid: u32, mode: u32) -> Facts {
-        Facts { uid, gid, mode }
-    }
-
-    #[test]
-    fn own_and_root_files_are_trusted() {
-        assert_eq!(judge(&facts(ME, 20, 0o100755), false, ME), None);
-        assert_eq!(judge(&facts(0, 0, 0o100755), false, ME), None);
-        assert_eq!(judge(&facts(ME, 20, 0o040700), true, ME), None);
-    }
-
-    #[test]
-    fn another_owner_is_refused_even_when_not_writable() {
-        assert_eq!(
-            judge(&facts(502, 20, 0o100755), false, ME),
-            Some("not_owned_by_trusted_user")
-        );
-        assert_eq!(
-            judge(&facts(502, 0, 0o041777), true, ME),
-            Some("not_owned_by_trusted_user")
-        );
-    }
-
-    #[test]
-    fn setuid_setgid_and_world_writable_files_are_refused() {
-        assert_eq!(
-            judge(&facts(ME, 20, 0o104755), false, ME),
-            Some("setuid_or_setgid")
-        );
-        assert_eq!(
-            judge(&facts(ME, 20, 0o102755), false, ME),
-            Some("setuid_or_setgid")
-        );
-        assert_eq!(
-            judge(&facts(ME, 20, 0o100757), false, ME),
-            Some("world_writable")
-        );
-        // The sticky bit does not excuse a world-writable file.
-        assert_eq!(
-            judge(&facts(ME, 20, 0o101757), false, ME),
-            Some("world_writable")
-        );
-    }
-
-    #[test]
-    fn group_write_needs_a_root_only_group() {
-        assert_eq!(
-            judge(&facts(ME, 20, 0o100775), false, ME),
-            Some("group_writable")
-        );
-        assert_eq!(judge(&facts(ME, 0, 0o100775), false, ME), None);
-        let admin = judge(&facts(ME, 80, 0o100775), false, ME);
-        if cfg!(target_os = "macos") {
-            assert_eq!(admin, None);
-        } else {
-            assert_eq!(admin, Some("group_writable"));
-        }
-    }
-
-    #[test]
-    fn directories_follow_the_tmp_rule() {
-        // /tmp: root-owned, sticky, world-writable.
-        assert_eq!(judge(&facts(0, 0, 0o041777), true, ME), None);
-        assert_eq!(judge(&facts(ME, 20, 0o041777), true, ME), None);
-        assert_eq!(
-            judge(&facts(0, 0, 0o040777), true, ME),
-            Some("world_writable")
-        );
-        assert_eq!(
-            judge(&facts(ME, 20, 0o040775), true, ME),
-            Some("group_writable")
-        );
-        // A setgid directory is ordinary.
-        assert_eq!(judge(&facts(ME, 20, 0o042755), true, ME), None);
-    }
-
     #[test]
     fn the_directory_holding_a_symlink_on_the_path_is_judged_too() {
         use std::os::unix::fs::{symlink, PermissionsExt};
@@ -1334,20 +1141,5 @@ mod tests {
         let why =
             untrusted_file("executable", path).expect("the second link's directory is refused");
         assert!(why.starts_with("world_writable: directory"), "{why}");
-    }
-
-    #[test]
-    fn a_symlink_loop_is_refused_not_followed_forever() {
-        use std::os::unix::fs::symlink;
-        let root = tempfile::tempdir().unwrap();
-        let a = root.path().join("a");
-        let b = root.path().join("b");
-        symlink(&b, &a).unwrap();
-        symlink(&a, &b).unwrap();
-        assert_eq!(
-            directories_on_path(&a.join("exe")),
-            Err(()),
-            "a loop exceeds the hop limit"
-        );
     }
 }
