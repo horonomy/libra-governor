@@ -262,6 +262,18 @@ pub struct MirrorBacklogItem {
     pub basis: Option<&'static str>,
 }
 
+/// What an installation id still owes the authority, or what abandoning it
+/// resolved: ops (and backlog items not yet journalled) with their amounts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct AbandonedOps {
+    pub count: u64,
+    pub amount: u64,
+}
+
+/// `last_error_code` of an op resolved by
+/// [`LedgerStore::abandon_enterprise_installation`].
+pub const ABANDONED_CLONE_CODE: &str = "abandoned_clone";
+
 /// Expired-unsettled holds the reconciler classified as orphan: no op is
 /// sent, the authority's provisional charge stays. For status and doctor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -1446,5 +1458,90 @@ impl LedgerStore {
         }
         tx.commit().map_err(LedgerError::from)?;
         Ok(tagged)
+    }
+    /// Pending and in-doubt ops of `installation_id` plus backlog items that
+    /// have no op yet: what [`Self::abandon_enterprise_installation`] would
+    /// resolve. Read-only; due or backing off alike.
+    pub fn enterprise_owed_ops(
+        &self,
+        installation_id: &str,
+        now: OffsetDateTime,
+    ) -> Result<AbandonedOps, LedgerError> {
+        let (mut count, mut amount) = self.owed_op_sums(installation_id)?;
+        let horizon = now + Duration::days(3650);
+        for item in self.enterprise_mirror_backlog(installation_id, horizon, usize::MAX)? {
+            if item.op.is_none() {
+                count += 1;
+                amount = amount.saturating_add(item.amount);
+            }
+        }
+        Ok(AbandonedOps { count, amount })
+    }
+
+    fn owed_op_sums(&self, installation_id: &str) -> Result<(u64, u64), LedgerError> {
+        let (count, amount): (i64, i64) = self.conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(amount), 0) FROM enterprise_budget_ops
+             WHERE installation_id = ?1 AND state IN ('pending', 'in_doubt')",
+            [installation_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        Ok((
+            u64::try_from(count).map_err(|_| invalid())?,
+            u64::try_from(amount).map_err(|_| invalid())?,
+        ))
+    }
+
+    /// Gives up everything `installation_id` owes the authority, for a state
+    /// directory that is a copy of the installation that owns the id (the
+    /// original sends those ops; the copy must never send them under it).
+    /// One immediate transaction: tags charges and turns the mode off
+    /// ([`Self::set_enterprise_mode`]), journals every unjournalled backlog
+    /// item as `pending`, then marks every `pending` or `in_doubt` op of the
+    /// id `resolved` with [`ABANDONED_CLONE_CODE`].
+    ///
+    /// This is the one place an op leaves `pending` or `in_doubt` without an
+    /// authority answer or a lookup, so it bypasses `may_become`; the state
+    /// is an existing one, so no migration is needed. Idempotent: a second
+    /// call finds nothing and returns zero.
+    pub fn abandon_enterprise_installation(
+        &mut self,
+        installation_id: &str,
+        now: OffsetDateTime,
+    ) -> Result<AbandonedOps, EnterpriseOpError> {
+        self.with_immediate_transaction(|store| {
+            store.set_enterprise_mode(installation_id, false, now)?;
+            let horizon = now + Duration::days(3650);
+            for item in store.enterprise_mirror_backlog(installation_id, horizon, usize::MAX)? {
+                if item.op.is_some() {
+                    continue;
+                }
+                let key = uuid::Uuid::new_v4().to_string();
+                match store.ensure_enterprise_mirror_op(
+                    NewMirrorOp {
+                        request_id: &key,
+                        installation_id,
+                        kind: item.kind,
+                        reservation_id: item.reservation_id,
+                        amount: item.amount,
+                        basis: item.basis,
+                    },
+                    now,
+                ) {
+                    Ok(_) => {}
+                    Err(EnterpriseOpError::Ledger(e)) => return Err(e.into()),
+                    // An id or amount conflict journals nothing for this item.
+                    Err(_) => {}
+                }
+            }
+            let (count, amount) = store.owed_op_sums(installation_id)?;
+            store.conn.execute(
+                "UPDATE enterprise_budget_ops
+                 SET state = 'resolved', last_error_code = ?1, next_attempt_at = NULL,
+                     updated_at = ?2
+                 WHERE installation_id = ?3 AND state IN ('pending', 'in_doubt')",
+                rusqlite::params![ABANDONED_CLONE_CODE, rfc3339(now)?, installation_id],
+            )?;
+            Ok::<_, EnterpriseOpError>(AbandonedOps { count, amount })
+        })
     }
 }

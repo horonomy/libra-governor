@@ -26,6 +26,7 @@ use serde::de::DeserializeOwned;
 use crate::binding::{self, BindingError};
 use crate::identity::{self, IdentityError};
 use crate::registration::{Registration, RegistrationError};
+use crate::trust::{self, TrustReason};
 use crate::wire::{
     self, Amount, BalanceResult, ChargeResult, Decoded, DescribeResult, ErrorCode, Frame,
     GetResult, Id, Op, ReleaseResult, Request, RequestBody, ReserveResult, Retry, SettleResult,
@@ -143,6 +144,10 @@ pub enum CallError {
     Registration(RegistrationError),
     #[error("approved identity check failed: {0}")]
     Identity(IdentityError),
+    /// The connector path failed the permission check ([`crate::trust`]);
+    /// carries the reason only, never a path.
+    #[error("connector path is not trusted: {}", .0.as_str())]
+    Untrusted(TrustReason),
     #[error("request could not be encoded: {0}")]
     Encode(WireError),
     #[error("circuit open, retry in {retry_in:?}")]
@@ -180,6 +185,7 @@ impl CallError {
             | CallError::Spawn => Some(ErrorCode::Unavailable),
             CallError::Registration(_)
             | CallError::Identity(_)
+            | CallError::Untrusted(_)
             | CallError::Encode(_)
             | CallError::CircuitOpen { .. } => None,
         }
@@ -190,6 +196,7 @@ impl CallError {
             // Never sent: no process started or nothing was spawned.
             CallError::Registration(_)
             | CallError::Identity(_)
+            | CallError::Untrusted(_)
             | CallError::Encode(_)
             | CallError::CircuitOpen { .. }
             | CallError::Spawn => Certainty::Definite,
@@ -198,7 +205,13 @@ impl CallError {
                 code: ErrorCode::NotAuthorized,
                 ..
             } => Certainty::Definite,
-            _ => Certainty::InDoubt,
+            CallError::Timeout
+            | CallError::Exit
+            | CallError::Oversize
+            | CallError::Io
+            | CallError::Garbage
+            | CallError::Binding(_)
+            | CallError::Authority { .. } => Certainty::InDoubt,
         }
     }
 
@@ -214,12 +227,19 @@ impl CallError {
         match self {
             CallError::Registration(_)
             | CallError::Identity(_)
+            | CallError::Untrusted(_)
             | CallError::Encode(_)
             | CallError::CircuitOpen { .. } => false,
             CallError::Authority { code, .. } => {
                 !matches!(code, ErrorCode::Conflict | ErrorCode::NotAuthorized)
             }
-            _ => true,
+            CallError::Spawn
+            | CallError::Timeout
+            | CallError::Exit
+            | CallError::Oversize
+            | CallError::Io
+            | CallError::Garbage
+            | CallError::Binding(_) => true,
         }
     }
 }
@@ -341,6 +361,10 @@ impl Client {
             .validate()
             .map_err(CallError::Registration)?;
         identity::verify_identity(&self.registration).map_err(CallError::Identity)?;
+        // Before anything is encoded or spawned: a connector whose path an
+        // untrusted user could rewrite is never run, even with unchanged digests.
+        trust::check_registration(&self.registration)
+            .map_err(|refusal| CallError::Untrusted(refusal.reason))?;
         let request = Request::new(
             self.installation_id.clone(),
             self.registration.binding.pool.clone(),

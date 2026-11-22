@@ -20,8 +20,9 @@
 //! # State
 //!
 //! `<state_dir>/corporate-budget/installation_id` (a random UUID, created at
-//! first use, `0600`) and `lane_key` (random, `0600`, the HMAC key of the
-//! `lane_ref` the authority sees). Leases and the cached balance live in
+//! first use, `0600`), `installation_binding` (ties the id to this directory
+//! so a copy is refused, see [`crate::enterprise_binding`]) and `lane_key`
+//! (random, `0600`, the HMAC key of the `lane_ref` the authority sees). Leases and the cached balance live in
 //! process memory only: a restart counts every lease as elapsed.
 
 use std::collections::{BTreeMap, HashMap};
@@ -39,8 +40,8 @@ use corporate_budget::wire::{
 };
 use libra_governor_domain::{ReservationState, SharedPoolReservation};
 use libra_governor_ledger::{
-    EnterpriseOp, EnterpriseOpError, EnterpriseOpKind, EnterpriseOpState, LedgerStore,
-    MirrorBacklogItem, NewMirrorOp, OpDetail, OrphanExpiries,
+    AbandonedOps, EnterpriseOp, EnterpriseOpError, EnterpriseOpKind, EnterpriseOpState,
+    LedgerStore, MirrorBacklogItem, NewMirrorOp, OpDetail, OrphanExpiries,
 };
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
@@ -140,6 +141,7 @@ fn call_code(error: &CallError) -> &'static str {
     match error {
         CallError::Registration(_) => "registration_invalid",
         CallError::Identity(_) => "approval_drift",
+        CallError::Untrusted(reason) => reason.denial_code(),
         CallError::Encode(_) => "request_invalid",
         CallError::CircuitOpen { .. } => "circuit_open",
         other => other
@@ -152,9 +154,10 @@ fn call_code(error: &CallError) -> &'static str {
 fn denial_for(error: &CallError) -> Denial {
     let code = call_code(error);
     match error {
-        CallError::Registration(_) | CallError::Identity(_) | CallError::Encode(_) => {
-            Denial::config(code)
-        }
+        CallError::Registration(_)
+        | CallError::Identity(_)
+        | CallError::Untrusted(_)
+        | CallError::Encode(_) => Denial::config(code),
         CallError::Authority {
             code: ErrorCode::NotAuthorized,
             ..
@@ -171,6 +174,7 @@ fn reserve_failure_state(error: &CallError) -> EnterpriseOpState {
     match error {
         CallError::Registration(_)
         | CallError::Identity(_)
+        | CallError::Untrusted(_)
         | CallError::Encode(_)
         | CallError::CircuitOpen { .. }
         | CallError::Authority {
@@ -453,6 +457,10 @@ fn load_identity(home: &Path, create: bool) -> Result<Identity, Denial> {
     if Uuid::parse_str(&installation_id).is_err() {
         return Err(Denial::config("installation_id_invalid"));
     }
+    // A copied state directory carries this id: refuse it (and a garbled
+    // binding) before anything is sent under the id. Binds a legacy id only
+    // where the caller may create state.
+    crate::enterprise_binding::require_bound(home, create).map_err(Denial::config)?;
     let lane_key = identity_file(home, LANE_KEY_FILE, create, || {
         format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
     })?;
@@ -829,12 +837,18 @@ pub(crate) fn lane_hold_is_acked(
 }
 
 /// Denies when the connector or its registration no longer matches the
-/// approval (contract section 8): measured from disk, the connector is not
-/// run. Check and Admit call this so a swapped connector is refused even on a
+/// approval (contract section 8) or its path is no longer trusted: measured
+/// from disk, the connector is not run. Check and Admit call this so a swapped connector is refused even on a
 /// path that would spawn nothing (reusing an acked hold, a fresh cache).
 fn deny_on_drift(guard: &Guard<'_>) -> Result<(), Denial> {
-    corporate_budget::identity::verify_identity(active_ref(guard).client.registration())
-        .map_err(|_| Denial::config("approval_drift"))
+    let registration = active_ref(guard).client.registration();
+    corporate_budget::identity::verify_identity(registration)
+        .map_err(|_| Denial::config("approval_drift"))?;
+    // The same path-permission check the client runs before a spawn, so a
+    // connector directory made writable after approval is denied on paths
+    // that would spawn nothing too.
+    corporate_budget::trust::check_registration(registration)
+        .map_err(|refusal| Denial::config(refusal.reason.denial_code()))
 }
 
 /// Locks the enterprise state for `Check` (read-only: the identity is never
@@ -932,7 +946,10 @@ fn note_failure_as(
 ) -> Result<(), SharedBudgetError> {
     if matches!(
         error,
-        CallError::Registration(_) | CallError::Identity(_) | CallError::CircuitOpen { .. }
+        CallError::Registration(_)
+            | CallError::Identity(_)
+            | CallError::Untrusted(_)
+            | CallError::CircuitOpen { .. }
     ) {
         report.paused = Some(call_code(error).to_string());
         return Ok(());
@@ -1042,11 +1059,12 @@ fn journal_mirror_op(
 /// Sends one mirror op. The authority-facing id of a settle or release is
 /// the reserve's; a charge uses its own journalled random id.
 ///
-/// Tracked, not built (M3): the contract's `settle` amend path (a higher
-/// `seq` for an already acked settle) is allocated by the ledger but is
-/// unreachable from this daemon in v0.0.5, because a settled local hold is
-/// final and nothing re-settles it; the fake authority and the ledger tests
-/// exercise the `seq` rules, the daemon never sends a second `seq`.
+/// The `settle` amend path (a higher `seq` once an earlier settle of the hold
+/// is acked) is reachable: the mirror of a superseded expired hold is `seq 1`
+/// (`local_expiry`, actual 0), and a late real settle of the same hold is
+/// journalled and sent as the next `seq`, which the authority applies as an
+/// amend (`a_late_settle_after_a_mirrored_local_expiry_is_sent_as_seq_2_and_amends`
+/// in `tests/enterprise_admission.rs`).
 fn mirror_one(
     active: &mut Active,
     ledger: &mut LedgerStore,
@@ -1417,6 +1435,25 @@ pub enum RotateError {
     Ledger(#[from] SharedBudgetError),
     #[error("the new installation id could not be written: {0}")]
     Io(String),
+    /// This state directory is a copy of the installation that owns the id
+    /// and no confirmation was given.
+    #[error(
+        "this state directory is a copy of the installation that owns the id; {} owed op(s) \
+         ({} cents) would be abandoned, never sent",
+        .owed.count, .owed.amount
+    )]
+    Cloned { owed: AbandonedOps },
+    /// Abandoning copied ops was asked for on a directory that is not a copy.
+    #[error("this state directory is not a copy; there is nothing to abandon")]
+    NotCloned,
+}
+
+/// What a rotation did: the new id, and (clone rotation only) what was
+/// abandoned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RotateOutcome {
+    pub fresh: String,
+    pub abandoned: Option<AbandonedOps>,
 }
 
 /// Passes a rotation drain may make before giving up.
@@ -1430,8 +1467,122 @@ pub fn rotate_installation_id(
     ledger: &mut LedgerStore,
     rt: &SharedBudgetRuntime,
 ) -> Result<String, RotateError> {
+    rotate_installation_id_with(ledger, rt, false).map(|outcome| outcome.fresh)
+}
+
+/// [`rotate_installation_id`], classifying the state directory first. A
+/// bound or unbound directory takes the drain-first path unchanged. A copy
+/// (see [`crate::enterprise_binding`]) refuses with [`RotateError::Cloned`]
+/// unless `abandon_copied_ops` is set, in which case the ops it carries under
+/// the original's id are given up rather than drained (the original owns
+/// them). `abandon_copied_ops` on anything but a copy is
+/// [`RotateError::NotCloned`].
+pub fn rotate_installation_id_with(
+    ledger: &mut LedgerStore,
+    rt: &SharedBudgetRuntime,
+    abandon_copied_ops: bool,
+) -> Result<RotateOutcome, RotateError> {
+    use crate::enterprise_binding::{binding_status, BindingStatus};
     let selector = selector_of(&rt.effective().state).ok_or(RotateError::NotEnterprise)?;
-    let mut guard = prepare(rt.enterprise(), state_dir(rt).as_deref(), &selector, true)
+    let home = state_dir(rt)
+        .map(|d| d.join(HOME_DIR_NAME))
+        .ok_or_else(|| RotateError::Io("no state directory".to_string()))?;
+    match (binding_status(&home), abandon_copied_ops) {
+        (BindingStatus::Cloned, true) => abandon_copied(ledger, rt, &home),
+        (BindingStatus::Cloned, false) => {
+            let id = read_trimmed(&home.join(INSTALLATION_FILE))
+                .map_err(|e| RotateError::Io(e.to_string()))?;
+            let owed = ledger
+                .enterprise_owed_ops(&id, rt.now())
+                .map_err(SharedBudgetError::from)?;
+            Err(RotateError::Cloned { owed })
+        }
+        (_, true) => Err(RotateError::NotCloned),
+        (_, false) => rotate_in_place(ledger, rt, &selector).map(|fresh| RotateOutcome {
+            fresh,
+            abandoned: None,
+        }),
+    }
+}
+
+/// Replaces `name` in `home` atomically with `text` (mode `0600`).
+fn replace_private_file(home: &Path, name: &str, text: &str) -> Result<(), RotateError> {
+    let staged = home.join(format!("{name}.new"));
+    let _ = std::fs::remove_file(&staged);
+    publish_new(&staged, text).map_err(|e| RotateError::Io(e.to_string()))?;
+    std::fs::rename(&staged, home.join(name)).map_err(|e| RotateError::Io(e.to_string()))
+}
+
+/// The clone path: no registration, no client, no connector call, no drain.
+/// Every step is safe to repeat and the binding is written last, so a crash
+/// anywhere leaves the directory still detected as a copy and a re-run
+/// converges.
+fn abandon_copied(
+    ledger: &mut LedgerStore,
+    rt: &SharedBudgetRuntime,
+    home: &Path,
+) -> Result<RotateOutcome, RotateError> {
+    let now = rt.now();
+    let id =
+        read_trimmed(&home.join(INSTALLATION_FILE)).map_err(|e| RotateError::Io(e.to_string()))?;
+    if Uuid::parse_str(&id).is_err() {
+        return Err(RotateError::Registration(
+            "installation_id_invalid".to_string(),
+        ));
+    }
+    // A reserve a crash left `pending` becomes in-doubt and its local hold is
+    // released, exactly as at start-up.
+    ledger.recover_pending_enterprise_ops(now).map_err(op_err)?;
+    // A live hold the authority acknowledged under the old id would settle
+    // under it and never be found again: expire it (prompt rows kept).
+    for op in ledger
+        .enterprise_reserve_ops_in_state(&id, EnterpriseOpState::Acked)
+        .map_err(SharedBudgetError::from)?
+    {
+        let Some(hold) = op
+            .reservation_id
+            .map(|rid| ledger.get_shared_reservation(rid))
+            .transpose()
+            .map_err(SharedBudgetError::from)?
+            .flatten()
+        else {
+            continue;
+        };
+        if hold.state == ReservationState::Active {
+            ledger
+                .expire_shared_hold(hold.id, now)
+                .map_err(SharedBudgetError::from)?;
+        }
+    }
+    let abandoned = ledger
+        .abandon_enterprise_installation(&id, now)
+        .map_err(op_err)?;
+    // The lane key is the HMAC key of every lane_ref the authority saw under
+    // the old id: the copy must not reproduce them.
+    replace_private_file(
+        home,
+        LANE_KEY_FILE,
+        &format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple()),
+    )?;
+    let fresh = Uuid::new_v4().to_string();
+    replace_private_file(home, INSTALLATION_FILE, &fresh)?;
+    *rt.enterprise()
+        .active
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = None;
+    crate::enterprise_binding::write_binding(home).map_err(|e| RotateError::Io(e.to_string()))?;
+    Ok(RotateOutcome {
+        fresh,
+        abandoned: Some(abandoned),
+    })
+}
+
+fn rotate_in_place(
+    ledger: &mut LedgerStore,
+    rt: &SharedBudgetRuntime,
+    selector: &EnterpriseSelector,
+) -> Result<String, RotateError> {
+    let mut guard = prepare(rt.enterprise(), state_dir(rt).as_deref(), selector, true)
         .map_err(|d| RotateError::Registration(d.detail))?;
     let now = rt.now();
     let active = active_mut(&mut guard);
@@ -1516,11 +1667,7 @@ pub fn rotate_installation_id(
     let home = state_dir(rt)
         .map(|d| d.join(HOME_DIR_NAME))
         .ok_or_else(|| RotateError::Io("no state directory".to_string()))?;
-    let staged = home.join(format!("{INSTALLATION_FILE}.new"));
-    let _ = std::fs::remove_file(&staged);
-    publish_new(&staged, &fresh).map_err(|e| RotateError::Io(e.to_string()))?;
-    std::fs::rename(&staged, home.join(INSTALLATION_FILE))
-        .map_err(|e| RotateError::Io(e.to_string()))?;
+    replace_private_file(&home, INSTALLATION_FILE, &fresh)?;
     *guard = None;
     Ok(fresh)
 }
@@ -1610,6 +1757,13 @@ pub fn snapshot(
         }
     };
     let active = active_ref(&guard);
+    // Metadata reads only. An untrusted connector is unusable, but the counts
+    // owed to the authority stay visible.
+    let connector_state =
+        match corporate_budget::trust::check_registration(active.client.registration()) {
+            Ok(()) => ConnectorState::Ready,
+            Err(refusal) => ConnectorState::Unusable(refusal.reason.denial_code().to_string()),
+        };
     let id = &active.installation_id;
     let horizon = now + time::Duration::days(3650);
     let backlog = ledger.enterprise_mirror_backlog(id, horizon, usize::MAX)?;
@@ -1622,7 +1776,7 @@ pub fn snapshot(
         .max();
     Ok(Some(EnterpriseSnapshot {
         registration_id: selector.registration_id,
-        connector_state: ConnectorState::Ready,
+        connector_state,
         installation_id: Some(id.clone()),
         breaker_open: active.client.breaker().is_open(Instant::now()),
         consecutive_failures: active.client.breaker().consecutive_failures(),
@@ -1833,6 +1987,7 @@ pub fn doctor_checks(state_dir: &Path, registration_id: &str) -> Vec<DoctorCheck
         },
     };
 
+    let registration_for_trust = registration.clone();
     out.push(match registration {
         None => check(
             "enterprise_connector_digest",
@@ -1867,8 +2022,103 @@ pub fn doctor_checks(state_dir: &Path, registration_id: &str) -> Vec<DoctorCheck
         },
     });
 
+    out.push(match &registration_for_trust {
+        None => check(
+            "enterprise_connector_trust",
+            CheckLevel::Warn,
+            "not checked: there is no usable registration to inspect",
+        ),
+        Some(r) => match corporate_budget::trust::check_registration(r) {
+            Ok(()) => check(
+                "enterprise_connector_trust",
+                CheckLevel::Ok,
+                "the connector and its runtime files, and every directory above them, are \
+                 owned by root or you and not writable by others (metadata only; the connector \
+                 was not run)",
+            ),
+            Err(refusal) => check(
+                "enterprise_connector_trust",
+                CheckLevel::Error,
+                trust_message(&refusal, registration_id),
+            ),
+        },
+    });
+
     out.extend(identity_checks(&home));
+    out.push(binding_check(&home));
     out
+}
+
+fn binding_check(home: &Path) -> DoctorCheck {
+    use crate::enterprise_binding::{binding_status, BindingStatus};
+    const ID: &str = "enterprise_installation_binding";
+    match binding_status(home) {
+        BindingStatus::Bound => check(
+            ID,
+            CheckLevel::Ok,
+            "the installation id is bound to this state directory",
+        ),
+        BindingStatus::Unbound if !home.join(INSTALLATION_FILE).exists() => check(
+            ID,
+            CheckLevel::Warn,
+            "no installation binding yet; it is created with the installation id by the first \
+             admission",
+        ),
+        BindingStatus::Unbound => check(
+            ID,
+            CheckLevel::Warn,
+            "the installation id has no binding to this directory (created before bindings \
+             existed); the next admission binds it",
+        ),
+        BindingStatus::Cloned => check(
+            ID,
+            CheckLevel::Error,
+            "this state directory is a copy: the installation id belongs to the original, so \
+             every prompt is denied (installation_cloned) and nothing is sent under it. Fix: \
+             `libra-governor daemon stop`, then `libra-governor corporate-budget \
+             rotate-installation-id --abandon-copied-ops` (the copied owed ops are abandoned, \
+             never sent). First confirm the original is still running and keeps them: after a \
+             restore or a move the original is gone, and those operations are lost",
+        ),
+        BindingStatus::Invalid => check(
+            ID,
+            CheckLevel::Error,
+            "installation_binding is unreadable or malformed, so every prompt is denied \
+             (installation_binding_invalid); only if you are certain this directory is the \
+             original and not a copy of another, remove the file and the next admission \
+             rebinds it (a copy would then send under the original's id)",
+        ),
+    }
+}
+
+/// Names the file or directory, the reason and the fix. The digests are
+/// unchanged by a mode or owner fix, so no re-approval is needed.
+fn trust_message(refusal: &corporate_budget::trust::Untrusted, registration_id: &str) -> String {
+    use corporate_budget::trust::Subject;
+    let what = match refusal.subject {
+        Subject::Executable => "connector executable",
+        Subject::RuntimeFile => "connector runtime file",
+    };
+    let place = match &refusal.dir {
+        Some(dir) => format!(
+            "directory {} above the {what} {}",
+            sanitize_path(&dir.to_string_lossy()),
+            sanitize_path(&refusal.path)
+        ),
+        None => format!("{what} {}", sanitize_path(&refusal.path)),
+    };
+    format!(
+        "{place} fails the trust check ({}), so every prompt is denied (config_invalid) and the \
+         connector is not run; fix the owner/mode, then `libra-governor corporate-budget verify \
+         {}`",
+        refusal.reason.as_str(),
+        sanitize(registration_id)
+    )
+}
+
+/// Control characters stripped from a path, without the display cut.
+fn sanitize_path(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).collect()
 }
 
 fn identity_checks(home: &Path) -> Vec<DoctorCheck> {
@@ -1930,6 +2180,7 @@ fn identity_checks(home: &Path) -> Vec<DoctorCheck> {
 mod tests {
     use super::*;
 
+    use corporate_budget::trust::TrustReason;
     use libra_governor_domain::{ChargeSource, PoolId, PrincipalId, QuotaUnit, LOCAL_BUDGET_OWNER};
     use libra_governor_ledger::{
         CapacitySource, EnterpriseReserveOutcome, ExecutorAttribution, MeteredReserveRequest,
@@ -2166,6 +2417,10 @@ mod tests {
             EnterpriseOpState::Rejected
         );
         assert_eq!(
+            reserve_failure_state(&CallError::Untrusted(TrustReason::WorldWritable)),
+            EnterpriseOpState::Rejected
+        );
+        assert_eq!(
             reserve_failure_state(&CallError::Timeout),
             EnterpriseOpState::InDoubt
         );
@@ -2204,5 +2459,9 @@ mod tests {
             denial_for(&rejected).reason,
             SharedBudgetDenyReason::AuthorityDenied
         );
+        let untrusted = CallError::Untrusted(TrustReason::GroupWritable);
+        let denial = denial_for(&untrusted);
+        assert_eq!(denial.reason, SharedBudgetDenyReason::ConfigInvalid);
+        assert_eq!(denial.detail, "connector_untrusted:group_writable");
     }
 }

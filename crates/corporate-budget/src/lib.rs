@@ -21,4 +21,5 @@ pub mod binding;
 pub mod client;
 pub mod identity;
 pub mod registration;
+pub mod trust;
 pub mod wire;
