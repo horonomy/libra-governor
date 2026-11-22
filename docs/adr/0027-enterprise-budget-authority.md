@@ -127,7 +127,12 @@ overshoot its hold (ADR-0026 label); the authority records the overrun and
   restored backup or a migration whose original is gone is treated the same
   way, so spend owed by it stays unmirrored (disclosed). A same-user process
   can rewrite or delete the binding, and block-level copies (disk image, VM
-  clone, filesystem send) keep inodes; both are disclosed, not defended. The
+  clone, filesystem send) keep inodes; both are disclosed, not defended. A
+  copy made before the original was first bound binds itself on its first
+  start, and where the filesystem gives no birth time the check is inode-only;
+  both are disclosed. Operations abandoned by a copy that held live holds can
+  leave the authority under-reporting that spend (an abandoned settle is
+  replaced by the original's own `local_expiry` or settle). The
   daemon re-runs the connector path trust check before every spawn and on
   Check and Admit.
   Under the block no new turn can start without daemon and authority
