@@ -151,3 +151,67 @@ fn metered_pool_module_never_references_quota_observation_or_quota_source() {
         );
     }
 }
+
+/// HORO-2570 criterion 2: the enterprise corporate-budget capability is a
+/// separate capability from quota observation. Its crate, the daemon, ledger
+/// and CLI modules that implement it must never reference quota observation or
+/// quota-source, never call `ingest_pool_provider_snapshot` and never name
+/// `CapacitySource::ProviderSnapshot` (the authority's balance is its own
+/// source, not a provider snapshot).
+#[test]
+fn the_corporate_budget_never_references_quota_observation_or_a_provider_snapshot() {
+    let mut files: Vec<std::path::PathBuf> = Vec::new();
+    walk_rs_files(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../corporate-budget/src"),
+        &mut files,
+    );
+    for path in [
+        "src/enterprise_budget.rs",
+        "src/enterprise_tick.rs",
+        "../ledger/src/enterprise_ops.rs",
+        "../cli/src/corporate_budget_cmd.rs",
+    ] {
+        files.push(Path::new(env!("CARGO_MANIFEST_DIR")).join(path));
+    }
+    assert!(
+        files.len() >= 6,
+        "the guard must scan the corporate-budget crate and the four enterprise modules"
+    );
+    for file in &files {
+        // Whole-line comments (including `//!` docs that explain the
+        // separation) are not references; the code is what is guarded.
+        let content = fs::read_to_string(file)
+            .unwrap_or_else(|e| panic!("read {file:?}: {e}"))
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        for banned in [
+            "quota_observation",
+            "quota-observation",
+            "quota_source",
+            "quota-source",
+            "ingest_pool_provider_snapshot",
+            "ProviderSnapshot",
+        ] {
+            assert!(
+                !content.contains(banned),
+                "{file:?} must never reference {banned}"
+            );
+        }
+    }
+    // The crate's production dependency table must not name either crate
+    // (quota-observation is allowed only in [dev-dependencies], where the
+    // registration test proves the two loaders reject each other's files).
+    let manifest = read_src("../corporate-budget/Cargo.toml");
+    let production = manifest
+        .split("[dev-dependencies]")
+        .next()
+        .expect("manifest has a production section");
+    for banned in ["quota-observation", "quota-source"] {
+        assert!(
+            !production.contains(banned),
+            "corporate-budget must not depend on {banned} in production"
+        );
+    }
+}
