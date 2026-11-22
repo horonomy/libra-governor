@@ -30,7 +30,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use corporate_budget::client::{CallError, Client};
 use corporate_budget::registration::load_registrations;
@@ -226,6 +226,58 @@ fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
     outer.finalize().into()
 }
 
+/// A local moment read from both clocks. `Instant` alone does not advance
+/// while the machine sleeps (macOS), so a lease or a cached balance would
+/// look young after a long sleep. An age is therefore the larger of the
+/// monotonic and the wall reading, and a wall clock that stepped backward
+/// since the stamp makes the age unknown: callers treat unknown as elapsed
+/// or stale (contract section 6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stamp {
+    mono: Instant,
+    wall: SystemTime,
+}
+
+impl Stamp {
+    fn now() -> Self {
+        Self {
+            mono: Instant::now(),
+            wall: SystemTime::now(),
+        }
+    }
+
+    /// `None` when the wall clock moved backward since the stamp.
+    fn age(&self) -> Option<Duration> {
+        let wall = SystemTime::now().duration_since(self.wall).ok()?;
+        Some(self.mono.elapsed().max(wall))
+    }
+
+    /// For display only: the age even across a backward wall step.
+    fn age_for_display(&self) -> Duration {
+        let wall = SystemTime::now()
+            .duration_since(self.wall)
+            .unwrap_or(Duration::ZERO);
+        self.mono.elapsed().max(wall)
+    }
+}
+
+/// The local lease of one acked reserve: when it was sent, how long the
+/// authority gave it, and (test seam only) how much longer it has run.
+#[derive(Debug, Clone, Copy)]
+struct Lease {
+    sent: Stamp,
+    secs: Duration,
+    aged: Duration,
+}
+
+impl Lease {
+    fn live(&self) -> bool {
+        self.sent
+            .age()
+            .is_some_and(|age| age.saturating_add(self.aged) < self.secs)
+    }
+}
+
 /// The authority's last balance answer, kept for display and the renewal
 /// freshness test. Never a source of admission by itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -238,7 +290,7 @@ pub struct CachedBalance {
     pub remaining: i64,
     pub version: i64,
     /// Local receipt time; freshness never uses the authority's clock.
-    pub received: Instant,
+    pub received: Stamp,
     /// Sanitized authority timestamp, display only.
     pub as_of: String,
 }
@@ -247,10 +299,10 @@ pub(crate) struct Active {
     pub(crate) client: Client,
     pub(crate) installation_id: String,
     lane_key: Vec<u8>,
-    /// Reserve request id to the monotonic instant its lease elapses. One
+    /// Reserve request id to its local lease, counted on both clocks. One
     /// entry per acked reserve; [`prune_leases`] drops it once the hold is
     /// no longer active (L3), after which the lease reads as elapsed.
-    leases: HashMap<String, Instant>,
+    leases: HashMap<String, Lease>,
     balance: Option<CachedBalance>,
     mode_on: bool,
 }
@@ -267,17 +319,14 @@ impl Active {
     }
 
     fn lease_elapsed(&self, request_id: &str) -> bool {
-        !self
-            .leases
-            .get(request_id)
-            .is_some_and(|deadline| Instant::now() < *deadline)
+        !self.leases.get(request_id).is_some_and(Lease::live)
     }
 
     fn balance_is_fresh(&self) -> bool {
         let max = self.client.registration().binding.max_staleness_secs;
         self.balance
             .as_ref()
-            .is_some_and(|b| b.received.elapsed().as_secs() <= max)
+            .is_some_and(|b| b.received.age().is_some_and(|age| age.as_secs() <= max))
     }
 
     /// Caches the envelope's balance. A lower version is ignored only
@@ -301,7 +350,7 @@ impl Active {
             spent_other: balance.spent_other.value(),
             remaining: balance.remaining.value(),
             version,
-            received: Instant::now(),
+            received: Stamp::now(),
             as_of: sanitize(envelope.as_of.as_str()),
         });
     }
@@ -326,8 +375,8 @@ impl EnterpriseRuntime {
     pub fn age_leases(&self, by: Duration) {
         let mut guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(active) = guard.as_mut() {
-            for deadline in active.leases.values_mut() {
-                *deadline = deadline.checked_sub(by).unwrap_or_else(Instant::now);
+            for lease in active.leases.values_mut() {
+                lease.aged = lease.aged.saturating_add(by);
             }
         }
     }
@@ -638,7 +687,7 @@ pub(crate) fn authority_reserve(
         .map_err(|_| SharedBudgetError::Internal("a hold amount is not a wire amount"))?;
     let lane_ref = active.lane_ref(&hold.session_id, hold.agent_id.as_deref());
     let lease = Duration::from_secs(active.client.registration().binding.lease_secs);
-    let sent = Instant::now();
+    let sent = Stamp::now();
     match active.client.reserve(&op.request_id, amount, &lane_ref) {
         Ok(frame) => {
             active.note_envelope(&frame.envelope);
@@ -658,8 +707,15 @@ pub(crate) fn authority_reserve(
                         .map_err(op_err)?;
                     // Conservative: counted from before the send, and a
                     // lease too large for `Instant` simply counts as elapsed.
-                    if let Some(deadline) = sent.checked_add(lease) {
-                        active.leases.insert(op.request_id.clone(), deadline);
+                    if sent.mono.checked_add(lease).is_some() {
+                        active.leases.insert(
+                            op.request_id.clone(),
+                            Lease {
+                                sent,
+                                secs: lease,
+                                aged: Duration::ZERO,
+                            },
+                        );
                     }
                     Ok(Ok(()))
                 }
@@ -772,13 +828,24 @@ pub(crate) fn lane_hold_is_acked(
         }))
 }
 
+/// Denies when the connector or its registration no longer matches the
+/// approval (contract section 8): measured from disk, the connector is not
+/// run. Check and Admit call this so a swapped connector is refused even on a
+/// path that would spawn nothing (reusing an acked hold, a fresh cache).
+fn deny_on_drift(guard: &Guard<'_>) -> Result<(), Denial> {
+    corporate_budget::identity::verify_identity(active_ref(guard).client.registration())
+        .map_err(|_| Denial::config("approval_drift"))
+}
+
 /// Locks the enterprise state for `Check` (read-only: the identity is never
 /// created here).
 pub(crate) fn prepare_for_check<'a>(
     rt: &'a SharedBudgetRuntime,
     selector: &EnterpriseSelector,
 ) -> Result<Guard<'a>, Denial> {
-    prepare(rt.enterprise(), state_dir(rt).as_deref(), selector, false)
+    let guard = prepare(rt.enterprise(), state_dir(rt).as_deref(), selector, false)?;
+    deny_on_drift(&guard)?;
+    Ok(guard)
 }
 
 /// Locks the enterprise state for `Admit` and records enterprise mode.
@@ -791,6 +858,9 @@ pub(crate) fn prepare_for_admit<'a>(
         Ok(guard) => guard,
         Err(denial) => return Ok(Err(denial)),
     };
+    if let Err(denial) = deny_on_drift(&guard) {
+        return Ok(Err(denial));
+    }
     let active = guard.as_mut().expect("prepare leaves the state populated");
     ensure_mode(active, ledger, rt.now())?;
     Ok(Ok(guard))
@@ -1559,7 +1629,7 @@ pub fn snapshot(
         balance: active
             .balance
             .clone()
-            .map(|b| (b.clone(), b.received.elapsed().as_secs())),
+            .map(|b| (b.clone(), b.received.age_for_display().as_secs())),
         unresolved_reserves: in_doubt.len(),
         mirror_backlog: backlog.len(),
         mirror_backlog_oldest_age_secs: oldest,
@@ -1867,6 +1937,60 @@ mod tests {
     };
 
     const INSTALLATION: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
+
+    fn lease(wall_offset_back: Duration, secs: u64) -> Lease {
+        Lease {
+            sent: Stamp {
+                mono: Instant::now(),
+                wall: SystemTime::now() - wall_offset_back,
+            },
+            secs: Duration::from_secs(secs),
+            aged: Duration::ZERO,
+        }
+    }
+
+    #[test]
+    fn a_young_lease_is_live() {
+        assert!(lease(Duration::ZERO, 3_600).live());
+    }
+
+    #[test]
+    fn the_wall_clock_counts_so_a_sleep_cannot_stretch_a_lease() {
+        // The monotonic clock stopped during a sleep (it reads ~0 elapsed) but
+        // the wall clock moved two hours: the one-hour lease has elapsed.
+        assert!(!lease(Duration::from_secs(7_200), 3_600).live());
+    }
+
+    #[test]
+    fn a_backward_wall_step_counts_the_lease_as_elapsed() {
+        let stamp = Stamp {
+            mono: Instant::now(),
+            wall: SystemTime::now() + Duration::from_secs(7_200),
+        };
+        assert_eq!(stamp.age(), None);
+        let lease = Lease {
+            sent: stamp,
+            secs: Duration::from_secs(3_600),
+            aged: Duration::ZERO,
+        };
+        assert!(!lease.live());
+    }
+
+    #[test]
+    fn an_old_cached_balance_by_the_wall_clock_is_stale_and_a_backward_step_is_unknown() {
+        let old = Stamp {
+            mono: Instant::now(),
+            wall: SystemTime::now() - Duration::from_secs(600),
+        };
+        assert!(old.age().is_some_and(|age| age.as_secs() >= 600));
+        let future = Stamp {
+            mono: Instant::now(),
+            wall: SystemTime::now() + Duration::from_secs(600),
+        };
+        assert_eq!(future.age(), None);
+        // Display never panics or shows nothing across a backward step.
+        let _ = future.age_for_display();
+    }
 
     #[test]
     fn a_refused_journal_entry_is_counted_and_nothing_is_sent() {
