@@ -6,7 +6,7 @@ publishing is a separate founder decision. Paste into
 `docs/release-procedure-v0.0.5.md` is met at the final SHA and each sentence is
 re-checked against the evidence in
 [`ACCEPTANCE-ENTERPRISE.md`](acceptance/ACCEPTANCE-ENTERPRISE.md). At the time
-of writing the feature is implemented on the integration branch (`367629a`),
+of writing the feature is implemented on the integration branch (`d01e326`),
 the whole workspace passed locally at that head, a nine-scenario journey
 passed against one unchanged binary, and hosted CI has not run
 (`CI_UNAVAILABLE_EXTERNAL`: the org Actions budget is exhausted).
@@ -80,8 +80,8 @@ See the [operator guide](corporate-budget/operator-guide.md).
 
 Nothing below may be claimed beyond this list.
 
-- Whole workspace at `367629a`: fmt, clippy `-D warnings`, compile and tests
-  all exit 0 (183 targets, 3542 passed, 0 failed, 42 ignored; the 20x lock loop
+- Whole workspace at `d01e326`: fmt, clippy `-D warnings`, compile and tests
+  all exit 0 (183 targets, 3560 passed, 0 failed, 42 ignored; the 20x lock loop
   is counted separately), local run.
 - Local path, no `enterprise` block: 15 sample wire messages are byte-identical
   to the base `42537c4`, and one scripted local ledger sequence leaves the same
@@ -90,7 +90,14 @@ Nothing below may be claimed beyond this list.
 - Fault handling: garbage, trailing, oversize and mismatched connector output,
   a crash before apply and a timeout each deny the prompt, leave one in-doubt
   operation and open the circuit. A connector changed after approval is denied
-  by prompt admission and by the pre-tool check without running it.
+  by prompt admission and by the pre-tool check without running it. The
+  connector path-permission check (owner and write bits of the connector, its
+  runtime files and every directory on their path) runs before every spawn as
+  well as in the CLI. A copied or restored state directory is detected and
+  refused: it admits nothing and sends nothing under the original installation
+  id, and its copied owed operations are abandoned on rotation, never sent. A
+  late `Stop` after a locally expired hold is mirrored as a second settle that
+  the authority applies as an amend.
 - Sample authority: the example connector and fake budget service pass a
   50-test suite that covers each conformance obligation of the contract
   (`corporate-budget/conformance.md`). The operator walkthrough
@@ -100,9 +107,9 @@ Nothing below may be claimed beyond this list.
   concurrent admission, settle and charge once, crash recovery, lease lapse,
   fail-closed faults, block removal and rotation, rollback and re-enable. All
   scenarios passed and the driver exited 0, on the tree that contains
-  `367629a` plus the harness. Admit latency on the release Mac (evidence, no
-  threshold; fake connector over loopback): p50 74.2 ms, p95 88.1 ms over 100
-  admits.
+  `d01e326` plus the harness. Admit latency on the release Mac (evidence, no
+  threshold; debug build, fake connector over loopback): p50 82.3 ms, p95
+  85.3 ms over 100 admits.
 - Not run: hosted CI and any real authority. Independent review covered the
   slice heads, a delta review of the final-round commits, a whole-diff review
   of the integration pull request, three full-area reviews of the ledger
@@ -114,7 +121,7 @@ Nothing below may be claimed beyond this list.
   no end-to-end test, and a list of Low findings. A pre-existing timing test
   (`write_lock_cross_process`) failed three times in about 45 runs (5.0 s,
   848 ms and 855 ms against a 500 ms bound; baseline 4 ms; HORO-2594); it is
-  recorded, not changed, and passed 20 of 20 on each of the last two heads.
+  recorded, not changed, and passed 20 of 20 on each of the last three heads.
 
 Related: [operator guide](corporate-budget/operator-guide.md),
 [contract](corporate-budget/contract.md),

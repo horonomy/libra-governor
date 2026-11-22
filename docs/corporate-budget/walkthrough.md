@@ -1,8 +1,8 @@
 # Enterprise shared budget: executed walkthrough (install, configure, verify, upgrade, rollback, uninstall)
 
 This page is generated from a recorded run, not written by hand. Every command, exit code and output below was
-produced by the golden journey (`p11-journey-12.results.json`, sha256 `cb82038614d689f3aebfef391428cfceed792e3976f80a89da2546b6d3e12fb1`) against one prebuilt `libra-governor`
-binary (sha256 `a8e42d50623dd2d1f50f517673be10638e99dd2dcf9a65a7aaf8ce8ff9e7d963`, unchanged from the first scenario to the last) and a fictional
+produced by the golden journey (`p11-journey-13.results.json`, sha256 `a0c10e05ca10c78d1725a5ceed8a9284ac97ac080737c0b19468d13929516c15`) against one prebuilt `libra-governor`
+binary (sha256 `0b627fbcfc6e8978af8a0d73b0c1a6bfe88483858daf929646214f997acdc726`, unchanged from the first scenario to the last) and a fictional
 loopback authority holding one fictional USD 500 pool. `$BIN` is that binary, `$WORK` a scratch directory.
 It shows the path an operator takes; it proves nothing about a real budget service (see the not-covered list in the
 [operator guide](operator-guide.md)).
@@ -16,7 +16,7 @@ Scenario title in the journey: Pool and approvals: register, measured approve, t
 | 1 | 0 | `$BIN corporate-budget register --registration-id journey-reg --connector-id org.journey.connector --connector-version 1.0.0 --executable python3 --arg -I --arg -S --arg $ ...[cut]` | 0 |
 | 2 | 0 | `$BIN corporate-budget approve journey-reg` | 3 |
 | 3 | 0 | `$BIN corporate-budget approve journey-reg --yes --expect 00000000000000000000000000000000` | 1 |
-| 4 | 0 | `$BIN corporate-budget approve journey-reg --yes --expect 13be12838c36679adcadd64f1c1286fe` | 0 |
+| 4 | 0 | `$BIN corporate-budget approve journey-reg --yes --expect 3dc20df93b8fa369e00c70b50f984a30` | 0 |
 | 5 | 0 | `$BIN corporate-budget test journey-reg --json` | 0 |
 | 6 | 0 | `$BIN daemon run (background)` | n/a (background) |
 | 7 | 0 | `$BIN hook user-prompt-submit` | 0 |
@@ -36,7 +36,7 @@ approving registration journey-reg
   connector:     org.journey.connector 1.0.0
   executable:    python3 (canonical: /opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14; a symlink is involved)
   argv:          ["-I", "-S", "$WORK
-[stderr] corporate-budget: error: confirmation_required: nothing written; to approve exactly this measurement re-run with --yes --expect 13be12838c36679adcadd64f1c1286fe
+[stderr] corporate-budget: error: confirmation_required: nothing written; to approve exactly this measurement re-run with --yes --expect 3dc20df93b8fa369e00c70b50f984a30
 ```
 
 Output of command 3:
@@ -75,7 +75,7 @@ Scenario title in the journey: Upgrade/rollback on the same binary; local path a
 |---|---|---|---|
 | 1 | 0 | `$BIN corporate-budget register --registration-id journey-reg --connector-id org.journey.connector --connector-version 1.0.0 --executable python3 --arg -I --arg -S --arg $ ...[cut]` | 0 |
 | 2 | 0 | `$BIN corporate-budget approve journey-reg` | 3 |
-| 3 | 0 | `$BIN corporate-budget approve journey-reg --yes --expect 790af5e5e9c6a8ebd318cebf089ee19b` | 0 |
+| 3 | 0 | `$BIN corporate-budget approve journey-reg --yes --expect d85e5c5c4a0a3c494fdb13be58007032` | 0 |
 | 4 | 0 | `$BIN daemon run (background)` | n/a (background) |
 | 5 | 0 | `$BIN hook user-prompt-submit` | 0 |
 | 6 | 0 | `$BIN shared-budget status --json` | 0 |
@@ -110,7 +110,7 @@ approving registration journey-reg
   connector:     org.journey.connector 1.0.0
   executable:    python3 (canonical: /opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14; a symlink is involved)
   argv:          ["-I", "-S", "$WORK
-[stderr] corporate-budget: error: confirmation_required: nothing written; to approve exactly this measurement re-run with --yes --expect 790af5e5e9c6a8ebd318cebf089ee19b
+[stderr] corporate-budget: error: confirmation_required: nothing written; to approve exactly this measurement re-run with --yes --expect d85e5c5c4a0a3c494fdb13be58007032
 ```
 
 Output of command 3:
@@ -165,7 +165,7 @@ Scenario title in the journey: Block removal and re-add; installation id rotatio
 |---|---|---|---|
 | 1 | 0 | `$BIN corporate-budget register --registration-id journey-reg --connector-id org.journey.connector --connector-version 1.0.0 --executable python3 --arg -I --arg -S --arg $ ...[cut]` | 0 |
 | 2 | 0 | `$BIN corporate-budget approve journey-reg` | 3 |
-| 3 | 0 | `$BIN corporate-budget approve journey-reg --yes --expect 0d571f4b61f7077094823e4ebaebf5ef` | 0 |
+| 3 | 0 | `$BIN corporate-budget approve journey-reg --yes --expect 55445a3917cbc44e459a67dc6364b1d0` | 0 |
 | 4 | 0 | `$BIN daemon run (background)` | n/a (background) |
 | 5 | 0 | `$BIN hook user-prompt-submit` | 0 |
 | 6 | 0 | `$BIN corporate-budget disable journey-reg` | 0 |
@@ -173,7 +173,7 @@ Scenario title in the journey: Block removal and re-add; installation id rotatio
 | 8 | 0 | `$BIN corporate-budget enable journey-reg` | 0 |
 | 9 | 0 | `$BIN hook user-prompt-submit` | 0 |
 | 10 | 0 | `$BIN corporate-budget approve journey-reg` | 3 |
-| 11 | 0 | `$BIN corporate-budget approve journey-reg --yes --expect 0d571f4b61f7077094823e4ebaebf5ef` | 0 |
+| 11 | 0 | `$BIN corporate-budget approve journey-reg --yes --expect 55445a3917cbc44e459a67dc6364b1d0` | 0 |
 | 12 | 0 | `$BIN hook user-prompt-submit` | 0 |
 | 13 | 0 | `$BIN hook user-prompt-submit` | 0 |
 | 14 | 0 | `$BIN shared-budget status --json` | 0 |
@@ -208,7 +208,7 @@ approving registration journey-reg
   connector:     org.journey.connector 1.0.0
   executable:    python3 (canonical: /opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14; a symlink is involved)
   argv:          ["-I", "-S", "$WORK
-[stderr] corporate-budget: error: confirmation_required: nothing written; to approve exactly this measurement re-run with --yes --expect 0d571f4b61f7077094823e4ebaebf5ef
+[stderr] corporate-budget: error: confirmation_required: nothing written; to approve exactly this measurement re-run with --yes --expect 55445a3917cbc44e459a67dc6364b1d0
 ```
 
 Output of command 3:
