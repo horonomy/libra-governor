@@ -2077,14 +2077,16 @@ fn binding_check(home: &Path) -> DoctorCheck {
              every prompt is denied (installation_cloned) and nothing is sent under it. Fix: \
              `libra-governor daemon stop`, then `libra-governor corporate-budget \
              rotate-installation-id --abandon-copied-ops` (the copied owed ops are abandoned, \
-             never sent; the original keeps them)",
+             never sent). First confirm the original is still running and keeps them: after a \
+             restore or a move the original is gone, and those operations are lost",
         ),
         BindingStatus::Invalid => check(
             ID,
             CheckLevel::Error,
             "installation_binding is unreadable or malformed, so every prompt is denied \
-             (installation_binding_invalid); if this directory is the original, remove the file \
-             and the next admission rebinds it, after checking it is not a copy",
+             (installation_binding_invalid); only if you are certain this directory is the \
+             original and not a copy of another, remove the file and the next admission \
+             rebinds it (a copy would then send under the original's id)",
         ),
     }
 }
