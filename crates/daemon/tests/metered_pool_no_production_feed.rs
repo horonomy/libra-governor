@@ -178,7 +178,14 @@ fn the_corporate_budget_never_references_quota_observation_or_a_provider_snapsho
         "the guard must scan the corporate-budget crate and the four enterprise modules"
     );
     for file in &files {
-        let content = fs::read_to_string(file).unwrap_or_else(|e| panic!("read {file:?}: {e}"));
+        // Whole-line comments (including `//!` docs that explain the
+        // separation) are not references; the code is what is guarded.
+        let content = fs::read_to_string(file)
+            .unwrap_or_else(|e| panic!("read {file:?}: {e}"))
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
         for banned in [
             "quota_observation",
             "quota-observation",
