@@ -245,8 +245,8 @@ a tick pass is small: at most 2 calls, and no new call starts once 3 s have
 elapsed (a call already running finishes; the first call is always allowed). A
 pass that is paused (open circuit, unusable registration) or that only failed
 doubles the wait, up to 15 minutes, and resets on the next pass that makes
-headway; a tick that gets no answer because the daemon is busy does not back
-off. Each pass first sweeps expired local holds, then reports in-doubt
+headway; a tick that gets no answer because the daemon is busy keeps its
+cadence for the first two in a row and backs off from the third. Each pass first sweeps expired local holds, then reports in-doubt
 reserves, rejected ops and the owed backlog. The up-to-8-call budget is for
 daemon start and the explicit `Reconcile` request, which carries no wall-clock
 bound by default and so can hold the accept loop for as long as its calls take.
@@ -256,10 +256,12 @@ enterprise mode off at the next request or reconcile, not at the heartbeat.
 ## 6. Lease and lapse
 
 Libra sends durations (`lease_secs`), never absolute deadlines, and tracks the
-lease locally as `send_time + lease_secs` (conservative) on a **monotonic**
-clock; the authority's `lease_expires_at` is display only. A daemon restart, an
-unreadable persisted instant, or a backward wall-clock step counts the lease as
-**elapsed** (fresh-reserve path).
+lease locally as `send_time + lease_secs` (conservative); the authority's
+`lease_expires_at` is display only. The local lease and the freshness of a
+cached balance are read on **both** the monotonic and the wall clock and the
+larger age counts, because the monotonic clock stops while a laptop sleeps. A
+daemon restart (nothing is persisted) or a backward wall-clock step counts the
+lease as **elapsed** (fresh-reserve path) and a cached balance as stale.
 
 When `lease_secs` passes with no `settle` or `release`, the authority lapses
 the hold into a **provisional charge at its full amount**. This is
