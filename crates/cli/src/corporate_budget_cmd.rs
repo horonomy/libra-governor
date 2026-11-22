@@ -713,7 +713,9 @@ fn path_display(path: &str) -> String {
 }
 
 /// `<why>: <what>` for the first reason `path` must not be run as a budget
-/// connector (see [`trust::check_file`]).
+/// connector (see [`trust::check_file`]). Production goes through
+/// [`untrusted`]; this per-file form is what the unit tests exercise.
+#[cfg(test)]
 fn untrusted_file(label: &str, path: &str) -> Option<String> {
     let subject = if label == "executable" {
         Subject::Executable
