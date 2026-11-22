@@ -792,6 +792,106 @@ fn a_connector_changed_after_approval_is_denied_by_admit_and_check_without_a_spa
     );
 }
 
+/// The directory holding the rig's connector; its mode is what the trust
+/// check reads.
+fn set_rig_mode(rig: &Rig, mode: u32) {
+    let root = rig.wrapper.parent().unwrap();
+    fs::set_permissions(root, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+#[test]
+fn a_connector_directory_made_writable_after_approval_is_denied_by_admit_and_check_without_a_spawn()
+{
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    allowed(node.admit("s1", Some("p1")));
+    let calls_before = rig.total_calls();
+
+    // Digests are unchanged; only the directory's mode moves. Decisions that
+    // would spawn nothing (reuse of the acked hold, Check) still refuse.
+    set_rig_mode(&rig, 0o777);
+    let code = "connector_untrusted:world_writable";
+    let (reason, detail) = denied(node.admit("s1", Some("p2")));
+    assert_eq!(reason, SharedBudgetDenyReason::ConfigInvalid);
+    assert_eq!(detail.as_deref(), Some(code));
+    let (reason, detail) = denied(node.admit("s2", Some("p3")));
+    assert_eq!(reason, SharedBudgetDenyReason::ConfigInvalid);
+    assert_eq!(detail.as_deref(), Some(code));
+    let checked = shared_budget::check(&node.ledger, &node.rt, "s1", None, None).unwrap();
+    let (reason, detail) = denied(checked);
+    assert_eq!(reason, SharedBudgetDenyReason::ConfigInvalid);
+    assert_eq!(detail.as_deref(), Some(code));
+    assert_eq!(
+        rig.total_calls(),
+        calls_before,
+        "the connector was never run"
+    );
+
+    set_rig_mode(&rig, 0o700);
+    allowed(node.admit("s1", Some("p4")));
+}
+
+#[test]
+fn reconcile_pauses_and_sends_nothing_while_the_connector_is_untrusted() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    let hold = allowed(node.admit("s1", Some("p1")));
+    node.ledger
+        .settle_shared(hold.id, Some(400), node.rt.now())
+        .unwrap();
+    let calls_before = rig.total_calls();
+
+    set_rig_mode(&rig, 0o777);
+    let report = node.reconcile(8);
+    assert_eq!(
+        report.paused.as_deref(),
+        Some("connector_untrusted:world_writable")
+    );
+    assert_eq!((report.acked, report.failed), (0, 0));
+    assert_eq!(rig.total_calls(), calls_before, "nothing was sent");
+
+    // The op was not failed or backed off: it goes out once trust returns.
+    set_rig_mode(&rig, 0o700);
+    assert_eq!(node.reconcile(8).acked, 1);
+    assert_eq!(rig.calls("settle"), 1);
+}
+
+#[test]
+fn status_reports_an_untrusted_connector_as_unusable() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    let hold = allowed(node.admit("s1", Some("p1")));
+    node.ledger
+        .settle_shared(hold.id, Some(400), node.rt.now())
+        .unwrap();
+    let calls_before = rig.total_calls();
+
+    set_rig_mode(&rig, 0o777);
+    let snapshot = enterprise_budget::snapshot(&node.ledger, &node.rt)
+        .unwrap()
+        .unwrap();
+    let status = enterprise_budget::status_view(&node.ledger, &node.rt)
+        .unwrap()
+        .unwrap();
+    set_rig_mode(&rig, 0o700);
+
+    assert_eq!(
+        snapshot.connector_state,
+        enterprise_budget::ConnectorState::Unusable(
+            "connector_untrusted:world_writable".to_string()
+        )
+    );
+    assert_eq!(status.connector_state, "unusable");
+    assert_eq!(
+        status.connector_detail.as_deref(),
+        Some("connector_untrusted:world_writable")
+    );
+    // The owed counts stay visible, and nothing was spawned.
+    assert_eq!(snapshot.mirror_backlog, 1);
+    assert_eq!(snapshot.installation_id, Some(node.installation_id()));
+    assert_eq!(rig.total_calls(), calls_before);
+}
+
 #[test]
 fn check_admits_only_a_lane_the_authority_acknowledged() {
     let rig = Rig::new();

@@ -72,7 +72,8 @@ impl Fixture {
         )
         .unwrap();
         let connector = dir.path().join("connector.sh");
-        fs::write(&connector, "#!/bin/sh\nexit 0\n").unwrap();
+        // The marker proves whether the connector ever ran.
+        fs::write(&connector, "#!/bin/sh\n/usr/bin/touch \"$0.ran\"\nexit 0\n").unwrap();
         fs::set_permissions(&connector, fs::Permissions::from_mode(0o755)).unwrap();
         let home = dir.path().join("corporate-budget");
         fs::create_dir_all(home.join("registrations")).unwrap();
@@ -121,6 +122,43 @@ fn a_healthy_registration_and_identity_pass_every_check() {
     assert!(
         checks.iter().all(|c| c.level == CheckLevel::Ok),
         "{checks:?}"
+    );
+}
+
+#[test]
+fn an_untrusted_connector_is_a_doctor_error_and_nothing_is_spawned() {
+    let fixture = Fixture::new(Some(true), true);
+    let dir = fixture.dir.path();
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o777)).unwrap();
+    let checks = fixture.checks();
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+
+    assert_eq!(
+        level(&checks, "enterprise_connector_trust"),
+        CheckLevel::Error
+    );
+    // Only the mode moved: the digests still match, so no re-approval.
+    assert_eq!(
+        level(&checks, "enterprise_connector_digest"),
+        CheckLevel::Ok
+    );
+    let message = message(&checks, "enterprise_connector_trust");
+    assert!(message.contains("world_writable"), "{message}");
+    assert!(message.contains("connector.sh"), "{message}");
+    assert!(message.contains("corporate-budget verify"), "{message}");
+    assert!(!dir.join("connector.sh.ran").exists());
+
+    // Trusted again: the check passes.
+    assert_eq!(
+        level(&fixture.checks(), "enterprise_connector_trust"),
+        CheckLevel::Ok
+    );
+    assert_eq!(
+        level(
+            &Fixture::new(None, true).checks(),
+            "enterprise_connector_trust"
+        ),
+        CheckLevel::Warn
     );
 }
 
