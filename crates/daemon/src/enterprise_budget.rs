@@ -40,8 +40,8 @@ use corporate_budget::wire::{
 };
 use libra_governor_domain::{ReservationState, SharedPoolReservation};
 use libra_governor_ledger::{
-    EnterpriseOp, EnterpriseOpError, EnterpriseOpKind, EnterpriseOpState, LedgerStore,
-    MirrorBacklogItem, NewMirrorOp, OpDetail, OrphanExpiries,
+    AbandonedOps, EnterpriseOp, EnterpriseOpError, EnterpriseOpKind, EnterpriseOpState,
+    LedgerStore, MirrorBacklogItem, NewMirrorOp, OpDetail, OrphanExpiries,
 };
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
@@ -1434,6 +1434,25 @@ pub enum RotateError {
     Ledger(#[from] SharedBudgetError),
     #[error("the new installation id could not be written: {0}")]
     Io(String),
+    /// This state directory is a copy of the installation that owns the id
+    /// and no confirmation was given.
+    #[error(
+        "this state directory is a copy of the installation that owns the id; {} owed op(s) \
+         ({} cents) would be abandoned, never sent",
+        .owed.count, .owed.amount
+    )]
+    Cloned { owed: AbandonedOps },
+    /// Abandoning copied ops was asked for on a directory that is not a copy.
+    #[error("this state directory is not a copy; there is nothing to abandon")]
+    NotCloned,
+}
+
+/// What a rotation did: the new id, and (clone rotation only) what was
+/// abandoned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RotateOutcome {
+    pub fresh: String,
+    pub abandoned: Option<AbandonedOps>,
 }
 
 /// Passes a rotation drain may make before giving up.
@@ -1447,8 +1466,122 @@ pub fn rotate_installation_id(
     ledger: &mut LedgerStore,
     rt: &SharedBudgetRuntime,
 ) -> Result<String, RotateError> {
+    rotate_installation_id_with(ledger, rt, false).map(|outcome| outcome.fresh)
+}
+
+/// [`rotate_installation_id`], classifying the state directory first. A
+/// bound or unbound directory takes the drain-first path unchanged. A copy
+/// (see [`crate::enterprise_binding`]) refuses with [`RotateError::Cloned`]
+/// unless `abandon_copied_ops` is set, in which case the ops it carries under
+/// the original's id are given up rather than drained (the original owns
+/// them). `abandon_copied_ops` on anything but a copy is
+/// [`RotateError::NotCloned`].
+pub fn rotate_installation_id_with(
+    ledger: &mut LedgerStore,
+    rt: &SharedBudgetRuntime,
+    abandon_copied_ops: bool,
+) -> Result<RotateOutcome, RotateError> {
+    use crate::enterprise_binding::{binding_status, BindingStatus};
     let selector = selector_of(&rt.effective().state).ok_or(RotateError::NotEnterprise)?;
-    let mut guard = prepare(rt.enterprise(), state_dir(rt).as_deref(), &selector, true)
+    let home = state_dir(rt)
+        .map(|d| d.join(HOME_DIR_NAME))
+        .ok_or_else(|| RotateError::Io("no state directory".to_string()))?;
+    match (binding_status(&home), abandon_copied_ops) {
+        (BindingStatus::Cloned, true) => abandon_copied(ledger, rt, &home),
+        (BindingStatus::Cloned, false) => {
+            let id = read_trimmed(&home.join(INSTALLATION_FILE))
+                .map_err(|e| RotateError::Io(e.to_string()))?;
+            let owed = ledger
+                .enterprise_owed_ops(&id, rt.now())
+                .map_err(SharedBudgetError::from)?;
+            Err(RotateError::Cloned { owed })
+        }
+        (_, true) => Err(RotateError::NotCloned),
+        (_, false) => rotate_in_place(ledger, rt, &selector).map(|fresh| RotateOutcome {
+            fresh,
+            abandoned: None,
+        }),
+    }
+}
+
+/// Replaces `name` in `home` atomically with `text` (mode `0600`).
+fn replace_private_file(home: &Path, name: &str, text: &str) -> Result<(), RotateError> {
+    let staged = home.join(format!("{name}.new"));
+    let _ = std::fs::remove_file(&staged);
+    publish_new(&staged, text).map_err(|e| RotateError::Io(e.to_string()))?;
+    std::fs::rename(&staged, home.join(name)).map_err(|e| RotateError::Io(e.to_string()))
+}
+
+/// The clone path: no registration, no client, no connector call, no drain.
+/// Every step is safe to repeat and the binding is written last, so a crash
+/// anywhere leaves the directory still detected as a copy and a re-run
+/// converges.
+fn abandon_copied(
+    ledger: &mut LedgerStore,
+    rt: &SharedBudgetRuntime,
+    home: &Path,
+) -> Result<RotateOutcome, RotateError> {
+    let now = rt.now();
+    let id =
+        read_trimmed(&home.join(INSTALLATION_FILE)).map_err(|e| RotateError::Io(e.to_string()))?;
+    if Uuid::parse_str(&id).is_err() {
+        return Err(RotateError::Registration(
+            "installation_id_invalid".to_string(),
+        ));
+    }
+    // A reserve a crash left `pending` becomes in-doubt and its local hold is
+    // released, exactly as at start-up.
+    ledger.recover_pending_enterprise_ops(now).map_err(op_err)?;
+    // A live hold the authority acknowledged under the old id would settle
+    // under it and never be found again: expire it (prompt rows kept).
+    for op in ledger
+        .enterprise_reserve_ops_in_state(&id, EnterpriseOpState::Acked)
+        .map_err(SharedBudgetError::from)?
+    {
+        let Some(hold) = op
+            .reservation_id
+            .map(|rid| ledger.get_shared_reservation(rid))
+            .transpose()
+            .map_err(SharedBudgetError::from)?
+            .flatten()
+        else {
+            continue;
+        };
+        if hold.state == ReservationState::Active {
+            ledger
+                .expire_shared_hold(hold.id, now)
+                .map_err(SharedBudgetError::from)?;
+        }
+    }
+    let abandoned = ledger
+        .abandon_enterprise_installation(&id, now)
+        .map_err(op_err)?;
+    // The lane key is the HMAC key of every lane_ref the authority saw under
+    // the old id: the copy must not reproduce them.
+    replace_private_file(
+        home,
+        LANE_KEY_FILE,
+        &format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple()),
+    )?;
+    let fresh = Uuid::new_v4().to_string();
+    replace_private_file(home, INSTALLATION_FILE, &fresh)?;
+    *rt.enterprise()
+        .active
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = None;
+    crate::enterprise_binding::write_binding(home).map_err(|e| RotateError::Io(e.to_string()))?;
+    Ok(RotateOutcome {
+        fresh,
+        abandoned: Some(abandoned),
+    })
+}
+
+fn rotate_in_place(
+    ledger: &mut LedgerStore,
+    rt: &SharedBudgetRuntime,
+    selector: &EnterpriseSelector,
+) -> Result<String, RotateError> {
+    let mut guard = prepare(rt.enterprise(), state_dir(rt).as_deref(), selector, true)
         .map_err(|d| RotateError::Registration(d.detail))?;
     let now = rt.now();
     let active = active_mut(&mut guard);
@@ -1533,11 +1666,7 @@ pub fn rotate_installation_id(
     let home = state_dir(rt)
         .map(|d| d.join(HOME_DIR_NAME))
         .ok_or_else(|| RotateError::Io("no state directory".to_string()))?;
-    let staged = home.join(format!("{INSTALLATION_FILE}.new"));
-    let _ = std::fs::remove_file(&staged);
-    publish_new(&staged, &fresh).map_err(|e| RotateError::Io(e.to_string()))?;
-    std::fs::rename(&staged, home.join(INSTALLATION_FILE))
-        .map_err(|e| RotateError::Io(e.to_string()))?;
+    replace_private_file(&home, INSTALLATION_FILE, &fresh)?;
     *guard = None;
     Ok(fresh)
 }

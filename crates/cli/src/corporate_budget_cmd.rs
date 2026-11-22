@@ -25,7 +25,7 @@ use corporate_budget::registration::{
 use corporate_budget::trust::{self, Subject, Untrusted};
 use corporate_budget::wire::{DescribeResult, Frame};
 use libra_governor_daemon::enterprise_budget::{
-    rotate_installation_id, RotateError, HOME_DIR_NAME,
+    rotate_installation_id_with, RotateError, RotateOutcome, HOME_DIR_NAME,
 };
 use libra_governor_daemon::shared_budget::SharedBudgetRuntime;
 use libra_governor_daemon::shared_budget_file::LoadedSharedBudget;
@@ -43,7 +43,7 @@ const HELP: &str = "Usage:\n  \
     libra-governor corporate-budget disable <registration-id>\n  \
     libra-governor corporate-budget test <registration-id> [--json]\n  \
     libra-governor corporate-budget verify <registration-id> [--json]\n  \
-    libra-governor corporate-budget rotate-installation-id\n\n\
+    libra-governor corporate-budget rotate-installation-id [--abandon-copied-ops]\n\n\
     approve measures the connector, runs one describe, prints what it would bind and writes \
     the approval only with --yes and the fingerprint the preview printed. enable and disable clear the approval (the manifest digest \
     covers `enabled`), so run approve again after enable. approve, verify and test refuse a connector that is not owned by root or you, or that is \
@@ -1059,10 +1059,11 @@ fn probe(args: &[String]) -> Outcome<()> {
 // --- rotate-installation-id -------------------------------------------
 
 fn rotate(args: &[String]) -> Outcome<()> {
-    let opts = Opts::parse(args, &[], &[])?;
+    let opts = Opts::parse(args, &[], &["abandon-copied-ops"])?;
     if !opts.positional.is_empty() {
         return Err(usage("rotate-installation-id takes no arguments"));
     }
+    let abandon = opts.switches.contains("abandon-copied-ops");
     let state_dir = state_dir()?;
     let socket = libra_governor_daemon::paths::socket_path()
         .map_err(|e| fail("no_state_directory", e.to_string()))?;
@@ -1082,11 +1083,34 @@ fn rotate(args: &[String]) -> Outcome<()> {
     let runtime = SharedBudgetRuntime::new(LoadedSharedBudget::load(&state_dir));
     let mut ledger =
         LedgerStore::open(&ledger_path).map_err(|e| fail("ledger_unavailable", e.to_string()))?;
-    match rotate_installation_id(&mut ledger, &runtime) {
-        Ok(fresh) => {
+    match rotate_installation_id_with(&mut ledger, &runtime, abandon) {
+        Ok(RotateOutcome { fresh, abandoned }) => {
+            if let Some(abandoned) = abandoned {
+                println!(
+                    "abandoned {} copied owed op(s) ({} cents); they were never sent under the \
+                     original's id",
+                    abandoned.count, abandoned.amount
+                );
+            }
             println!("rotated installation id; new id {fresh}");
             Ok(())
         }
+        Err(RotateError::Cloned { owed }) => Err(Fail {
+            code: "rotate_refused_cloned",
+            detail: format!(
+                "this state directory is a copy of the installation that owns the id; {} owed \
+                 op(s) ({} cents) in it belong to the original and would be abandoned, never \
+                 sent. To give them up and take a fresh identity, re-run with \
+                 --abandon-copied-ops",
+                owed.count, owed.amount
+            ),
+            exit: 3,
+        }),
+        Err(RotateError::NotCloned) => Err(fail(
+            "rotate_refused_not_cloned",
+            "this state directory is not a copy; --abandon-copied-ops applies only to a copied \
+             one",
+        )),
         Err(RotateError::Undrained(reason)) => Err(fail("rotate_refused_undrained", reason)),
         Err(RotateError::NotEnterprise) => Err(fail(
             "rotate_refused_not_enterprise",
