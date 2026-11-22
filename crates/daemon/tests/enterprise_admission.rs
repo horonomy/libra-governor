@@ -749,6 +749,50 @@ fn a_crash_between_the_journal_and_the_connector_call_recovers_exactly_once() {
 }
 
 #[test]
+fn a_connector_changed_after_approval_is_denied_by_admit_and_check_without_a_spawn() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    allowed(node.admit("s1", Some("p1")));
+    assert_eq!(rig.calls("reserve"), 1);
+    let calls_before = (
+        rig.calls("reserve"),
+        rig.calls("balance"),
+        rig.calls("get"),
+        rig.calls("release"),
+    );
+
+    // The approved connector script changes on disk. The next decisions read
+    // the digest (no spawn) and refuse, even ones that would have spawned
+    // nothing: a reuse of the acked hold and a Check of its lane.
+    let mut body = fs::read_to_string(&rig.wrapper).unwrap();
+    body.push_str("# changed after approval\n");
+    fs::write(&rig.wrapper, body).unwrap();
+
+    let (reason, detail) = denied(node.admit("s1", Some("p2")));
+    assert_eq!(reason, SharedBudgetDenyReason::ConfigInvalid);
+    assert_eq!(detail.as_deref(), Some("approval_drift"));
+    let (reason, detail) = denied(node.admit("s2", Some("p3")));
+    assert_eq!(reason, SharedBudgetDenyReason::ConfigInvalid);
+    assert_eq!(detail.as_deref(), Some("approval_drift"));
+
+    let checked = shared_budget::check(&node.ledger, &node.rt, "s1", None, None).unwrap();
+    let (reason, detail) = denied(checked);
+    assert_eq!(reason, SharedBudgetDenyReason::ConfigInvalid);
+    assert_eq!(detail.as_deref(), Some("approval_drift"));
+
+    assert_eq!(
+        (
+            rig.calls("reserve"),
+            rig.calls("balance"),
+            rig.calls("get"),
+            rig.calls("release")
+        ),
+        calls_before,
+        "the connector was never run"
+    );
+}
+
+#[test]
 fn check_admits_only_a_lane_the_authority_acknowledged() {
     let rig = Rig::new();
     let mut node = Node::new(&rig, 100_000, 1_000);
