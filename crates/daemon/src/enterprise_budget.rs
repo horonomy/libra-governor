@@ -140,6 +140,7 @@ fn call_code(error: &CallError) -> &'static str {
     match error {
         CallError::Registration(_) => "registration_invalid",
         CallError::Identity(_) => "approval_drift",
+        CallError::Untrusted(reason) => reason.denial_code(),
         CallError::Encode(_) => "request_invalid",
         CallError::CircuitOpen { .. } => "circuit_open",
         other => other
@@ -152,9 +153,10 @@ fn call_code(error: &CallError) -> &'static str {
 fn denial_for(error: &CallError) -> Denial {
     let code = call_code(error);
     match error {
-        CallError::Registration(_) | CallError::Identity(_) | CallError::Encode(_) => {
-            Denial::config(code)
-        }
+        CallError::Registration(_)
+        | CallError::Identity(_)
+        | CallError::Untrusted(_)
+        | CallError::Encode(_) => Denial::config(code),
         CallError::Authority {
             code: ErrorCode::NotAuthorized,
             ..
@@ -171,6 +173,7 @@ fn reserve_failure_state(error: &CallError) -> EnterpriseOpState {
     match error {
         CallError::Registration(_)
         | CallError::Identity(_)
+        | CallError::Untrusted(_)
         | CallError::Encode(_)
         | CallError::CircuitOpen { .. }
         | CallError::Authority {
@@ -829,12 +832,18 @@ pub(crate) fn lane_hold_is_acked(
 }
 
 /// Denies when the connector or its registration no longer matches the
-/// approval (contract section 8): measured from disk, the connector is not
-/// run. Check and Admit call this so a swapped connector is refused even on a
+/// approval (contract section 8) or its path is no longer trusted: measured
+/// from disk, the connector is not run. Check and Admit call this so a swapped connector is refused even on a
 /// path that would spawn nothing (reusing an acked hold, a fresh cache).
 fn deny_on_drift(guard: &Guard<'_>) -> Result<(), Denial> {
-    corporate_budget::identity::verify_identity(active_ref(guard).client.registration())
-        .map_err(|_| Denial::config("approval_drift"))
+    let registration = active_ref(guard).client.registration();
+    corporate_budget::identity::verify_identity(registration)
+        .map_err(|_| Denial::config("approval_drift"))?;
+    // The same path-permission check the client runs before a spawn, so a
+    // connector directory made writable after approval is denied on paths
+    // that would spawn nothing too.
+    corporate_budget::trust::check_registration(registration)
+        .map_err(|refusal| Denial::config(refusal.reason.denial_code()))
 }
 
 /// Locks the enterprise state for `Check` (read-only: the identity is never
@@ -932,7 +941,10 @@ fn note_failure_as(
 ) -> Result<(), SharedBudgetError> {
     if matches!(
         error,
-        CallError::Registration(_) | CallError::Identity(_) | CallError::CircuitOpen { .. }
+        CallError::Registration(_)
+            | CallError::Identity(_)
+            | CallError::Untrusted(_)
+            | CallError::CircuitOpen { .. }
     ) {
         report.paused = Some(call_code(error).to_string());
         return Ok(());
@@ -1610,6 +1622,13 @@ pub fn snapshot(
         }
     };
     let active = active_ref(&guard);
+    // Metadata reads only. An untrusted connector is unusable, but the counts
+    // owed to the authority stay visible.
+    let connector_state =
+        match corporate_budget::trust::check_registration(active.client.registration()) {
+            Ok(()) => ConnectorState::Ready,
+            Err(refusal) => ConnectorState::Unusable(refusal.reason.denial_code().to_string()),
+        };
     let id = &active.installation_id;
     let horizon = now + time::Duration::days(3650);
     let backlog = ledger.enterprise_mirror_backlog(id, horizon, usize::MAX)?;
@@ -1622,7 +1641,7 @@ pub fn snapshot(
         .max();
     Ok(Some(EnterpriseSnapshot {
         registration_id: selector.registration_id,
-        connector_state: ConnectorState::Ready,
+        connector_state,
         installation_id: Some(id.clone()),
         breaker_open: active.client.breaker().is_open(Instant::now()),
         consecutive_failures: active.client.breaker().consecutive_failures(),
@@ -1833,6 +1852,7 @@ pub fn doctor_checks(state_dir: &Path, registration_id: &str) -> Vec<DoctorCheck
         },
     };
 
+    let registration_for_trust = registration.clone();
     out.push(match registration {
         None => check(
             "enterprise_connector_digest",
@@ -1867,8 +1887,60 @@ pub fn doctor_checks(state_dir: &Path, registration_id: &str) -> Vec<DoctorCheck
         },
     });
 
+    out.push(match &registration_for_trust {
+        None => check(
+            "enterprise_connector_trust",
+            CheckLevel::Warn,
+            "not checked: there is no usable registration to inspect",
+        ),
+        Some(r) => match corporate_budget::trust::check_registration(r) {
+            Ok(()) => check(
+                "enterprise_connector_trust",
+                CheckLevel::Ok,
+                "the connector and its runtime files, and every directory above them, are \
+                 owned by root or you and not writable by others (metadata only; the connector \
+                 was not run)",
+            ),
+            Err(refusal) => check(
+                "enterprise_connector_trust",
+                CheckLevel::Error,
+                trust_message(&refusal, registration_id),
+            ),
+        },
+    });
+
     out.extend(identity_checks(&home));
     out
+}
+
+/// Names the file or directory, the reason and the fix. The digests are
+/// unchanged by a mode or owner fix, so no re-approval is needed.
+fn trust_message(refusal: &corporate_budget::trust::Untrusted, registration_id: &str) -> String {
+    use corporate_budget::trust::Subject;
+    let what = match refusal.subject {
+        Subject::Executable => "connector executable",
+        Subject::RuntimeFile => "connector runtime file",
+    };
+    let place = match &refusal.dir {
+        Some(dir) => format!(
+            "directory {} above the {what} {}",
+            sanitize_path(&dir.to_string_lossy()),
+            sanitize_path(&refusal.path)
+        ),
+        None => format!("{what} {}", sanitize_path(&refusal.path)),
+    };
+    format!(
+        "{place} fails the trust check ({}), so every prompt is denied (config_invalid) and the \
+         connector is not run; fix the owner/mode, then `libra-governor corporate-budget verify \
+         {}`",
+        refusal.reason.as_str(),
+        sanitize(registration_id)
+    )
+}
+
+/// Control characters stripped from a path, without the display cut.
+fn sanitize_path(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).collect()
 }
 
 fn identity_checks(home: &Path) -> Vec<DoctorCheck> {
@@ -1930,6 +2002,7 @@ fn identity_checks(home: &Path) -> Vec<DoctorCheck> {
 mod tests {
     use super::*;
 
+    use corporate_budget::trust::TrustReason;
     use libra_governor_domain::{ChargeSource, PoolId, PrincipalId, QuotaUnit, LOCAL_BUDGET_OWNER};
     use libra_governor_ledger::{
         CapacitySource, EnterpriseReserveOutcome, ExecutorAttribution, MeteredReserveRequest,
@@ -2166,6 +2239,10 @@ mod tests {
             EnterpriseOpState::Rejected
         );
         assert_eq!(
+            reserve_failure_state(&CallError::Untrusted(TrustReason::WorldWritable)),
+            EnterpriseOpState::Rejected
+        );
+        assert_eq!(
             reserve_failure_state(&CallError::Timeout),
             EnterpriseOpState::InDoubt
         );
@@ -2204,5 +2281,9 @@ mod tests {
             denial_for(&rejected).reason,
             SharedBudgetDenyReason::AuthorityDenied
         );
+        let untrusted = CallError::Untrusted(TrustReason::GroupWritable);
+        let denial = denial_for(&untrusted);
+        assert_eq!(denial.reason, SharedBudgetDenyReason::ConfigInvalid);
+        assert_eq!(denial.detail, "connector_untrusted:group_writable");
     }
 }

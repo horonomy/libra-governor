@@ -117,7 +117,7 @@ fn level(checks: &[DoctorCheck], id: &str) -> CheckLevel {
 #[test]
 fn a_healthy_registration_and_identity_pass_every_check() {
     let checks = Fixture::new(Some(true), true).checks();
-    assert_eq!(checks.len(), 4);
+    assert_eq!(checks.len(), 5);
     assert!(
         checks.iter().all(|c| c.level == CheckLevel::Ok),
         "{checks:?}"
