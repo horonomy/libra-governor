@@ -1439,3 +1439,62 @@ fn a_carrier_whose_window_starts_before_the_hold_still_supersedes_it() {
     assert_eq!(expiry_items(&store).len(), 1);
     assert_eq!(orphans(&store).count, 0);
 }
+
+#[test]
+fn abandoning_an_installation_resolves_only_its_owed_ops_and_is_idempotent() {
+    let mut store = new_store();
+    store.set_enterprise_mode(INSTALLATION, true, t(0)).unwrap();
+    // Acked then settled: a settle owed, with no op journalled yet.
+    let (settled, _) = enterprise_reserve(&mut store, "s1", 1_000, "req-1", t(1));
+    ack(&mut store, "req-1", t(2));
+    store.settle_shared(settled, Some(400), t(3)).unwrap();
+    // Still pending: its answer was never known.
+    enterprise_reserve(&mut store, "s2", 500, "req-2", t(4));
+    // A post-hoc charge booked while the mode was on, not yet tagged.
+    charge(&mut store, "k1", 250, t(5));
+    // Another installation's pending reserve must stay untouched.
+    store
+        .reserve_shared_with_enterprise_op(
+            request("s3", 300, "req-other", t(6)),
+            None,
+            "install-other",
+            "req-other",
+        )
+        .unwrap();
+
+    let owed = store.enterprise_owed_ops(INSTALLATION, t(10)).unwrap();
+    assert_eq!(
+        (owed.count, owed.amount),
+        (2, 750),
+        "settle + pending reserve"
+    );
+
+    let abandoned = store
+        .abandon_enterprise_installation(INSTALLATION, t(10))
+        .unwrap();
+    // The reserve (500), the journalled settle (400) and the tagged charge (250).
+    assert_eq!((abandoned.count, abandoned.amount), (3, 1_150));
+
+    let reserve = store.enterprise_op("req-2").unwrap().unwrap();
+    assert_eq!(reserve.state, EnterpriseOpState::Resolved);
+    assert_eq!(reserve.last_error_code.as_deref(), Some("abandoned_clone"));
+    assert_eq!(
+        store.enterprise_op("req-other").unwrap().unwrap().state,
+        EnterpriseOpState::Pending
+    );
+    assert_eq!(
+        store.enterprise_op("req-1").unwrap().unwrap().state,
+        EnterpriseOpState::Acked,
+        "an op the authority already answered is left alone"
+    );
+    assert!(backlog(&store, t(10) + Duration::days(1)).is_empty());
+    assert!(store
+        .enterprise_mode_enabled_installations()
+        .unwrap()
+        .is_empty());
+
+    let again = store
+        .abandon_enterprise_installation(INSTALLATION, t(11))
+        .unwrap();
+    assert_eq!((again.count, again.amount), (0, 0));
+}
