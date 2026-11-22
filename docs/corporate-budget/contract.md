@@ -260,8 +260,10 @@ lease locally as `send_time + lease_secs` (conservative); the authority's
 `lease_expires_at` is display only. The local lease and the freshness of a
 cached balance are read on **both** the monotonic and the wall clock and the
 larger age counts, because the monotonic clock stops while a laptop sleeps. A
-daemon restart (nothing is persisted) or a backward wall-clock step counts the
-lease as **elapsed** (fresh-reserve path) and a cached balance as stale.
+daemon restart (nothing is persisted) counts the lease as **elapsed**
+(fresh-reserve path). A wall clock that reads earlier than the moment the lease
+was sent counts the lease as elapsed and a cached balance as stale; a smaller
+backward step is not detected.
 
 When `lease_secs` passes with no `settle` or `release`, the authority lapses
 the hold into a **provisional charge at its full amount**. This is
