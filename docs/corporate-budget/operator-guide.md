@@ -267,7 +267,9 @@ active turns to end and retry. `register` itself does not change the id.
 **A copied or restored state directory** (`installation_cloned`; `doctor` shows
 `enterprise_installation_binding` as an Error) never drains under the original
 id. Plain `rotate-installation-id` on it fails with `rotate_refused_cloned`
-(exit 3) and changes nothing. After you are sure the original is the one that
+(exit 3) and changes nothing; the count and amount it prints are a lower bound
+(post-hoc charges that were never tagged are counted only when they are
+abandoned). After you are sure the original is the one that
 keeps running:
 
 ```bash
@@ -340,7 +342,7 @@ appear once per check; the ids and severities below are those of `21f2c5a`.
 | `enterprise_registration` | Error | Directory missing/unreadable/holds an invalid file; no registration with that id; disabled; or unapproved. Every prompt is denied `config_invalid`. Fix the file, or run `register`/`enable` then `approve`. |
 | `enterprise_connector_digest` | Error / Warn | Error: connector, manifest, launch tuple or a runtime file changed or cannot be read since approval (`approval_drift`): review the change, `approve` again. Warn: not checked, no usable registration. Measured from disk; the connector is not run |
 | `enterprise_connector_trust` | Error / Warn | Error: the connector executable, a runtime file or a directory on their path is untrusted (`world_writable`, `group_writable`, `not_owned_by_trusted_user`, `setuid_or_setgid`, `not_regular_file`, `too_many_symlinks`); every prompt is denied until fixed, then `corporate-budget verify <id>`. Warn: no usable registration to check. Metadata only; the connector is not run |
-| `enterprise_installation_binding` | Ok / Warn / Error | Warn: not created yet, or an id from before the binding existed (it is bound on the next admission). Error: this directory is a copy or restore of another (`installation_cloned`), or the binding file is invalid; fix with section 3.6 |
+| `enterprise_installation_binding` | Ok / Warn / Error | Warn: not created yet, or an id from before the binding existed (it is bound on the next start-up, tick or admission). Error: this directory is a copy or restore of another (`installation_cloned`), or the binding file is invalid; fix with section 3.6 |
 | `enterprise_installation_id` | Warn | Missing (created by the first admission), or mode readable by others: `chmod 600`. Error if not a regular file or not inspectable |
 | `enterprise_lane_key` | Error / Warn | Mode readable by others: Error, prompts denied until `chmod 600`. Warn while not yet created. Error if not a regular file |
 | `enterprise_runtime` | Warn | Daemon did not answer, did not report enterprise state (restart it after upgrading), or was busy: runtime checks below were not made. Run again |
@@ -384,8 +386,10 @@ and the block coexist. Also not covered: gateway mode (the combination is
 rejected), a hard cap, signed responses, token or request units, HTTP transport,
 more than one pool per installation. No real company authority has been
 exercised; evidence is limited to test fixtures and a loopback fake authority.
-The golden journey did not cover settle `seq` amend (the daemon never sends a
-second `seq` in v0.0.5) or a release mirror outside in-doubt recovery.
+The golden journey did not cover settle `seq` amend or a release mirror outside
+in-doubt recovery; daemon tests cover both (a late `Stop` after a locally
+expired hold is mirrored as a second settle that the authority applies as an
+amend).
 
 ## 7. Connector upgrade and rollback
 
