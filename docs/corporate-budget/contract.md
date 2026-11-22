@@ -353,7 +353,13 @@ under the original id, and the start-up drain, the tick and `Reconcile` pause.
 key and abandons its copied owed operations locally (`abandoned_clone`); they
 belong to the original, which mirrors them. A same-user process can rewrite or
 delete the binding, and block-level copies (disk image, VM clone, filesystem
-send) keep inodes; this is disclosed, not defended against. The connector path
+send) keep inodes; this is disclosed, not defended against. A copy taken
+before the original was first bound binds itself on its first start, and where
+the filesystem records no birth time only the inode is compared. Abandoned
+operations are never sent, so spend a copy booked on a live hold reaches the
+authority only through the original (its `local_expiry` settle or its own
+settle) and can be under-reported; a restored backup whose original is gone
+loses its owed operations. The connector path
 trust check (executable, runtime files and every directory on their path) runs
 before every spawn and on Check and Admit (`connector_untrusted:<reason>`).
 
