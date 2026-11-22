@@ -1465,8 +1465,8 @@ fn abandoning_an_installation_resolves_only_its_owed_ops_and_is_idempotent() {
     let owed = store.enterprise_owed_ops(INSTALLATION, t(10)).unwrap();
     assert_eq!(
         (owed.count, owed.amount),
-        (2, 750),
-        "settle + pending reserve"
+        (2, 900),
+        "the owed settle (400) and the pending reserve (500); the untagged charge joins at abandon"
     );
 
     let abandoned = store
