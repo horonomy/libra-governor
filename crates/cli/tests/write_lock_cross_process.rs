@@ -262,9 +262,20 @@ fn unrelated_config_files_do_not_contend() {
         "a different config file's lock must never be blocked by an unrelated config's lock"
     );
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "LOCKED");
+    // The bound is on total elapsed time and is unchanged. The child also
+    // reports how long `acquire` itself took, so a failure can be read as lock
+    // contention (wait high) or process start-up (wait tiny, total high).
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let lock_wait = stderr
+        .lines()
+        .find_map(|l| l.strip_prefix("LOCK_WAIT_US="))
+        .and_then(|us| us.trim().parse::<u64>().ok())
+        .map(Duration::from_micros);
+    eprintln!("unrelated lock: total elapsed = {elapsed:?}, in-child lock wait = {lock_wait:?}");
     assert!(
         elapsed < Duration::from_millis(500),
-        "must acquire instantly — no contention with the unrelated lock (elapsed = {elapsed:?})"
+        "must acquire instantly — no contention with the unrelated lock \
+         (total elapsed = {elapsed:?}, in-child lock wait = {lock_wait:?})"
     );
 
     holder.kill().ok();
