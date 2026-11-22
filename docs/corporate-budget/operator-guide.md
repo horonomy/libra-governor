@@ -280,7 +280,12 @@ This gives the copy a new id and lane key and abandons its copied owed
 operations locally (`abandoned_clone`, with the count and amount printed): they
 belong to the original, which mirrors them itself. A restored backup or a
 migration whose original is gone is treated the same way, so spend that backup
-still owed stays unmirrored. `--abandon-copied-ops` on a directory that is not
+still owed stays unmirrored: confirm the original is still running before you
+abandon. A copy made before the original was first bound (an installation from
+before the binding existed) binds itself on its first start, so copy only a
+state directory that has already run a v0.0.5 daemon; on a filesystem that
+records no birth time only the inode is compared; a disk image or VM clone is
+not detected. `--abandon-copied-ops` on a directory that is not
 a copy fails with `rotate_refused_not_cloned`.
 
 ### 3.7 Disable, and removing the block
