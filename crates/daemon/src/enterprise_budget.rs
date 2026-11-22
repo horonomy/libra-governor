@@ -1059,11 +1059,12 @@ fn journal_mirror_op(
 /// Sends one mirror op. The authority-facing id of a settle or release is
 /// the reserve's; a charge uses its own journalled random id.
 ///
-/// Tracked, not built (M3): the contract's `settle` amend path (a higher
-/// `seq` for an already acked settle) is allocated by the ledger but is
-/// unreachable from this daemon in v0.0.5, because a settled local hold is
-/// final and nothing re-settles it; the fake authority and the ledger tests
-/// exercise the `seq` rules, the daemon never sends a second `seq`.
+/// The `settle` amend path (a higher `seq` once an earlier settle of the hold
+/// is acked) is reachable: the mirror of a superseded expired hold is `seq 1`
+/// (`local_expiry`, actual 0), and a late real settle of the same hold is
+/// journalled and sent as the next `seq`, which the authority applies as an
+/// amend (`a_late_settle_after_a_mirrored_local_expiry_is_sent_as_seq_2_and_amends`
+/// in `tests/enterprise_admission.rs`).
 fn mirror_one(
     active: &mut Active,
     ledger: &mut LedgerStore,

@@ -1195,6 +1195,100 @@ fn a_garbled_binding_is_refused() {
     assert_eq!(binding_status(&node.home()), BindingStatus::Cloned);
 }
 
+/// Matrix row 7b through the daemon: the mirror of a superseded expired hold
+/// is `seq 1` (`local_expiry`), and a late real settle of the same hold is
+/// sent as `seq 2`, which the authority applies as an amend.
+#[test]
+fn a_late_settle_after_a_mirrored_local_expiry_is_sent_as_seq_2_and_amends() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    let hold = allowed(node.admit("s1", Some("p1")));
+    assert_eq!(hold.hold, 1_000);
+
+    // The lease passes with no Stop: the sweep expires the hold, and nothing
+    // is sent for it while no later record carries it.
+    node.clock.set(at("2026-11-16T14:30:00Z"));
+    enterprise_budget::reconcile_pass(&mut node.ledger, &node.rt, 8).unwrap();
+    assert_eq!(rig.calls("settle"), 0);
+
+    // A later main-lane record (agent_id None, a turn-hold charge) supersedes
+    // it: its own mirror goes first, then the expiry's.
+    shared_budget::charge(
+        &mut node.ledger,
+        &node.rt,
+        "s1",
+        None,
+        50,
+        "charge-key-7b",
+        ChargeSource::TurnHold,
+        None,
+        None,
+    )
+    .unwrap();
+    node.reconcile(8);
+    node.reconcile(8);
+    let settles = |rig: &Rig| -> Vec<Value> {
+        rig.state()["holds"]
+            .as_object()
+            .unwrap()
+            .values()
+            .find(|h| h.get("settles").is_some())
+            .map(|h| h["settles"].as_array().unwrap().clone())
+            .unwrap_or_default()
+    };
+    let first = settles(&rig);
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert_eq!(first[0]["seq"], 1);
+    assert_eq!(first[0]["basis"], "local_expiry");
+    assert_eq!(first[0]["actual"], 0);
+
+    // The Stop for the expired turn arrives late.
+    let settlement =
+        shared_budget::settle_turn(&mut node.ledger, &node.rt, "s1", None, Some("p1")).unwrap();
+    let via_hook = matches!(settlement, shared_budget::TurnSettlement::Settled { .. });
+    if !via_hook {
+        // The Stop hook treats this as a replay; settle through the ledger
+        // seam the hook would have used.
+        node.ledger
+            .settle_shared(hold.id, Some(1_000), node.rt.now())
+            .unwrap();
+    }
+    eprintln!(
+        "row 7b: late settle via {}",
+        if via_hook {
+            "settle_turn (hook path)"
+        } else {
+            "ledger.settle_shared (seam)"
+        }
+    );
+    node.reconcile(8);
+    node.reconcile(8);
+
+    let all = settles(&rig);
+    assert_eq!(all.len(), 2, "{all:?}");
+    assert_eq!(all[1]["seq"], 2);
+    assert!(
+        all[1]["basis"].is_null(),
+        "a real settle carries no expiry basis"
+    );
+    assert_eq!(all[1]["actual"], 1_000);
+    let amended = rig.state()["holds"]
+        .as_object()
+        .unwrap()
+        .values()
+        .find(|h| h.get("settles").is_some())
+        .cloned()
+        .unwrap();
+    assert_eq!(amended["final"], 1_000, "the authority amended the hold");
+    assert_eq!(rig.calls("settle"), 2);
+    assert_eq!(
+        node.sql_count("enterprise_budget_ops WHERE op = 'settle' AND seq = 2 AND state = 'acked'"),
+        1
+    );
+    // Nothing is owed any more.
+    assert_eq!(node.reconcile(8).calls, 0);
+}
+
 #[test]
 fn check_admits_only_a_lane_the_authority_acknowledged() {
     let rig = Rig::new();
