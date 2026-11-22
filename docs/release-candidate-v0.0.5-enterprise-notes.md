@@ -77,7 +77,7 @@ See the [operator guide](corporate-budget/operator-guide.md).
 Nothing below may be claimed beyond this list.
 
 - Whole workspace at `4d70201`: fmt, clippy `-D warnings`, compile and tests
-  all exit 0 (202 targets, 3635 passed, 0 failed, 41 ignored), local run.
+  all exit 0 (182 targets, 3535 passed, 0 failed, 41 ignored; the 20x lock loop is counted separately), local run.
 - Local wire format: 15 sample messages are byte-identical to the base `42537c4`
   when no `enterprise` block is present.
 - Fault handling: garbage, trailing, oversize and mismatched connector output,
