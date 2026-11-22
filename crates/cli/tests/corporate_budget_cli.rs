@@ -12,6 +12,7 @@ use std::process::Command;
 use corporate_budget::identity;
 use corporate_budget::registration::Registration;
 use libra_governor_daemon::shared_budget::{self, SharedBudgetRuntime};
+use libra_governor_domain::{PrincipalId, LOCAL_BUDGET_OWNER};
 use libra_governor_ledger::LedgerStore;
 use libra_governor_protocol::SharedBudgetOutcome;
 use serde_json::{json, Value};
@@ -1085,8 +1086,10 @@ fn python() -> String {
     panic!("python3 is required by this test and was not found")
 }
 
-#[test]
-fn rotate_refuses_while_a_hold_is_active_and_prints_the_reason() {
+/// A state directory with an enterprise block, an approved registration for
+/// the fake authority, and one admitted hold under the current id. The
+/// returned directory holds the connector and must outlive the sandbox.
+fn admitted_enterprise_sandbox() -> (Sandbox, tempfile::TempDir) {
     let sandbox = Sandbox::new();
     let root = tempfile::tempdir().unwrap();
     let authority =
@@ -1164,6 +1167,12 @@ fn rotate_refuses_while_a_hold_is_active_and_prints_the_reason() {
         matches!(admitted, SharedBudgetOutcome::Allowed { .. }),
         "{admitted:?}"
     );
+    (sandbox, root)
+}
+
+#[test]
+fn rotate_refuses_while_a_hold_is_active_and_prints_the_reason() {
+    let (sandbox, _root) = admitted_enterprise_sandbox();
     let id_file = sandbox.home().join("installation_id");
     let old = fs::read_to_string(&id_file).unwrap();
 
@@ -1176,4 +1185,121 @@ fn rotate_refuses_while_a_hold_is_active_and_prints_the_reason() {
         out.stderr
     );
     assert_eq!(fs::read_to_string(&id_file).unwrap(), old);
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    let status = Command::new("/bin/cp")
+        .arg("-R")
+        .arg(from)
+        .arg(to)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+/// A sandbox over a `cp -R` of `original`'s state directory.
+fn copied_sandbox(original: &Sandbox) -> Sandbox {
+    let copy = Sandbox::new();
+    copy_tree(&original.state_dir, &copy.state_dir);
+    copy
+}
+
+#[test]
+fn rotate_on_a_copy_needs_the_abandon_flag() {
+    let (original, _root) = admitted_enterprise_sandbox();
+    // Settle the hold so the copy carries a settle owed under the original's id.
+    {
+        let mut ledger = LedgerStore::open(original.state_dir.join("ledger.sqlite3")).unwrap();
+        let principal = PrincipalId(LOCAL_BUDGET_OWNER.to_string());
+        let hold = ledger
+            .hold_for_prompt(&principal, "s1", "p1")
+            .unwrap()
+            .expect("the admitted prompt has a hold");
+        ledger
+            .settle_shared(hold, Some(300), time::OffsetDateTime::now_utc())
+            .unwrap();
+    }
+    let copy = copied_sandbox(&original);
+    let id_file = copy.home().join("installation_id");
+    let old = fs::read_to_string(&id_file).unwrap();
+
+    let refused = copy.run(&["rotate-installation-id"]);
+    assert_eq!(refused.code, 3, "{}", refused.stderr);
+    assert!(
+        refused.stderr.contains("error: rotate_refused_cloned:"),
+        "{}",
+        refused.stderr
+    );
+    assert_eq!(
+        fs::read_to_string(&id_file).unwrap(),
+        old,
+        "nothing changed"
+    );
+
+    // The original is not a copy: the flag is refused there.
+    let not_copy = original.run(&["rotate-installation-id", "--abandon-copied-ops"]);
+    assert_eq!(not_copy.code, 1, "{}", not_copy.stderr);
+    assert!(
+        not_copy
+            .stderr
+            .contains("error: rotate_refused_not_cloned:"),
+        "{}",
+        not_copy.stderr
+    );
+
+    let done = copy.run(&["rotate-installation-id", "--abandon-copied-ops"]);
+    assert_eq!(done.code, 0, "{}", done.stderr);
+    assert!(done.stdout.contains("abandoned "), "{}", done.stdout);
+    assert!(
+        done.stdout.contains("rotated installation id; new id "),
+        "{}",
+        done.stdout
+    );
+    assert_ne!(fs::read_to_string(&id_file).unwrap(), old);
+    assert_eq!(mode(&id_file), 0o600);
+    assert_eq!(mode(&copy.home().join("lane_key")), 0o600);
+
+    // The copy is now its own installation: a plain rotation is not "cloned".
+    let after = copy.run(&["rotate-installation-id", "--abandon-copied-ops"]);
+    assert_eq!(after.code, 1, "{}", after.stderr);
+    assert!(
+        after.stderr.contains("rotate_refused_not_cloned"),
+        "{}",
+        after.stderr
+    );
+}
+
+#[test]
+fn register_and_verify_refuse_a_copied_state_directory() {
+    let mut rig = Rig::new();
+    rig.approved();
+    let copy = copied_sandbox(&rig.sandbox);
+    let original = std::mem::replace(&mut rig.sandbox, copy);
+    let requests_before = rig.requests().len();
+
+    for args in [vec!["verify", REG], vec!["test", REG], vec!["approve", REG]] {
+        let out = rig.sandbox.run(&args);
+        assert_eq!(out.code, 1, "{args:?}: {}", out.stderr);
+        assert!(
+            out.stderr.contains("error: installation_cloned:"),
+            "{args:?}: {}",
+            out.stderr
+        );
+    }
+    let registered = rig.register_as("second", "other-pool");
+    assert_eq!(registered.code, 1, "{}", registered.stderr);
+    assert!(
+        registered.stderr.contains("error: installation_cloned:"),
+        "{}",
+        registered.stderr
+    );
+    assert_eq!(
+        rig.requests().len(),
+        requests_before,
+        "no describe or balance was sent from the copy"
+    );
+
+    // The original still works.
+    let ok = original.run(&["verify", REG]);
+    assert_eq!(ok.code, 0, "{}", ok.stderr);
 }

@@ -9,7 +9,7 @@
 //! out (a daemon restart builds a fresh client instead).
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -17,6 +17,7 @@ use std::time::Duration;
 
 use corporate_budget::identity;
 use corporate_budget::registration::Registration;
+use libra_governor_daemon::enterprise_binding::{binding_status, BindingStatus};
 use libra_governor_daemon::enterprise_budget;
 use libra_governor_daemon::shared_budget::{self, ManualClock, SharedBudgetRuntime};
 use libra_governor_domain::{
@@ -219,6 +220,44 @@ impl Node {
 
     fn new(rig: &Rig, cap: u64, hold: u64) -> Self {
         Self::build(rig, cap, hold, true, true)
+    }
+
+    /// A node over an existing state directory.
+    fn over(dir: tempfile::TempDir, clock: Arc<ManualClock>) -> Self {
+        let rt = SharedBudgetRuntime::load(dir.path()).with_clock(clock.clone());
+        let ledger = LedgerStore::open(dir.path().join("ledger.sqlite3")).unwrap();
+        Self {
+            dir,
+            clock,
+            rt,
+            ledger,
+        }
+    }
+
+    /// `cp -R` of the whole state directory (the ledger with its -wal and
+    /// -shm files), as an operator copying or restoring it would.
+    fn cloned(&self) -> Node {
+        let dir = tempfile::tempdir().unwrap();
+        let status = std::process::Command::new("/bin/cp")
+            .arg("-R")
+            .arg(self.dir.path().join("."))
+            .arg(dir.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        Node::over(dir, Arc::new(ManualClock::new(self.rt.now())))
+    }
+
+    fn home(&self) -> PathBuf {
+        self.dir.path().join("corporate-budget")
+    }
+
+    /// The identity and binding files, byte for byte.
+    fn identity_files(&self) -> Vec<Option<Vec<u8>>> {
+        ["installation_id", "lane_key", "installation_binding"]
+            .iter()
+            .map(|name| fs::read(self.home().join(name)).ok())
+            .collect()
     }
 
     /// A daemon restart: fresh runtime (no breaker, leases or cache).
@@ -890,6 +929,270 @@ fn status_reports_an_untrusted_connector_as_unusable() {
     assert_eq!(snapshot.mirror_backlog, 1);
     assert_eq!(snapshot.installation_id, Some(node.installation_id()));
     assert_eq!(rig.total_calls(), calls_before);
+}
+
+/// An original with one settled hold (a settle owed under its id) and one
+/// live acked hold, and its copy.
+fn original_and_clone(rig: &Rig) -> (Node, Node) {
+    let mut original = Node::new(rig, 100_000, 1_000);
+    let settled = allowed(original.admit("s1", Some("p1")));
+    allowed(original.admit("s2", Some("p2")));
+    let now = original.rt.now();
+    original
+        .ledger
+        .settle_shared(settled.id, Some(400), now)
+        .unwrap();
+    let copy = original.cloned();
+    (original, copy)
+}
+
+#[test]
+fn a_cloned_state_directory_is_denied_and_sends_nothing_under_the_original_id() {
+    let rig = Rig::new();
+    let (mut original, mut copy) = original_and_clone(&rig);
+    assert_eq!(binding_status(&original.home()), BindingStatus::Bound);
+    assert_eq!(binding_status(&copy.home()), BindingStatus::Cloned);
+    let calls_before = rig.total_calls();
+
+    let (reason, detail) = denied(copy.admit("s3", Some("p3")));
+    assert_eq!(reason, SharedBudgetDenyReason::ConfigInvalid);
+    assert_eq!(detail.as_deref(), Some("installation_cloned"));
+    let checked = shared_budget::check(&copy.ledger, &copy.rt, "s2", None, None).unwrap();
+    let (reason, detail) = denied(checked);
+    assert_eq!(reason, SharedBudgetDenyReason::ConfigInvalid);
+    assert_eq!(detail.as_deref(), Some("installation_cloned"));
+    let notes = copy.startup();
+    assert!(
+        notes.iter().any(|n| n.contains("installation_cloned")),
+        "{notes:?}"
+    );
+    let report = copy.reconcile(8);
+    assert_eq!(report.paused.as_deref(), Some("installation_cloned"));
+    assert_eq!((report.calls, report.acked), (0, 0));
+    let snapshot = enterprise_budget::snapshot(&copy.ledger, &copy.rt)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        snapshot.connector_state,
+        enterprise_budget::ConnectorState::Unusable("installation_cloned".to_string())
+    );
+    assert_eq!(
+        rig.total_calls(),
+        calls_before,
+        "the copy sent nothing under the original's id"
+    );
+
+    // The original still owns its ops and mirrors them.
+    assert_eq!(original.reconcile(8).acked, 1);
+    assert_eq!(rig.calls("settle"), 1);
+}
+
+#[test]
+fn rotating_a_clone_without_confirmation_changes_nothing() {
+    let rig = Rig::new();
+    let (_original, mut copy) = original_and_clone(&rig);
+    let files = copy.identity_files();
+    let calls_before = rig.total_calls();
+
+    for _ in 0..2 {
+        let err = enterprise_budget::rotate_installation_id_with(&mut copy.ledger, &copy.rt, false)
+            .unwrap_err();
+        match err {
+            enterprise_budget::RotateError::Cloned { owed } => {
+                assert_eq!((owed.count, owed.amount), (1, 400));
+            }
+            other => panic!("expected Cloned, got {other:?}"),
+        }
+    }
+    // The pre-existing entry point refuses a copy the same way.
+    let err = enterprise_budget::rotate_installation_id(&mut copy.ledger, &copy.rt).unwrap_err();
+    assert!(
+        matches!(err, enterprise_budget::RotateError::Cloned { .. }),
+        "{err:?}"
+    );
+    assert_eq!(copy.identity_files(), files);
+    assert_eq!(rig.total_calls(), calls_before);
+    assert_eq!(binding_status(&copy.home()), BindingStatus::Cloned);
+}
+
+#[test]
+fn rotating_a_clone_abandons_copied_owed_ops_and_never_mirrors_them() {
+    let rig = Rig::new();
+    let (mut original, mut copy) = original_and_clone(&rig);
+    let old_id = copy.installation_id();
+    let old_lane_key = fs::read(copy.home().join("lane_key")).unwrap();
+    let calls_before = rig.total_calls();
+
+    let outcome =
+        enterprise_budget::rotate_installation_id_with(&mut copy.ledger, &copy.rt, true).unwrap();
+    assert_eq!(rig.total_calls(), calls_before, "no connector call at all");
+    let abandoned = outcome
+        .abandoned
+        .expect("a clone rotation reports what it abandoned");
+    assert_eq!((abandoned.count, abandoned.amount), (1, 400));
+    assert_ne!(outcome.fresh, old_id);
+    assert_eq!(copy.installation_id(), outcome.fresh);
+    assert_ne!(
+        fs::read(copy.home().join("lane_key")).unwrap(),
+        old_lane_key
+    );
+    assert_eq!(binding_status(&copy.home()), BindingStatus::Bound);
+    assert_eq!(copy.sql_count(
+        "enterprise_budget_ops WHERE state = 'resolved' AND last_error_code = 'abandoned_clone'"
+    ), 1);
+    assert_eq!(copy.ops_in(EnterpriseOpState::Pending), 0);
+
+    // The copy is its own installation now: its next admit goes out under the
+    // new id, and the abandoned settle is never sent.
+    copy.restart();
+    allowed(copy.admit("s3", Some("p3")));
+    let acked = copy
+        .ledger
+        .enterprise_reserve_ops_in_state(&outcome.fresh, EnterpriseOpState::Acked)
+        .unwrap();
+    assert_eq!(acked.len(), 1);
+    assert_eq!(copy.reconcile(8).calls, 0);
+    assert_eq!(rig.calls("settle"), 0);
+
+    // The original's settle is applied exactly once.
+    assert_eq!(original.reconcile(8).acked, 1);
+    assert_eq!(rig.calls("settle"), 1);
+    assert_eq!(rig.state()["spent_settled"], 400);
+    assert_eq!(original.reconcile(8).calls, 0);
+    assert_eq!(copy.reconcile(8).calls, 0);
+    assert_eq!(rig.calls("settle"), 1);
+
+    // Re-running converges: nothing left to abandon, and no longer a copy.
+    let again = enterprise_budget::rotate_installation_id_with(&mut copy.ledger, &copy.rt, true)
+        .unwrap_err();
+    assert!(
+        matches!(again, enterprise_budget::RotateError::NotCloned),
+        "{again:?}"
+    );
+}
+
+#[test]
+fn the_abandon_flag_is_refused_on_the_original() {
+    let rig = Rig::new();
+    let (mut original, _copy) = original_and_clone(&rig);
+    let files = original.identity_files();
+    let err =
+        enterprise_budget::rotate_installation_id_with(&mut original.ledger, &original.rt, true)
+            .unwrap_err();
+    assert!(
+        matches!(err, enterprise_budget::RotateError::NotCloned),
+        "{err:?}"
+    );
+    assert_eq!(original.identity_files(), files);
+    assert_eq!(rig.calls("release"), 0);
+}
+
+#[test]
+fn an_unbound_identity_is_bound_on_first_admit_and_check_never_writes() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    let binding = node.home().join("installation_binding");
+
+    // Nothing exists yet and a Check creates nothing.
+    let checked = shared_budget::check(&node.ledger, &node.rt, "s1", None, None).unwrap();
+    let (_, detail) = denied(checked);
+    assert_eq!(detail.as_deref(), Some("installation_unregistered"));
+    assert!(!binding.exists());
+
+    allowed(node.admit("s1", Some("p1")));
+    assert_eq!(binding_status(&node.home()), BindingStatus::Bound);
+    assert_eq!(
+        fs::metadata(&binding).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+
+    // A legacy id (no binding file) is bound by an Admit, never by a Check.
+    fs::remove_file(&binding).unwrap();
+    assert_eq!(binding_status(&node.home()), BindingStatus::Unbound);
+    let checked = shared_budget::check(&node.ledger, &node.rt, "s1", None, None).unwrap();
+    assert!(
+        matches!(checked, SharedBudgetOutcome::Checked { .. }),
+        "{checked:?}"
+    );
+    assert!(!binding.exists(), "Check must not write the binding");
+    allowed(node.admit("s1", Some("p2")));
+    assert_eq!(binding_status(&node.home()), BindingStatus::Bound);
+}
+
+#[test]
+fn a_state_directory_moved_on_the_same_volume_is_not_a_clone() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    allowed(node.admit("s1", Some("p1")));
+    let id = node.installation_id();
+    let calls_before = rig.total_calls();
+
+    // Move every entry into a new directory, as a rename of the state dir
+    // would: same volume, same inode and birth time for corporate-budget/.
+    let Node {
+        dir,
+        clock,
+        rt,
+        ledger,
+    } = node;
+    drop(rt);
+    drop(ledger);
+    let moved = tempfile::tempdir().unwrap();
+    for entry in fs::read_dir(dir.path()).unwrap() {
+        let entry = entry.unwrap();
+        fs::rename(entry.path(), moved.path().join(entry.file_name())).unwrap();
+    }
+    drop(dir);
+    let mut node = Node::over(moved, clock);
+
+    assert_eq!(binding_status(&node.home()), BindingStatus::Bound);
+    assert_eq!(node.installation_id(), id);
+    allowed(node.admit("s1", Some("p2")));
+    assert!(rig.total_calls() >= calls_before);
+}
+
+#[test]
+fn a_garbled_binding_is_refused() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    allowed(node.admit("s1", Some("p1")));
+    let binding = node.home().join("installation_binding");
+    let calls_before = rig.total_calls();
+
+    for text in [
+        "garbage",
+        "",
+        "v1 ino=abc btime=none\n",
+        "v2 ino=1 btime=none\n",
+    ] {
+        fs::write(&binding, text).unwrap();
+        assert_eq!(
+            binding_status(&node.home()),
+            BindingStatus::Invalid,
+            "{text:?}"
+        );
+        let (reason, detail) = denied(node.admit("s2", Some("p2")));
+        assert_eq!(reason, SharedBudgetDenyReason::ConfigInvalid);
+        assert_eq!(detail.as_deref(), Some("installation_binding_invalid"));
+        let checked = shared_budget::check(&node.ledger, &node.rt, "s1", None, None).unwrap();
+        let (_, detail) = denied(checked);
+        assert_eq!(detail.as_deref(), Some("installation_binding_invalid"));
+        assert_eq!(
+            node.reconcile(8).paused.as_deref(),
+            Some("installation_binding_invalid")
+        );
+    }
+    assert_eq!(rig.total_calls(), calls_before);
+
+    // A birth time recorded as `none` is not compared; a wrong inode is a copy.
+    let ino = fs::metadata(node.home()).unwrap().ino();
+    fs::write(&binding, format!("v1 ino={ino} btime=none\n")).unwrap();
+    assert_eq!(binding_status(&node.home()), BindingStatus::Bound);
+    fs::write(&binding, format!("v1 ino={} btime=none\n", ino + 1)).unwrap();
+    assert_eq!(binding_status(&node.home()), BindingStatus::Cloned);
+    // A recorded birth time that does not match is a copy too.
+    fs::write(&binding, format!("v1 ino={ino} btime=1\n")).unwrap();
+    assert_eq!(binding_status(&node.home()), BindingStatus::Cloned);
 }
 
 #[test]
