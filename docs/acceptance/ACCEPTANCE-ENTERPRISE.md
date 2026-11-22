@@ -68,10 +68,10 @@ in-doubt recovery.
 ## Slices and PRs
 
 P3 #344, P4 #345, P6 #346, P7 to P9 #347 (open, stacked); #341, #342, #343
-open. The sample connector (#343) is not in this tree. Independent code review:
+open. The sample connector (#343) ships `examples/corporate-budget-connector/` in its own pull request and is checked there (`ent-conformance-1.out`). Independent code review:
 P3, P4, P6, P7, P8 and P9 each passed at their slice heads, and a delta review
 read the final-round commits at the integration head (row 9c: PASS where a verdict is on
-record, NOT_VERIFIED for the rest; no single review read the whole integration diff).
+record; one whole-diff review at `e5ff5dd`, then delta and full-area reviews of every later head up to `d01e326`).
 
 ## Requirement matrix
 
