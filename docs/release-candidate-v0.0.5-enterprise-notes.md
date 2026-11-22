@@ -55,8 +55,12 @@ See the [operator guide](corporate-budget/operator-guide.md).
 5. Same-user trust boundary: a process of the same OS user can edit the
    config, ledger or connector, delete the `enterprise` block (the pool then
    falls back to the local cap; `doctor` reports it and spend booked meanwhile
-   is not mirrored), clone a state directory, or stop the daemon. Authority
-   responses are not signed.
+   is not mirrored), rewrite the installation binding, or stop the daemon. A
+   plain copy or restore of a state directory is detected and refused (it sends
+   nothing under the original installation id; `rotate-installation-id
+   --abandon-copied-ops` abandons its copied owed operations, so a restored
+   backup's unmirrored spend stays unmirrored); a block-level disk or VM clone
+   keeps inode numbers and is not detected. Authority responses are not signed.
 6. Spend that bypasses Libra hooks is not counted unless the authority reports
    it as `spent_other`. Subagents are charged after the fact.
 
@@ -105,9 +109,7 @@ Nothing below may be claimed beyond this list.
   operations, the corporate budget command and the enterprise tests, a full
   read of the connector client, wire decoding, response binding and the
   daemon's spawn path, and reviews of the fixes those raised. Open, recorded in
-  the pull request and the acceptance matrix: the directory-permission check
-  is not repeated at the daemon's spawn, a cloned state directory must rotate
-  its installation id and the drain runs under the shared id first, two
+  the pull request and the acceptance matrix: two
   contract rows (the balance renewal and the doctor alarm for `conflict`) have
   no end-to-end test, and a list of Low findings. A pre-existing timing test
   (`write_lock_cross_process`) failed three times in about 45 runs (5.0 s,
