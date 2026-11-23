@@ -582,5 +582,23 @@ class Persistence(Base):
         self.assertEqual(h.call(h.frame("get", request_id=rid), connector=v2)["result"]["amount"], "1000")
 
 
+class IdentifierShapeTests(unittest.TestCase):
+    """The sample is a reference for real connectors: shapes must be exact."""
+
+    def test_a_trailing_newline_or_a_non_uuid_is_not_accepted(self):
+        import connector
+        import fake_budget_service as fake
+
+        good = "0123abcd-0000-4000-8000-0123456789ab"
+        self.assertIsNotNone(connector.CHARGE_ID.match(good))
+        self.assertIsNotNone(connector.HOLD_ID.match(good + ":" + good))
+        for bad in (good + "\n", "-" * 36, "g" * 8 + good[8:]):
+            self.assertIsNone(connector.CHARGE_ID.match(bad), repr(bad))
+        self.assertIsNone(connector.HOLD_ID.match(good + ":" + good + "\n"))
+        for rx in (connector.AMOUNT, connector.POSITIVE, fake.POSITIVE, fake.DECIMAL):
+            self.assertIsNone(rx.match("1000\n"))
+            self.assertIsNotNone(rx.match("1000"))
+
+
 if __name__ == "__main__":
     unittest.main()
