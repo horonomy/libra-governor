@@ -26,11 +26,11 @@ from urllib.parse import urlparse
 CONTRACT = "libra.corporate-budget/0.1"
 MAX_REQUEST_BYTES = 16 * 1024
 MAX_RESPONSE_BYTES = 64 * 1024
-UUID = r"[0-9a-f-]{36}"
-AMOUNT = re.compile(r"^(0|[1-9][0-9]{0,18})$")
-POSITIVE = re.compile(r"^[1-9][0-9]{0,18}$")
-HOLD_ID = re.compile("^%s:%s$" % (UUID, UUID))
-CHARGE_ID = re.compile("^%s$" % UUID)
+UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+AMOUNT = re.compile(r"^(0|[1-9][0-9]{0,18})\Z")
+POSITIVE = re.compile(r"^[1-9][0-9]{0,18}\Z")
+HOLD_ID = re.compile("^%s:%s\\Z" % (UUID, UUID))
+CHARGE_ID = re.compile("^%s\\Z" % UUID)
 CODES = {"unavailable", "unauthenticated", "not_authorized", "wrong_pool", "conflict",
          "invalid", "incompatible", "internal"}
 HTTP_CODES = {400: "invalid", 401: "unauthenticated", 403: "not_authorized",
@@ -66,7 +66,7 @@ OPS = {
     "balance": ({}, {}),
     "reserve": ({"request_id": _re(HOLD_ID), "amount": _amt(POSITIVE),
                  "lease_secs": _int(3600, 2678400),
-                 "lane_ref": _re(re.compile("^[0-9a-f]{64}$"))}, {}),
+                 "lane_ref": _re(re.compile("^[0-9a-f]{64}\\Z"))}, {}),
     "settle": ({"request_id": _re(HOLD_ID), "seq": _int(1, 2147483647),
                 "actual": _amt(AMOUNT), "usage_known": _bool, "basis": _str,
                 "pricing_version": _str}, {}),
@@ -136,7 +136,7 @@ def validate_request(raw, cfg):
     for name, check in {**required, **optional}.items():
         if name in req and not check(req[name]):
             raise Refusal("invalid")
-    if not _re(re.compile("^%s$" % UUID))(req["installation_id"]) or req["unit"] != "usd_cents":
+    if not _re(re.compile("^%s\\Z" % UUID))(req["installation_id"]) or req["unit"] != "usd_cents":
         raise Refusal("invalid")
     pool = req["pool"]
     if not isinstance(pool, dict) or set(pool) != {"account_fingerprint", "pool_alias"} \
@@ -202,7 +202,7 @@ def _in(*values):
     return lambda v: v in values
 
 
-SIGNED = re.compile(r"^(0|-?[1-9][0-9]{0,18})$")
+SIGNED = re.compile(r"^(0|-?[1-9][0-9]{0,18})\Z")
 BALANCE = ({"limit", "spent_settled", "held_active", "spent_other", "remaining", "version"},
            {"limit": _dec, "spent_settled": _dec, "held_active": _dec, "spent_other": _dec,
             "remaining": lambda v: _dec(v, True), "version": _dec})

@@ -31,8 +31,8 @@ FAULTS = {
 ACCEPTED_BASES = ["libra-list-price-equivalent-usd"]
 LOCAL_EXPIRY = "local_expiry"
 FENCE_SECS = 2678400 + 3600
-POSITIVE = re.compile(r"^[1-9][0-9]{0,18}$")
-DECIMAL = re.compile(r"^(0|[1-9][0-9]{0,18})$")
+POSITIVE = re.compile(r"^[1-9][0-9]{0,18}\Z")
+DECIMAL = re.compile(r"^(0|[1-9][0-9]{0,18})\Z")
 STATUS_BY_CODE = {
     "unauthenticated": 401, "not_authorized": 403, "wrong_pool": 404,
     "conflict": 409, "invalid": 400, "unavailable": 503, "internal": 500,
