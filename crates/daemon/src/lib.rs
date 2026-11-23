@@ -9,6 +9,7 @@
 
 pub mod config_file;
 pub mod contract;
+pub mod enterprise_budget;
 mod execution_owner;
 pub mod extension_authority;
 pub mod features;

@@ -1,0 +1,1504 @@
+//! Enterprise budget authority wiring for the daemon (HORO-2570, ADR-0027,
+//! `docs/corporate-budget/contract.md`).
+//!
+//! With an `enterprise` block in `shared-budget.json` the authority, not
+//! this installation, owns the pool balance. [`prepare`] resolves the
+//! approved registration; [`authority_reserve`] is the synchronous `reserve`
+//! after the local hold; [`renewal_decision`] enforces the reuse rules of
+//! contract sections 6 and 9; [`reconcile`] mirrors settled, released and
+//! charged rows and recovers in-doubt reserves with `get` then `release`
+//! (never a replay). Every failure here fails closed: nothing falls back to
+//! the local cap alone or to unlimited.
+//!
+//! # What this module never does
+//!
+//! It never reads a provider snapshot, never feeds a capacity source, and
+//! never spawns a connector for a status read ([`snapshot`] is ledger and
+//! memory only). The connector client is the only process boundary; Core
+//! gains no HTTP client.
+//!
+//! # State
+//!
+//! `<state_dir>/corporate-budget/installation_id` (a random UUID, created at
+//! first use, `0600`) and `lane_key` (random, `0600`, the HMAC key of the
+//! `lane_ref` the authority sees). Leases and the cached balance live in
+//! process memory only: a restart counts every lease as elapsed.
+
+use std::collections::HashMap;
+use std::io::Write;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use corporate_budget::client::{CallError, Client};
+use corporate_budget::registration::load_registrations;
+use corporate_budget::wire::{
+    Amount, DenyCode, Envelope, ErrorCode, HoldState, Id, ReserveResult, Retry,
+};
+use libra_governor_domain::{ReservationState, SharedPoolReservation};
+use libra_governor_ledger::{
+    EnterpriseOp, EnterpriseOpError, EnterpriseOpKind, EnterpriseOpState, LedgerStore,
+    MirrorBacklogItem, NewMirrorOp, OpDetail, OrphanExpiries,
+};
+use sha2::{Digest, Sha256};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use libra_governor_protocol::SharedBudgetDenyReason;
+
+use crate::shared_budget::{SharedBudgetError, SharedBudgetRuntime};
+use crate::shared_budget_file::{EnterpriseSelector, SharedBudgetFileState};
+
+/// Directory under the state directory that holds the connector
+/// registrations and this installation's identity.
+pub const HOME_DIR_NAME: &str = "corporate-budget";
+const INSTALLATION_FILE: &str = "installation_id";
+const LANE_KEY_FILE: &str = "lane_key";
+/// Pricing identity sent with a settle: the pinned table plus the file's
+/// overrides, as ADR-0026 prices every settlement.
+/// Journal code of an in-doubt reserve whose `get` found the hold granted or
+/// lapsed: the next pass resumes at `release`.
+const RELEASE_PENDING: &str = "release_pending";
+const PRICING_VERSION: &str = "libra-shared-budget-pricing";
+/// Calls a start-up drain may make (contract section 5: up to 8).
+pub const STARTUP_DRAIN_CALLS: usize = 8;
+/// Longest text taken from the authority for display.
+const MAX_DISPLAY_CHARS: usize = 64;
+
+/// Why an `Admit` or `Check` is denied under the enterprise block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Denial {
+    pub reason: SharedBudgetDenyReason,
+    pub detail: String,
+}
+
+impl Denial {
+    fn config(detail: impl Into<String>) -> Self {
+        Self {
+            reason: SharedBudgetDenyReason::ConfigInvalid,
+            detail: detail.into(),
+        }
+    }
+
+    fn unavailable(detail: impl Into<String>) -> Self {
+        Self {
+            reason: SharedBudgetDenyReason::AuthorityUnavailable,
+            detail: detail.into(),
+        }
+    }
+
+    /// `Check` found no live hold the authority acknowledged for the lane.
+    pub(crate) fn no_acked_hold() -> Self {
+        Self::unavailable("no_acked_hold")
+    }
+
+    fn denied(detail: impl Into<String>) -> Self {
+        Self {
+            reason: SharedBudgetDenyReason::AuthorityDenied,
+            detail: detail.into(),
+        }
+    }
+}
+
+fn op_err(error: EnterpriseOpError) -> SharedBudgetError {
+    match error {
+        EnterpriseOpError::Ledger(e) => SharedBudgetError::Ledger(e),
+        _ => SharedBudgetError::Internal("the enterprise op journal refused a transition"),
+    }
+}
+
+fn error_code_str(code: ErrorCode) -> &'static str {
+    match code {
+        ErrorCode::Unavailable => "unavailable",
+        ErrorCode::Unauthenticated => "unauthenticated",
+        ErrorCode::NotAuthorized => "not_authorized",
+        ErrorCode::WrongPool => "wrong_pool",
+        ErrorCode::Conflict => "conflict",
+        ErrorCode::Invalid => "invalid",
+        ErrorCode::Incompatible => "incompatible",
+        ErrorCode::Internal => "internal",
+    }
+}
+
+fn deny_code_str(code: DenyCode) -> &'static str {
+    match code {
+        DenyCode::Insufficient => "insufficient",
+        DenyCode::NotAuthorized => "not_authorized",
+        DenyCode::PoolClosed => "pool_closed",
+        DenyCode::AmountTooLarge => "amount_too_large",
+        DenyCode::RequestFenced => "request_fenced",
+    }
+}
+
+/// The stored, never-raw code of a failed call.
+fn call_code(error: &CallError) -> &'static str {
+    match error {
+        CallError::Registration(_) => "registration_invalid",
+        CallError::Identity(_) => "approval_drift",
+        CallError::Encode(_) => "request_invalid",
+        CallError::CircuitOpen { .. } => "circuit_open",
+        other => other
+            .code()
+            .map_or("connector_failure", |code| error_code_str(code)),
+    }
+}
+
+/// Section 5 deny reason for a failed call. Every reason denies the prompt.
+fn denial_for(error: &CallError) -> Denial {
+    let code = call_code(error);
+    match error {
+        CallError::Registration(_) | CallError::Identity(_) | CallError::Encode(_) => {
+            Denial::config(code)
+        }
+        CallError::Authority {
+            code: ErrorCode::NotAuthorized,
+            ..
+        } => Denial::denied(code),
+        _ if error.code() == Some(ErrorCode::Incompatible) => Denial::config(code),
+        _ => Denial::unavailable(code),
+    }
+}
+
+/// The journal state a failed reserve ends in. A request that never reached
+/// the connector, or that the authority refused for good, is final; every
+/// other outcome may have been applied, so it waits for `get` then `release`.
+fn reserve_failure_state(error: &CallError) -> EnterpriseOpState {
+    match error {
+        CallError::Registration(_)
+        | CallError::Identity(_)
+        | CallError::Encode(_)
+        | CallError::CircuitOpen { .. }
+        | CallError::Authority {
+            code: ErrorCode::NotAuthorized,
+            ..
+        } => EnterpriseOpState::Rejected,
+        _ => EnterpriseOpState::InDoubt,
+    }
+}
+
+/// Control characters and ANSI escapes stripped, cut to 64 characters
+/// (contract section 4).
+fn sanitize(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                for next in chars.by_ref() {
+                    if ('@'..='~').contains(&next) {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        if !c.is_control() {
+            out.push(c);
+        }
+    }
+    out.chars().take(MAX_DISPLAY_CHARS).collect()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// HMAC-SHA256 (RFC 2104) over `sha2`, so Core needs no further crate.
+fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
+    let mut block = [0u8; 64];
+    if key.len() > block.len() {
+        block[..32].copy_from_slice(&Sha256::digest(key));
+    } else {
+        block[..key.len()].copy_from_slice(key);
+    }
+    let mut inner = Sha256::new();
+    inner.update(block.map(|b| b ^ 0x36));
+    inner.update(message);
+    let mut outer = Sha256::new();
+    outer.update(block.map(|b| b ^ 0x5c));
+    outer.update(inner.finalize());
+    outer.finalize().into()
+}
+
+/// The authority's last balance answer, kept for display and the renewal
+/// freshness test. Never a source of admission by itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CachedBalance {
+    pub window_id: String,
+    pub limit: i64,
+    pub spent_settled: i64,
+    pub held_active: i64,
+    pub spent_other: i64,
+    pub remaining: i64,
+    pub version: i64,
+    /// Local receipt time; freshness never uses the authority's clock.
+    pub received: Instant,
+    /// Sanitized authority timestamp, display only.
+    pub as_of: String,
+}
+
+pub(crate) struct Active {
+    pub(crate) client: Client,
+    pub(crate) installation_id: String,
+    lane_key: Vec<u8>,
+    /// Reserve request id to the monotonic instant its lease elapses. One
+    /// entry per acked reserve and never pruned (L3, tracked: the map is
+    /// process memory, bounded by the reserves one daemon run makes).
+    leases: HashMap<String, Instant>,
+    balance: Option<CachedBalance>,
+    mode_on: bool,
+}
+
+impl Active {
+    fn lane_ref(&self, session_id: &str, agent_id: Option<&str>) -> String {
+        let agent = agent_id.map_or_else(|| "-".to_string(), |a| format!("{}:{a}", a.len()));
+        let message = format!("{}:{session_id}|{agent}", session_id.len());
+        hex(&hmac_sha256(&self.lane_key, message.as_bytes()))
+    }
+
+    fn new_request_id(&self) -> String {
+        format!("{}:{}", self.installation_id, Uuid::new_v4())
+    }
+
+    fn lease_elapsed(&self, request_id: &str) -> bool {
+        !self
+            .leases
+            .get(request_id)
+            .is_some_and(|deadline| Instant::now() < *deadline)
+    }
+
+    fn balance_is_fresh(&self) -> bool {
+        let max = self.client.registration().binding.max_staleness_secs;
+        self.balance
+            .as_ref()
+            .is_some_and(|b| b.received.elapsed().as_secs() <= max)
+    }
+
+    /// Caches the envelope's balance. A lower version is ignored only
+    /// within the same window (contract section 4); it never gates a grant.
+    fn note_envelope(&mut self, envelope: &Envelope) {
+        let Some(balance) = &envelope.balance else {
+            return;
+        };
+        let window_id = envelope.window.id.as_str().to_string();
+        let version = balance.version.value();
+        if let Some(cached) = &self.balance {
+            if cached.window_id == window_id && version < cached.version {
+                return;
+            }
+        }
+        self.balance = Some(CachedBalance {
+            window_id,
+            limit: balance.limit.value(),
+            spent_settled: balance.spent_settled.value(),
+            held_active: balance.held_active.value(),
+            spent_other: balance.spent_other.value(),
+            remaining: balance.remaining.value(),
+            version,
+            received: Instant::now(),
+            as_of: sanitize(envelope.as_of.as_str()),
+        });
+    }
+}
+
+/// The enterprise state of one daemon: the client and its breaker, shared by
+/// admission and the reconciler. Empty until the first enterprise request.
+#[derive(Default)]
+pub struct EnterpriseRuntime {
+    active: Mutex<Option<Active>>,
+    /// Set once the ledger's enterprise mode was switched off for the
+    /// current block-less configuration, so the local path pays the check
+    /// once per transition. Cleared whenever the block is seen again.
+    off_synced: AtomicBool,
+}
+
+impl EnterpriseRuntime {
+    /// Test seam: counts every tracked lease as having run `by` longer, as
+    /// if that much monotonic time had passed in a running daemon. Nothing
+    /// in production calls it.
+    #[doc(hidden)]
+    pub fn age_leases(&self, by: Duration) {
+        let mut guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(active) = guard.as_mut() {
+            for deadline in active.leases.values_mut() {
+                *deadline = deadline.checked_sub(by).unwrap_or_else(Instant::now);
+            }
+        }
+    }
+}
+
+pub(crate) type Guard<'a> = MutexGuard<'a, Option<Active>>;
+
+struct Identity {
+    installation_id: String,
+    lane_key: Vec<u8>,
+}
+
+fn read_trimmed(path: &Path) -> std::io::Result<String> {
+    Ok(std::fs::read_to_string(path)?.trim().to_string())
+}
+
+/// Publishes `text` at `path` atomically: written to a private (`0600`) temp
+/// file first, then hard-linked into place, which fails if `path` exists. No
+/// reader ever sees a partial file, and the content is never readable by
+/// anyone else, even for an instant.
+fn publish_new(path: &Path, text: &str) -> std::io::Result<()> {
+    let temp = path.with_extension(format!("tmp-{}", Uuid::new_v4().simple()));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&temp)?;
+    let linked = file
+        .write_all(text.as_bytes())
+        .and_then(|()| file.sync_all())
+        .and_then(|()| std::fs::hard_link(&temp, path));
+    let _ = std::fs::remove_file(&temp);
+    linked
+}
+
+/// Reads one identity file, creating it (when allowed) from `fresh`. Losing
+/// a creation race re-reads the winner's value.
+fn identity_file(
+    home: &Path,
+    name: &str,
+    create: bool,
+    fresh: impl Fn() -> String,
+) -> Result<String, Denial> {
+    let path = home.join(name);
+    match read_trimmed(&path) {
+        Ok(text) => Ok(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && create => {
+            std::fs::create_dir_all(home).map_err(|_| Denial::config("identity_unwritable"))?;
+            match publish_new(&path, &fresh()) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(_) => return Err(Denial::config("identity_unwritable")),
+            }
+            read_trimmed(&path).map_err(|_| Denial::config("identity_unreadable"))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Err(Denial::config("installation_unregistered"))
+        }
+        Err(_) => Err(Denial::config("identity_unreadable")),
+    }
+}
+
+fn load_identity(home: &Path, create: bool) -> Result<Identity, Denial> {
+    let installation_id = identity_file(home, INSTALLATION_FILE, create, || {
+        Uuid::new_v4().to_string()
+    })?;
+    if Uuid::parse_str(&installation_id).is_err() {
+        return Err(Denial::config("installation_id_invalid"));
+    }
+    let lane_key = identity_file(home, LANE_KEY_FILE, create, || {
+        format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
+    })?;
+    if lane_key.len() < 32 {
+        return Err(Denial::config("lane_key_invalid"));
+    }
+    // The key is the HMAC secret behind `lane_ref`: refuse one another user
+    // could have read.
+    let mode = std::fs::metadata(home.join(LANE_KEY_FILE))
+        .map_err(|_| Denial::config("identity_unreadable"))?
+        .permissions()
+        .mode();
+    if mode & 0o077 != 0 {
+        return Err(Denial::config("lane_key_permissions"));
+    }
+    Ok(Identity {
+        installation_id,
+        lane_key: lane_key.into_bytes(),
+    })
+}
+
+fn state_dir(rt: &SharedBudgetRuntime) -> Option<PathBuf> {
+    rt.loaded()
+        .path
+        .as_ref()
+        .and_then(|p| p.parent())
+        .map(Path::to_path_buf)
+}
+
+/// Resolves the selected registration and returns the locked state. The
+/// registration file is re-read on every call so a disabled, unapproved or
+/// edited registration takes effect from the next decision; the client (and
+/// its breaker) is kept while the registration is unchanged. The connector's
+/// approved identity is re-measured by the client before every spawn.
+pub(crate) fn prepare<'a>(
+    runtime: &'a EnterpriseRuntime,
+    state_dir: Option<&Path>,
+    selector: &EnterpriseSelector,
+    create_identity: bool,
+) -> Result<Guard<'a>, Denial> {
+    // The block is in force: a later removal must switch the mode off again.
+    runtime.off_synced.store(false, Ordering::SeqCst);
+    let dir = state_dir.ok_or_else(|| Denial::config("no_state_directory"))?;
+    let home = dir.join(HOME_DIR_NAME);
+    let registration = load_registrations(&home.join("registrations"))
+        .map_err(|_| Denial::config("registration_unreadable"))?
+        .into_iter()
+        .find(|r| r.registration_id.as_str() == selector.registration_id)
+        .ok_or_else(|| Denial::config("registration_missing"))?;
+    if !registration.enabled {
+        return Err(Denial::config("registration_disabled"));
+    }
+    if !registration.approval.approved {
+        return Err(Denial::config("registration_unapproved"));
+    }
+    let identity = load_identity(&home, create_identity)?;
+    let mut guard = runtime.active.lock().unwrap_or_else(|e| e.into_inner());
+    let unchanged = guard.as_ref().is_some_and(|a| {
+        a.client.registration() == &registration && a.installation_id == identity.installation_id
+    });
+    if !unchanged {
+        *guard = Some(Active {
+            client: Client::new(registration, identity.installation_id.clone()),
+            installation_id: identity.installation_id,
+            lane_key: identity.lane_key,
+            leases: HashMap::new(),
+            balance: None,
+            mode_on: false,
+        });
+    }
+    Ok(guard)
+}
+
+/// The selector in force, only for a valid file that carries the block.
+fn selector_of(state: &SharedBudgetFileState) -> Option<EnterpriseSelector> {
+    match state {
+        SharedBudgetFileState::Valid(cfg) => cfg.enterprise.clone(),
+        _ => None,
+    }
+}
+
+/// Records that enterprise mode is in force. Enabling when already enabled
+/// is a no-op in the ledger, so a restart never moves its boundary.
+pub(crate) fn ensure_mode(
+    active: &mut Active,
+    ledger: &mut LedgerStore,
+    now: OffsetDateTime,
+) -> Result<(), SharedBudgetError> {
+    if !active.mode_on {
+        ledger
+            .set_enterprise_mode(&active.installation_id, true, now)
+            .map_err(op_err)?;
+        active.mode_on = true;
+    }
+    Ok(())
+}
+
+/// Switches the ledger's enterprise mode off when the block is no longer in
+/// force, on the first request after a live removal (and at start-up). That
+/// makes the ledger's final charge tag, so no charge booked while the block
+/// was in force is dropped. The in-memory client belongs to the block that
+/// is gone: a block added later starts from a fresh one and records the mode
+/// again. A state directory that never registered an installation has
+/// nothing to switch off.
+pub(crate) fn ensure_mode_off(
+    rt: &SharedBudgetRuntime,
+    ledger: &mut LedgerStore,
+    now: OffsetDateTime,
+) -> Result<(), SharedBudgetError> {
+    let runtime = rt.enterprise();
+    if runtime.off_synced.load(Ordering::SeqCst) {
+        return Ok(());
+    }
+    if let Some(home) = state_dir(rt).map(|d| d.join(HOME_DIR_NAME)) {
+        if let Ok(id) = read_trimmed(&home.join(INSTALLATION_FILE)) {
+            ledger
+                .set_enterprise_mode(&id, false, now)
+                .map_err(op_err)?;
+        }
+    }
+    *runtime.active.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    runtime.off_synced.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
+/// Takes a lane's live hold out of service so a fresh reserve can follow.
+///
+/// A hold whose reserve the authority never confirmed (`pending` or
+/// `in_doubt`) cannot have backed a turn, so it is released and its prompts
+/// forgotten. Every other live hold (lease elapsed, a restart, a hold
+/// booked before the block) has carried turns: it is expired with its prompt
+/// rows kept, so it stays keyed to its own request id and its spend is
+/// carried by the lane's next settle (superseded expiry) or stays counted by
+/// the authority (orphan expiry), never refunded (contract sections 3 and 6).
+pub(crate) fn retire_hold(
+    ledger: &mut LedgerStore,
+    hold: &SharedPoolReservation,
+    now: OffsetDateTime,
+) -> Result<(), SharedBudgetError> {
+    let never_confirmed = ledger
+        .enterprise_reserve_op_for(hold.id)?
+        .is_some_and(|op| {
+            matches!(
+                op.state,
+                EnterpriseOpState::Pending | EnterpriseOpState::InDoubt
+            )
+        });
+    if never_confirmed {
+        ledger.release_and_forget_unstarted_shared(hold.id, now)?;
+    } else {
+        ledger.expire_shared_hold(hold.id, now)?;
+    }
+    Ok(())
+}
+
+/// A new hold may not be reserved while the circuit is open: Admit denies
+/// before anything is journalled (contract section 5).
+pub(crate) fn precheck_circuit(active: &Active) -> Result<(), Denial> {
+    if active.client.breaker().would_allow(Instant::now()) {
+        Ok(())
+    } else {
+        Err(Denial::unavailable("circuit_open"))
+    }
+}
+
+/// A fresh request id for a new hold.
+pub(crate) fn new_request_id(active: &Active) -> String {
+    active.new_request_id()
+}
+
+fn release_local(
+    ledger: &mut LedgerStore,
+    hold: &SharedPoolReservation,
+    now: OffsetDateTime,
+) -> Result<(), SharedBudgetError> {
+    // Released now, already final, or gone: in each case no local hold
+    // remains active for the denied prompt.
+    ledger.release_and_forget_unstarted_shared(hold.id, now)?;
+    Ok(())
+}
+
+/// The synchronous authority `reserve` for a hold the ledger just granted
+/// together with its `pending` op (admission sequence steps 4 and 5).
+/// `Ok(Ok(()))` means the authority granted and the op is `acked`; any other
+/// outcome releases the local hold and returns the denial. An outcome that
+/// may have been applied leaves the op `in_doubt` for `get` then `release`;
+/// the reserve is never replayed.
+pub(crate) fn authority_reserve(
+    active: &mut Active,
+    ledger: &mut LedgerStore,
+    hold: &SharedPoolReservation,
+    op: &EnterpriseOp,
+    now: OffsetDateTime,
+) -> Result<Result<(), Denial>, SharedBudgetError> {
+    let amount = Amount::parse(&hold.amount.to_string())
+        .map_err(|_| SharedBudgetError::Internal("a hold amount is not a wire amount"))?;
+    let lane_ref = active.lane_ref(&hold.session_id, hold.agent_id.as_deref());
+    let lease = Duration::from_secs(active.client.registration().binding.lease_secs);
+    let sent = Instant::now();
+    match active.client.reserve(&op.request_id, amount, &lane_ref) {
+        Ok(frame) => {
+            active.note_envelope(&frame.envelope);
+            let version = frame.envelope.balance.as_ref().map(|b| b.version.value());
+            match &frame.result {
+                ReserveResult::Granted { .. } => {
+                    ledger
+                        .transition_enterprise_op(
+                            &op.request_id,
+                            EnterpriseOpState::Acked,
+                            now,
+                            OpDetail {
+                                error_code: None,
+                                authority_version: version,
+                            },
+                        )
+                        .map_err(op_err)?;
+                    // Conservative: counted from before the send, and a
+                    // lease too large for `Instant` simply counts as elapsed.
+                    if let Some(deadline) = sent.checked_add(lease) {
+                        active.leases.insert(op.request_id.clone(), deadline);
+                    }
+                    Ok(Ok(()))
+                }
+                ReserveResult::Denied { code } => {
+                    ledger
+                        .transition_enterprise_op(
+                            &op.request_id,
+                            EnterpriseOpState::Rejected,
+                            now,
+                            OpDetail {
+                                error_code: Some(deny_code_str(*code)),
+                                authority_version: version,
+                            },
+                        )
+                        .map_err(op_err)?;
+                    release_local(ledger, hold, now)?;
+                    Ok(Err(Denial::denied(deny_code_str(*code))))
+                }
+            }
+        }
+        Err(error) => {
+            ledger
+                .transition_enterprise_op(
+                    &op.request_id,
+                    reserve_failure_state(&error),
+                    now,
+                    OpDetail {
+                        error_code: Some(call_code(&error)),
+                        authority_version: None,
+                    },
+                )
+                .map_err(op_err)?;
+            release_local(ledger, hold, now)?;
+            Ok(Err(denial_for(&error)))
+        }
+    }
+}
+
+/// What to do with a lane's live local hold at a new `Admit`.
+pub(crate) enum Renewal {
+    /// Reuse it (the existing renewal path).
+    Reuse,
+    /// Never reuse: release it locally and take the fresh-reserve path with
+    /// a new request id.
+    ReleaseAndReserve,
+    Deny(Denial),
+}
+
+/// Contract sections 6 and 9. A hold is reused only while its reserve op is
+/// `acked` under this installation; a new turn also needs an unelapsed local
+/// lease and a fresh cached balance covering the turn hold, else one
+/// `balance` call.
+pub(crate) fn renewal_decision(
+    active: &mut Active,
+    ledger: &LedgerStore,
+    hold: &SharedPoolReservation,
+    new_turn: bool,
+    turn_hold: u64,
+) -> Result<Renewal, SharedBudgetError> {
+    let Some(op) = ledger.enterprise_reserve_op_for(hold.id)? else {
+        return Ok(Renewal::ReleaseAndReserve);
+    };
+    if op.state != EnterpriseOpState::Acked || op.installation_id != active.installation_id {
+        return Ok(Renewal::ReleaseAndReserve);
+    }
+    if !new_turn {
+        return Ok(Renewal::Reuse);
+    }
+    if active.lease_elapsed(&op.request_id) {
+        return Ok(Renewal::ReleaseAndReserve);
+    }
+    let needed = i64::try_from(turn_hold).unwrap_or(i64::MAX);
+    let held = i64::try_from(hold.amount).unwrap_or(i64::MAX);
+    let covers = |a: &Active| {
+        a.balance_is_fresh()
+            && a.balance
+                .as_ref()
+                .is_some_and(|b| b.remaining.saturating_add(held) >= needed)
+    };
+    if covers(active) {
+        return Ok(Renewal::Reuse);
+    }
+    match active.client.balance() {
+        Ok(frame) => {
+            active.note_envelope(&frame.envelope);
+            if covers(active) {
+                Ok(Renewal::Reuse)
+            } else {
+                Ok(Renewal::Deny(Denial::denied("insufficient")))
+            }
+        }
+        Err(error) => Ok(Renewal::Deny(denial_for(&error))),
+    }
+}
+
+/// `Check` under the block: only a lane with a live hold whose reserve the
+/// authority acknowledged is `admitted`; there is no local-only admit.
+pub(crate) fn lane_hold_is_acked(
+    active: &Active,
+    ledger: &LedgerStore,
+    hold: Option<&SharedPoolReservation>,
+) -> Result<bool, SharedBudgetError> {
+    let Some(hold) = hold else {
+        return Ok(false);
+    };
+    Ok(ledger
+        .enterprise_reserve_op_for(hold.id)?
+        .is_some_and(|op| {
+            op.state == EnterpriseOpState::Acked && op.installation_id == active.installation_id
+        }))
+}
+
+/// Locks the enterprise state for `Check` (read-only: the identity is never
+/// created here).
+pub(crate) fn prepare_for_check<'a>(
+    rt: &'a SharedBudgetRuntime,
+    selector: &EnterpriseSelector,
+) -> Result<Guard<'a>, Denial> {
+    prepare(rt.enterprise(), state_dir(rt).as_deref(), selector, false)
+}
+
+/// Locks the enterprise state for `Admit` and records enterprise mode.
+pub(crate) fn prepare_for_admit<'a>(
+    rt: &'a SharedBudgetRuntime,
+    ledger: &mut LedgerStore,
+    selector: &EnterpriseSelector,
+) -> Result<Result<Guard<'a>, Denial>, SharedBudgetError> {
+    let mut guard = match prepare(rt.enterprise(), state_dir(rt).as_deref(), selector, true) {
+        Ok(guard) => guard,
+        Err(denial) => return Ok(Err(denial)),
+    };
+    let active = guard.as_mut().expect("prepare leaves the state populated");
+    ensure_mode(active, ledger, rt.now())?;
+    Ok(Ok(guard))
+}
+
+/// The authority's last reported remaining, for a denial's display.
+pub(crate) fn cached_remaining(active: &Active) -> Option<i64> {
+    active.balance.as_ref().map(|b| b.remaining)
+}
+
+pub(crate) fn active_mut<'g>(guard: &'g mut Guard<'_>) -> &'g mut Active {
+    guard.as_mut().expect("prepare leaves the state populated")
+}
+
+pub(crate) fn active_ref<'g>(guard: &'g Guard<'_>) -> &'g Active {
+    guard.as_ref().expect("prepare leaves the state populated")
+}
+
+/// What one reconciler pass did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReconcileReport {
+    /// Connector calls made.
+    pub calls: usize,
+    /// Mirror ops the authority acknowledged.
+    pub acked: usize,
+    /// In-doubt reserves resolved by `get` (and `release` when granted).
+    pub resolved: usize,
+    /// Mirror ops finally refused (conflict, `never`, or a final mismatch).
+    pub rejected: usize,
+    /// Calls that failed and were left to back off.
+    pub failed: usize,
+    /// Mirror ops the journal refused to record (amount or id conflict);
+    /// nothing was sent for them.
+    pub refused: usize,
+    /// Why the pass stopped early: `circuit_open` or a registration cause.
+    pub paused: Option<String>,
+}
+
+fn breaker_allows(active: &Active, report: &mut ReconcileReport) -> bool {
+    if active.client.breaker().would_allow(Instant::now()) {
+        true
+    } else {
+        report.paused = Some("circuit_open".to_string());
+        false
+    }
+}
+
+/// A call failure on an op that stays retryable: back off, unless the call
+/// never started (config or identity), which pauses the pass instead.
+fn note_failure(
+    ledger: &mut LedgerStore,
+    request_id: &str,
+    error: &CallError,
+    now: OffsetDateTime,
+    report: &mut ReconcileReport,
+) -> Result<(), SharedBudgetError> {
+    note_failure_as(ledger, request_id, error, None, now, report)
+}
+
+/// [`note_failure`] storing `code` instead of the call's own code, for a
+/// state the next pass must resume from.
+fn note_failure_as(
+    ledger: &mut LedgerStore,
+    request_id: &str,
+    error: &CallError,
+    code: Option<&str>,
+    now: OffsetDateTime,
+    report: &mut ReconcileReport,
+) -> Result<(), SharedBudgetError> {
+    if matches!(
+        error,
+        CallError::Registration(_) | CallError::Identity(_) | CallError::CircuitOpen { .. }
+    ) {
+        report.paused = Some(call_code(error).to_string());
+        return Ok(());
+    }
+    ledger
+        .record_enterprise_op_failure(request_id, code.unwrap_or_else(|| call_code(error)), now)
+        .map_err(op_err)?;
+    report.failed += 1;
+    Ok(())
+}
+
+fn resolve(
+    ledger: &mut LedgerStore,
+    request_id: &str,
+    now: OffsetDateTime,
+    report: &mut ReconcileReport,
+) -> Result<(), SharedBudgetError> {
+    ledger
+        .transition_enterprise_op(
+            request_id,
+            EnterpriseOpState::Resolved,
+            now,
+            OpDetail::default(),
+        )
+        .map_err(op_err)?;
+    report.resolved += 1;
+    Ok(())
+}
+
+/// In-doubt recovery (contract section 9): `get`; a granted or lapsed hold
+/// is `release`d (it never started), anything else is resolved. The authority
+/// fences the id on `unknown`, so a late reserve cannot become an orphan.
+fn recover_reserve(
+    active: &mut Active,
+    ledger: &mut LedgerStore,
+    op: &EnterpriseOp,
+    now: OffsetDateTime,
+    max_calls: usize,
+    report: &mut ReconcileReport,
+) -> Result<(), SharedBudgetError> {
+    // An earlier pass already saw the hold granted or lapsed and ran out of
+    // budget (or the release failed): resume at `release`, no second `get`.
+    if op.last_error_code.as_deref() != Some(RELEASE_PENDING) {
+        report.calls += 1;
+        let state = match active.client.get(&op.request_id) {
+            Ok(frame) => frame.result.state,
+            Err(error) => return note_failure(ledger, &op.request_id, &error, now, report),
+        };
+        if !matches!(state, HoldState::Granted | HoldState::Lapsed) {
+            return resolve(ledger, &op.request_id, now, report);
+        }
+        if report.calls >= max_calls || !breaker_allows(active, report) {
+            ledger
+                .record_enterprise_op_failure(&op.request_id, RELEASE_PENDING, now)
+                .map_err(op_err)?;
+            return Ok(());
+        }
+    }
+    report.calls += 1;
+    match active.client.release(&op.request_id) {
+        Ok(_) => resolve(ledger, &op.request_id, now, report),
+        Err(error) => note_failure_as(
+            ledger,
+            &op.request_id,
+            &error,
+            Some(RELEASE_PENDING),
+            now,
+            report,
+        ),
+    }
+}
+
+/// The journalled op for a backlog item: the one already there (a retry), or
+/// a new `pending` one. A journal entry the ledger refuses (amount or id
+/// conflict, duplicate) is counted in the report and nothing is sent for it.
+fn journal_mirror_op(
+    ledger: &mut LedgerStore,
+    installation_id: &str,
+    item: &MirrorBacklogItem,
+    now: OffsetDateTime,
+    report: &mut ReconcileReport,
+) -> Result<Option<EnterpriseOp>, SharedBudgetError> {
+    if let Some(op) = item.op.clone() {
+        return Ok(Some(op));
+    }
+    let journal_key = Uuid::new_v4().to_string();
+    match ledger.ensure_enterprise_mirror_op(
+        NewMirrorOp {
+            request_id: &journal_key,
+            installation_id,
+            kind: item.kind,
+            reservation_id: item.reservation_id,
+            amount: item.amount,
+            basis: item.basis,
+        },
+        now,
+    ) {
+        Ok(op) => Ok(Some(op)),
+        Err(EnterpriseOpError::Ledger(e)) => Err(e.into()),
+        Err(_) => {
+            report.refused += 1;
+            Ok(None)
+        }
+    }
+}
+
+/// Sends one mirror op. The authority-facing id of a settle or release is
+/// the reserve's; a charge uses its own journalled random id.
+///
+/// Tracked, not built (M3): the contract's `settle` amend path (a higher
+/// `seq` for an already acked settle) is allocated by the ledger but is
+/// unreachable from this daemon in v0.0.5, because a settled local hold is
+/// final and nothing re-settles it; the fake authority and the ledger tests
+/// exercise the `seq` rules, the daemon never sends a second `seq`.
+fn mirror_one(
+    active: &mut Active,
+    ledger: &mut LedgerStore,
+    item: MirrorBacklogItem,
+    now: OffsetDateTime,
+    report: &mut ReconcileReport,
+) -> Result<(), SharedBudgetError> {
+    let Some(op) = journal_mirror_op(ledger, &active.installation_id, &item, now, report)? else {
+        return Ok(());
+    };
+    if op.state.is_final() {
+        return Ok(());
+    }
+    let reserve_id = item.reserve_request_id.clone().unwrap_or_default();
+    let expected = i64::try_from(item.amount).unwrap_or(i64::MAX);
+    let usage_known = item.usage_known.unwrap_or(false);
+    let pricing =
+        Id::new(PRICING_VERSION).map_err(|_| SharedBudgetError::Internal("pricing id invalid"))?;
+    let amount = Amount::parse(&item.amount.to_string())
+        .map_err(|_| SharedBudgetError::Internal("a mirrored amount is not a wire amount"))?;
+    report.calls += 1;
+    // (authority balance version, whether the authority's final differs from
+    // ours). Only the settle result carries a final to compare.
+    let sent: Result<(Option<i64>, bool), CallError> = match item.kind {
+        EnterpriseOpKind::Settle => {
+            let seq = op.seq.or(item.seq).unwrap_or(1);
+            let frame = if item.basis.is_some() {
+                active.client.settle_local_expiry(&reserve_id, seq, pricing)
+            } else {
+                active
+                    .client
+                    .settle(&reserve_id, seq, amount, usage_known, pricing)
+            };
+            frame.map(|f| {
+                (
+                    f.envelope.balance.as_ref().map(|b| b.version.value()),
+                    f.result.final_amount.value() != expected,
+                )
+            })
+        }
+        EnterpriseOpKind::Release => active.client.release(&reserve_id).map(|f| {
+            (
+                f.envelope.balance.as_ref().map(|b| b.version.value()),
+                false,
+            )
+        }),
+        EnterpriseOpKind::Charge => {
+            let hint = active
+                .balance
+                .as_ref()
+                .and_then(|b| Id::new(b.window_id.clone()).ok());
+            active
+                .client
+                .charge(&op.request_id, amount, usage_known, hint)
+                .map(|f| {
+                    (
+                        f.envelope.balance.as_ref().map(|b| b.version.value()),
+                        false,
+                    )
+                })
+        }
+        EnterpriseOpKind::Reserve => return Ok(()),
+    };
+    match sent {
+        Ok((version, mismatch)) => {
+            // A settle answered with a different `final` (including a
+            // settle-after-release `already_final`) is the same operator
+            // alarm as a conflict: rejected, never silently dropped.
+            let (to, code) = if mismatch {
+                (EnterpriseOpState::Rejected, Some("final_mismatch"))
+            } else {
+                (EnterpriseOpState::Acked, None)
+            };
+            ledger
+                .transition_enterprise_op(
+                    &op.request_id,
+                    to,
+                    now,
+                    OpDetail {
+                        error_code: code,
+                        authority_version: version,
+                    },
+                )
+                .map_err(op_err)?;
+            if mismatch {
+                report.rejected += 1;
+            } else {
+                report.acked += 1;
+            }
+            Ok(())
+        }
+        Err(
+            error @ CallError::Authority {
+                code: ErrorCode::Conflict,
+                ..
+            },
+        )
+        | Err(
+            error @ CallError::Authority {
+                retry: Retry::Never,
+                ..
+            },
+        ) => {
+            ledger
+                .transition_enterprise_op(
+                    &op.request_id,
+                    EnterpriseOpState::Rejected,
+                    now,
+                    OpDetail {
+                        error_code: Some(call_code(&error)),
+                        authority_version: None,
+                    },
+                )
+                .map_err(op_err)?;
+            report.rejected += 1;
+            Ok(())
+        }
+        Err(error) => note_failure(ledger, &op.request_id, &error, now, report),
+    }
+}
+
+/// One reconciler pass on an already locked state: resolves stranded expiry
+/// ops, tags charges, recovers in-doubt reserves, then mirrors the backlog,
+/// making at most `max_calls` connector calls and none while the circuit is
+/// open.
+fn reconcile_active(
+    active: &mut Active,
+    ledger: &mut LedgerStore,
+    now: OffsetDateTime,
+    max_calls: usize,
+) -> Result<ReconcileReport, SharedBudgetError> {
+    let mut report = ReconcileReport::default();
+    ledger.resolve_superseded_expiry_ops(now).map_err(op_err)?;
+    ledger
+        .tag_enterprise_charges(&active.installation_id, now)
+        .map_err(op_err)?;
+    let installation_id = active.installation_id.clone();
+    for op in ledger.enterprise_unresolved_reserves(&installation_id, now)? {
+        if report.calls >= max_calls
+            || report.paused.is_some()
+            || !breaker_allows(active, &mut report)
+        {
+            return Ok(report);
+        }
+        recover_reserve(active, ledger, &op, now, max_calls, &mut report)?;
+    }
+    if report.calls >= max_calls {
+        return Ok(report);
+    }
+    for item in ledger.enterprise_mirror_backlog(&installation_id, now, max_calls - report.calls)? {
+        if report.calls >= max_calls
+            || report.paused.is_some()
+            || !breaker_allows(active, &mut report)
+        {
+            break;
+        }
+        mirror_one(active, ledger, item, now, &mut report)?;
+    }
+    Ok(report)
+}
+
+/// A bounded reconciler pass (P7 schedules it; admission and the request
+/// handlers call it with one call, start-up with
+/// [`STARTUP_DRAIN_CALLS`]). Does nothing without a valid `enterprise`
+/// block, and pauses (no spawn) while the registration is unusable.
+pub fn reconcile(
+    ledger: &mut LedgerStore,
+    rt: &SharedBudgetRuntime,
+    max_calls: usize,
+) -> Result<ReconcileReport, SharedBudgetError> {
+    let state = rt.effective().state;
+    let Some(selector) = selector_of(&state) else {
+        if !matches!(state, SharedBudgetFileState::Invalid(_)) {
+            ensure_mode_off(rt, ledger, rt.now())?;
+        }
+        return Ok(ReconcileReport::default());
+    };
+    let mut guard = match prepare(rt.enterprise(), state_dir(rt).as_deref(), &selector, true) {
+        Ok(guard) => guard,
+        Err(denial) => {
+            return Ok(ReconcileReport {
+                paused: Some(denial.detail),
+                ..ReconcileReport::default()
+            })
+        }
+    };
+    let now = rt.now();
+    let active = active_mut(&mut guard);
+    ensure_mode(active, ledger, now)?;
+    reconcile_active(active, ledger, now, max_calls)
+}
+
+/// Daemon start, before the socket accepts: every `pending` op becomes
+/// `in_doubt` and its local hold is released; with the block present the
+/// mode is recorded and one bounded drain runs; with the block absent the
+/// ledger's mode is switched off (which makes the final charge tag), on every
+/// start and not only on a live transition.
+pub fn startup(ledger: &mut LedgerStore, rt: &SharedBudgetRuntime) -> Vec<String> {
+    let mut notes = Vec::new();
+    let now = rt.now();
+    if let Err(e) = ledger.recover_pending_enterprise_ops(now) {
+        notes.push(format!("enterprise start-up recovery failed: {e}"));
+    }
+    let state = rt.effective().state;
+    match &state {
+        SharedBudgetFileState::Invalid(_) => {}
+        _ if selector_of(&state).is_some() => match reconcile(ledger, rt, STARTUP_DRAIN_CALLS) {
+            Ok(report) => {
+                if let Some(why) = report.paused {
+                    notes.push(format!("enterprise reconciler paused at start: {why}"));
+                }
+            }
+            Err(e) => notes.push(format!("enterprise start-up drain failed: {e}")),
+        },
+        _ => {
+            if let Err(e) = ensure_mode_off(rt, ledger, now) {
+                notes.push(format!("enterprise mode could not be switched off: {e}"));
+            }
+        }
+    }
+    notes
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum RotateError {
+    #[error("no enterprise block is in force")]
+    NotEnterprise,
+    #[error("enterprise registration unusable: {0}")]
+    Registration(String),
+    #[error("the journal could not be drained before rotation: {0}")]
+    Undrained(&'static str),
+    #[error("ledger error: {0}")]
+    Ledger(#[from] SharedBudgetError),
+    #[error("the new installation id could not be written: {0}")]
+    Io(String),
+}
+
+/// Passes a rotation drain may make before giving up.
+const MAX_DRAIN_PASSES: usize = 64;
+
+/// Rotates the `installation_id` (the operator's re-registration step).
+/// Ops and the enabled flag are keyed by the id, so everything owed to the
+/// authority under the old id is tagged, recovered and mirrored first; if any
+/// of it cannot be drained the id is left unchanged.
+pub fn rotate_installation_id(
+    ledger: &mut LedgerStore,
+    rt: &SharedBudgetRuntime,
+) -> Result<String, RotateError> {
+    let selector = selector_of(&rt.effective().state).ok_or(RotateError::NotEnterprise)?;
+    let mut guard = prepare(rt.enterprise(), state_dir(rt).as_deref(), &selector, true)
+        .map_err(|d| RotateError::Registration(d.detail))?;
+    let now = rt.now();
+    let active = active_mut(&mut guard);
+    ensure_mode(active, ledger, now)?;
+    let id = active.installation_id.clone();
+    // A live hold booked under this id would settle under it, and a rotated
+    // daemon would never find it again: refuse until none is active.
+    for op in ledger
+        .enterprise_reserve_ops_in_state(&id, EnterpriseOpState::Acked)
+        .map_err(SharedBudgetError::from)?
+    {
+        let Some(hold) = op
+            .reservation_id
+            .map(|rid| ledger.get_shared_reservation(rid))
+            .transpose()
+            .map_err(SharedBudgetError::from)?
+            .flatten()
+        else {
+            continue;
+        };
+        if hold.state == ReservationState::Active {
+            return Err(RotateError::Undrained(
+                "an active hold is still booked under this installation id",
+            ));
+        }
+    }
+    // Ignores backoff: a far-future instant makes every owed op due.
+    let horizon = now + time::Duration::days(3650);
+    let mut drained = false;
+    for _ in 0..MAX_DRAIN_PASSES {
+        let report = reconcile_active(active, ledger, now, STARTUP_DRAIN_CALLS)?;
+        let owed = !ledger
+            .enterprise_reserve_ops_in_state(&id, EnterpriseOpState::InDoubt)
+            .map_err(SharedBudgetError::from)?
+            .is_empty()
+            || !ledger
+                .enterprise_mirror_backlog(&id, horizon, 1)
+                .map_err(SharedBudgetError::from)?
+                .is_empty();
+        if !owed {
+            drained = true;
+            break;
+        }
+        if report.calls == 0 {
+            return Err(RotateError::Undrained(
+                "authority unreachable or backing off",
+            ));
+        }
+    }
+    if !drained {
+        return Err(RotateError::Undrained("too many passes"));
+    }
+    // An orphan expiry is never mirrored, but a later record may still
+    // supersede it; that needs the same id, so refuse while one is open.
+    if ledger
+        .enterprise_orphan_expiries(&id, now)
+        .map_err(SharedBudgetError::from)?
+        .count
+        > 0
+    {
+        return Err(RotateError::Undrained(
+            "an expired hold is not yet settled or superseded",
+        ));
+    }
+    ledger
+        .set_enterprise_mode(&id, false, now)
+        .map_err(op_err)?;
+    let fresh = Uuid::new_v4().to_string();
+    let home = state_dir(rt)
+        .map(|d| d.join(HOME_DIR_NAME))
+        .ok_or_else(|| RotateError::Io("no state directory".to_string()))?;
+    let staged = home.join(format!("{INSTALLATION_FILE}.new"));
+    let _ = std::fs::remove_file(&staged);
+    publish_new(&staged, &fresh).map_err(|e| RotateError::Io(e.to_string()))?;
+    std::fs::rename(&staged, home.join(INSTALLATION_FILE))
+        .map_err(|e| RotateError::Io(e.to_string()))?;
+    *guard = None;
+    Ok(fresh)
+}
+
+/// Whether the registration is usable, for a status surface.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConnectorState {
+    Ready,
+    /// Missing, disabled, unapproved or unreadable; the cause code.
+    Unusable(String),
+}
+
+/// A read-only view for the status and CLI slices (P8, P9). Ledger and
+/// memory only: it never spawns the connector.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnterpriseSnapshot {
+    pub registration_id: String,
+    pub connector_state: ConnectorState,
+    pub installation_id: Option<String>,
+    pub breaker_open: bool,
+    pub consecutive_failures: u32,
+    /// The cached authority balance and its age in whole seconds.
+    pub balance: Option<(CachedBalance, u64)>,
+    /// In-doubt reserves awaiting `get` then `release`.
+    pub unresolved_reserves: usize,
+    /// Mirror ops (settle, release, charge) still owed to the authority.
+    pub mirror_backlog: usize,
+    /// Ops the authority refused for good (`unsynced_conflict`).
+    pub rejected_ops: usize,
+    pub orphan_expiries: OrphanExpiries,
+}
+
+/// The enterprise status, or `None` when no valid block is in force.
+pub fn snapshot(
+    ledger: &LedgerStore,
+    rt: &SharedBudgetRuntime,
+) -> Result<Option<EnterpriseSnapshot>, SharedBudgetError> {
+    let Some(selector) = selector_of(&rt.effective().state) else {
+        return Ok(None);
+    };
+    let now = rt.now();
+    let guard = match prepare(rt.enterprise(), state_dir(rt).as_deref(), &selector, false) {
+        Ok(guard) => guard,
+        Err(denial) => {
+            return Ok(Some(EnterpriseSnapshot {
+                registration_id: selector.registration_id,
+                connector_state: ConnectorState::Unusable(denial.detail),
+                installation_id: None,
+                breaker_open: false,
+                consecutive_failures: 0,
+                balance: None,
+                unresolved_reserves: 0,
+                mirror_backlog: 0,
+                rejected_ops: 0,
+                orphan_expiries: OrphanExpiries::default(),
+            }))
+        }
+    };
+    let active = active_ref(&guard);
+    let id = &active.installation_id;
+    let horizon = now + time::Duration::days(3650);
+    Ok(Some(EnterpriseSnapshot {
+        registration_id: selector.registration_id,
+        connector_state: ConnectorState::Ready,
+        installation_id: Some(id.clone()),
+        breaker_open: active.client.breaker().is_open(Instant::now()),
+        consecutive_failures: active.client.breaker().consecutive_failures(),
+        balance: active
+            .balance
+            .clone()
+            .map(|b| (b.clone(), b.received.elapsed().as_secs())),
+        unresolved_reserves: ledger
+            .enterprise_reserve_ops_in_state(id, EnterpriseOpState::InDoubt)?
+            .len(),
+        mirror_backlog: ledger
+            .enterprise_mirror_backlog(id, horizon, usize::MAX)?
+            .len(),
+        rejected_ops: ledger.enterprise_rejected_ops(id)?.len(),
+        orphan_expiries: ledger.enterprise_orphan_expiries(id, now)?,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use libra_governor_domain::{ChargeSource, PoolId, PrincipalId, QuotaUnit, LOCAL_BUDGET_OWNER};
+    use libra_governor_ledger::{
+        CapacitySource, EnterpriseReserveOutcome, ExecutorAttribution, MeteredReserveRequest,
+        SharedPoolReserveRequest,
+    };
+
+    const INSTALLATION: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
+
+    #[test]
+    fn a_refused_journal_entry_is_counted_and_nothing_is_sent() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ledger = LedgerStore::open(dir.path().join("ledger.sqlite3")).unwrap();
+        let now = OffsetDateTime::UNIX_EPOCH + time::Duration::days(20_000);
+        let pool = PoolId("metered:local-budget/monthly-2026-11".to_string());
+        ledger
+            .ensure_pool(&pool, &QuotaUnit::UsdCents, 100_000, now)
+            .unwrap();
+        let principal = PrincipalId(LOCAL_BUDGET_OWNER.to_string());
+        let request_id = format!("{INSTALLATION}:{}", Uuid::new_v4());
+        let EnterpriseReserveOutcome::Granted { reservation, .. } = ledger
+            .reserve_shared_with_enterprise_op(
+                MeteredReserveRequest {
+                    base: SharedPoolReserveRequest {
+                        pool_id: &pool,
+                        principal_id: &principal,
+                        session_id: "s1",
+                        amount: 1_000,
+                        unit: &QuotaUnit::UsdCents,
+                        idempotency_key: "k1",
+                        now,
+                        ttl_secs: 3_600,
+                        attribution: ExecutorAttribution::main_executor(Some(
+                            ChargeSource::TurnHold,
+                        )),
+                    },
+                    session_cap: None,
+                    capacity_source: CapacitySource::LocalConfigured { cap: 100_000 },
+                },
+                None,
+                INSTALLATION,
+                &request_id,
+            )
+            .unwrap()
+        else {
+            panic!("expected a journalled grant");
+        };
+        // A settle for 300 is already journalled and unfinished ...
+        ledger
+            .ensure_enterprise_mirror_op(
+                NewMirrorOp {
+                    request_id: "journal-first",
+                    installation_id: INSTALLATION,
+                    kind: EnterpriseOpKind::Settle,
+                    reservation_id: reservation.id,
+                    amount: 300,
+                    basis: None,
+                },
+                now,
+            )
+            .unwrap();
+        // ... so a backlog item claiming 400 with no op is refused by the
+        // journal: counted, and no op is returned to send.
+        let item = MirrorBacklogItem {
+            kind: EnterpriseOpKind::Settle,
+            reservation_id: reservation.id,
+            reserve_request_id: Some(request_id),
+            amount: 400,
+            usage_known: Some(true),
+            op: None,
+            seq: Some(2),
+            basis: None,
+        };
+        let mut report = ReconcileReport::default();
+        let op = journal_mirror_op(&mut ledger, INSTALLATION, &item, now, &mut report).unwrap();
+        assert!(op.is_none());
+        assert_eq!(report.refused, 1);
+        assert_eq!(report.calls, 0);
+    }
+
+    #[test]
+    fn hmac_matches_the_rfc_4231_vector() {
+        let mac = hmac_sha256(&[0x0b; 20], b"Hi There");
+        assert_eq!(
+            hex(&mac),
+            "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
+        );
+    }
+
+    #[test]
+    fn hmac_hashes_a_key_longer_than_the_block() {
+        // RFC 4231 test case 6: a 131-byte key.
+        let mac = hmac_sha256(
+            &[0xaa; 131],
+            b"Test Using Larger Than Block-Size Key - Hash Key First",
+        );
+        assert_eq!(
+            hex(&mac),
+            "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
+        );
+    }
+
+    #[test]
+    fn sanitize_strips_controls_and_escapes_and_cuts() {
+        assert_eq!(sanitize("Eng\u{1b}[31mineering\u{7}"), "Engineering");
+        assert_eq!(
+            sanitize(&"x".repeat(100)).chars().count(),
+            MAX_DISPLAY_CHARS
+        );
+    }
+
+    #[test]
+    fn failures_that_never_reached_the_connector_are_final() {
+        assert_eq!(
+            reserve_failure_state(&CallError::CircuitOpen {
+                retry_in: Duration::ZERO
+            }),
+            EnterpriseOpState::Rejected
+        );
+        assert_eq!(
+            reserve_failure_state(&CallError::Timeout),
+            EnterpriseOpState::InDoubt
+        );
+        assert_eq!(
+            reserve_failure_state(&CallError::Authority {
+                code: ErrorCode::NotAuthorized,
+                retry: Retry::Never
+            }),
+            EnterpriseOpState::Rejected
+        );
+    }
+
+    #[test]
+    fn denial_reasons_follow_the_section_5_table() {
+        let unavailable = CallError::Authority {
+            code: ErrorCode::Unavailable,
+            retry: Retry::Later,
+        };
+        assert_eq!(
+            denial_for(&unavailable).reason,
+            SharedBudgetDenyReason::AuthorityUnavailable
+        );
+        let incompatible = CallError::Authority {
+            code: ErrorCode::Incompatible,
+            retry: Retry::Never,
+        };
+        assert_eq!(
+            denial_for(&incompatible).reason,
+            SharedBudgetDenyReason::ConfigInvalid
+        );
+        let rejected = CallError::Authority {
+            code: ErrorCode::NotAuthorized,
+            retry: Retry::Never,
+        };
+        assert_eq!(
+            denial_for(&rejected).reason,
+            SharedBudgetDenyReason::AuthorityDenied
+        );
+    }
+}

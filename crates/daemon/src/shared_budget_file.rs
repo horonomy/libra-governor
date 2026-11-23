@@ -65,6 +65,16 @@ struct RawFile {
     subagent_unmeasured_charge_usd_cents: Option<i64>,
     pricing_overrides: Option<BTreeMap<String, RawModelPricing>>,
     enforcement: Option<String>,
+    enterprise: Option<RawEnterprise>,
+}
+
+/// The `enterprise` block (ADR-0027): a registration reference and nothing
+/// else. The authority, its binding and its approval live in the
+/// registration file, never here.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawEnterprise {
+    registration_id: Option<String>,
 }
 
 /// One model's USD-per-million-token prices, the same four tiers as the
@@ -199,6 +209,40 @@ fn parse_enforcement(raw: Option<String>) -> Result<Enforcement, String> {
     }
 }
 
+/// Selects the corporate budget authority registration that owns the pool
+/// (ADR-0027). Present only when the file carries an `enterprise` block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnterpriseSelector {
+    pub registration_id: String,
+}
+
+/// Longest registration id the selector accepts (the registration schema's
+/// own text bound).
+const MAX_REGISTRATION_ID_CHARS: usize = 128;
+
+fn parse_enterprise(
+    raw: Option<RawEnterprise>,
+    enforcement: Enforcement,
+) -> Result<Option<EnterpriseSelector>, String> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    if enforcement == Enforcement::Gateway {
+        return Err("enterprise cannot be combined with enforcement = \"gateway\"".to_string());
+    }
+    let id = raw
+        .registration_id
+        .ok_or("enterprise.registration_id is required")?;
+    if id.trim().is_empty() || id.chars().count() > MAX_REGISTRATION_ID_CHARS {
+        return Err(format!(
+            "enterprise.registration_id must be 1-{MAX_REGISTRATION_ID_CHARS} characters"
+        ));
+    }
+    Ok(Some(EnterpriseSelector {
+        registration_id: id,
+    }))
+}
+
 /// A validated shared-budget configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SharedBudgetConfig {
@@ -211,6 +255,9 @@ pub struct SharedBudgetConfig {
     /// pinned table is used as is.
     pub pricing_overrides: PricingOverrides,
     pub enforcement: Enforcement,
+    /// The enterprise authority selector; `None` keeps the local path
+    /// byte-for-byte unchanged.
+    pub enterprise: Option<EnterpriseSelector>,
 }
 
 /// What the shared-budget file said when it was read.
@@ -292,6 +339,7 @@ fn parse_inner(bytes: &[u8]) -> Result<SharedBudgetConfig, String> {
     )?;
     let pricing_overrides = parse_overrides(raw.pricing_overrides)?;
     let enforcement = parse_enforcement(raw.enforcement)?;
+    let enterprise = parse_enterprise(raw.enterprise, enforcement)?;
     Ok(SharedBudgetConfig {
         monthly_cap_usd_cents: cap,
         time_zone,
@@ -300,6 +348,7 @@ fn parse_inner(bytes: &[u8]) -> Result<SharedBudgetConfig, String> {
         subagent_unmeasured_charge_usd_cents,
         pricing_overrides,
         enforcement,
+        enterprise,
     })
 }
 
@@ -801,5 +850,49 @@ mod tests {
             assert!(reason.contains("enforcement"), "{value}: {reason}");
         }
         invalid(&with_enforcement("7"));
+    }
+
+    fn with_enterprise(block: &str, extra: &str) -> String {
+        format!(
+            r#"{{"schema_version":1,"monthly_cap_usd_cents":50000,"time_zone":"UTC"{extra},"enterprise":{block}}}"#
+        )
+    }
+
+    #[test]
+    fn no_enterprise_block_means_no_selector() {
+        let SharedBudgetFileState::Valid(c) = parse(GOOD.as_bytes()) else {
+            panic!("GOOD is valid");
+        };
+        assert_eq!(c.enterprise, None);
+    }
+
+    #[test]
+    fn the_enterprise_block_holds_only_a_registration_reference() {
+        let json = with_enterprise(r#"{"registration_id":"acme-ai-budget"}"#, "");
+        let SharedBudgetFileState::Valid(c) = parse(json.as_bytes()) else {
+            panic!("expected Valid");
+        };
+        assert_eq!(
+            c.enterprise,
+            Some(EnterpriseSelector {
+                registration_id: "acme-ai-budget".to_string()
+            })
+        );
+        for block in [
+            r#"{}"#,
+            r#"{"registration_id":""}"#,
+            r#"{"registration_id":"a","executable":"/bin/sh"}"#,
+        ] {
+            invalid(&with_enterprise(block, ""));
+        }
+    }
+
+    #[test]
+    fn enterprise_with_gateway_enforcement_is_invalid() {
+        let json = with_enterprise(
+            r#"{"registration_id":"acme-ai-budget"}"#,
+            r#","enforcement":"gateway""#,
+        );
+        assert!(invalid(&json).contains("gateway"));
     }
 }

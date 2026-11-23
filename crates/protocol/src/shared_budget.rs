@@ -170,6 +170,12 @@ pub enum SharedBudgetDenyReason {
     /// `enforcement = "gateway"` but the daemon runs no `governor_held`
     /// gateway, so nothing would meter the prompt's spend. Fails closed.
     GatewayUnavailable,
+    /// The enterprise budget authority refused the hold (ADR-0027). The
+    /// detail names the authority's code, never its raw payload.
+    AuthorityDenied,
+    /// The enterprise budget authority could not give a trustworthy answer
+    /// (outage, timeout, open circuit, no acknowledged hold). Fails closed.
+    AuthorityUnavailable,
 }
 
 /// Why a request was refused as malformed or inconsistent (nothing is

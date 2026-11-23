@@ -1,0 +1,1280 @@
+//! HORO-2570 P6: the daemon's enterprise admission, settlement and recovery
+//! against a fictional stateful authority (`tests/fixtures/fake_authority.py`)
+//! driven through the real corporate-budget client and approved identity.
+//!
+//! Everything is loopback-free and fictional: the authority is a local
+//! script, not a service. The tests need `python3`; its absence is a
+//! failure, not a skip. Time is the injected [`ManualClock`]; the only real
+//! clock is the circuit breaker's monotonic `Instant`, which no test waits
+//! out (a daemon restart builds a fresh client instead).
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use corporate_budget::identity;
+use corporate_budget::registration::Registration;
+use libra_governor_daemon::enterprise_budget;
+use libra_governor_daemon::shared_budget::{self, ManualClock, SharedBudgetRuntime};
+use libra_governor_domain::{
+    ChargeSource, ExecutorKind, PoolId, PrincipalId, QuotaUnit, ReservationState,
+    SharedPoolReservationId, LOCAL_BUDGET_OWNER,
+};
+use libra_governor_ledger::{
+    CapacitySource, EnterpriseOpState, EnterpriseReserveOutcome, ExecutorAttribution, LedgerStore,
+    MeteredReserveRequest, SharedPoolReleaseOutcome, SharedPoolReserveRequest,
+};
+use libra_governor_protocol::{
+    SharedBudgetCheckState, SharedBudgetDenyReason, SharedBudgetOutcome,
+};
+use serde_json::{json, Value};
+use time::format_description::well_known::Rfc3339;
+use time::OffsetDateTime;
+
+const START: &str = "2026-11-16T12:00:00Z";
+
+fn python() -> String {
+    for candidate in [
+        "/opt/homebrew/bin/python3",
+        "/usr/local/bin/python3",
+        "/Library/Developer/CommandLineTools/usr/bin/python3",
+        "/usr/bin/python3",
+    ] {
+        if Path::new(candidate).is_file() {
+            return candidate.to_string();
+        }
+    }
+    panic!("python3 is required by the enterprise admission tests and was not found")
+}
+
+/// One fictional authority: its state file is shared by every node.
+struct Rig {
+    _root: tempfile::TempDir,
+    wrapper: PathBuf,
+    state: PathBuf,
+    control: PathBuf,
+}
+
+impl Rig {
+    fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake_authority.py");
+        let wrapper = root.path().join("connector.sh");
+        // -I -S: fast, isolated start-up (the call has a 1.5 s deadline).
+        fs::write(
+            &wrapper,
+            format!(
+                "#!/bin/sh\nexec \"{}\" -I -S \"{}\" \"$@\"\n",
+                python(),
+                script.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+        Self {
+            state: root.path().join("authority.json"),
+            control: root.path().join("control.json"),
+            wrapper,
+            _root: root,
+        }
+    }
+
+    fn set_mode(&self, mode: &str) {
+        fs::write(&self.control, json!({ "mode": mode }).to_string()).unwrap();
+    }
+
+    fn set_control(&self, control: Value) {
+        fs::write(&self.control, control.to_string()).unwrap();
+    }
+
+    fn state(&self) -> Value {
+        match fs::read_to_string(&self.state) {
+            Ok(text) => serde_json::from_str(&text).unwrap(),
+            Err(_) => json!({"holds": {}, "calls": {}, "fenced": [], "charges": {},
+                              "limit": 50000, "spent_settled": 0}),
+        }
+    }
+
+    fn calls(&self, op: &str) -> u64 {
+        self.state()["calls"][op].as_u64().unwrap_or(0)
+    }
+
+    fn holds_in(&self, state: &str) -> Vec<Value> {
+        self.state()["holds"]
+            .as_object()
+            .unwrap()
+            .values()
+            .filter(|h| h["state"] == state)
+            .cloned()
+            .collect()
+    }
+
+    fn held(&self) -> i64 {
+        self.holds_in("granted")
+            .iter()
+            .map(|h| h["amount"].as_i64().unwrap())
+            .sum()
+    }
+
+    fn registration(&self, approved: bool) -> Registration {
+        self.registration_version(approved, "1.2.0")
+    }
+
+    fn registration_version(&self, approved: bool, version: &str) -> Registration {
+        let value = json!({
+            "capability": "corporate_budget_authority",
+            "contract_version": "libra.corporate-budget/0.1",
+            "registration_id": "acme-ai-budget",
+            "connector_id": "com.example.budget-connector",
+            "connector_version": version,
+            "enabled": true,
+            "transport": {
+                "kind": "oneshot_stdio",
+                "executable": self.wrapper.to_str().unwrap(),
+                "args": [self.state.to_str().unwrap(), self.control.to_str().unwrap()],
+                "environment": {"LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"}
+            },
+            "timeout_ms": 1500,
+            "binding": {
+                "authority_id": "example-budget-api",
+                "pool": {"account_fingerprint": "example-eng", "pool_alias": "ai-coding-usd"},
+                "unit": "usd_cents",
+                "amount_basis": "libra-list-price-equivalent-usd",
+                "max_staleness_secs": 300,
+                "lease_secs": 7200
+            },
+            "trust_mode": "budget_authority",
+            "approval": {
+                "approved": false, "revision": "1",
+                "executable_sha256": "", "manifest_sha256": "", "launch_tuple_sha256": "",
+                "runtime_files": [],
+                "endpoint_owner": "Example FinOps",
+                "consent": {"consented_by": "operator", "recorded_at_reference": "ticket-1"}
+            }
+        });
+        let registration: Registration = serde_json::from_value(value).unwrap();
+        if !approved {
+            return registration;
+        }
+        let measured = identity::measure_identity(&registration).unwrap();
+        identity::approve(registration, measured).unwrap()
+    }
+}
+
+/// One installation: a state dir, a ledger, a runtime.
+struct Node {
+    dir: tempfile::TempDir,
+    clock: Arc<ManualClock>,
+    rt: SharedBudgetRuntime,
+    ledger: LedgerStore,
+}
+
+fn at(text: &str) -> OffsetDateTime {
+    OffsetDateTime::parse(text, &Rfc3339).unwrap()
+}
+
+impl Node {
+    fn build(rig: &Rig, cap: u64, hold: u64, block: bool, approved: bool) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let enterprise = if block {
+            r#","enterprise":{"registration_id":"acme-ai-budget"}"#
+        } else {
+            ""
+        };
+        fs::write(
+            dir.path().join("shared-budget.json"),
+            format!(
+                r#"{{"schema_version":1,"monthly_cap_usd_cents":{cap},"time_zone":"UTC","turn_hold_usd_cents":{hold}{enterprise}}}"#
+            ),
+        )
+        .unwrap();
+        if block {
+            let registrations = dir.path().join("corporate-budget/registrations");
+            fs::create_dir_all(&registrations).unwrap();
+            fs::write(
+                registrations.join("acme.json"),
+                serde_json::to_string_pretty(&rig.registration(approved)).unwrap(),
+            )
+            .unwrap();
+        }
+        let clock = Arc::new(ManualClock::new(at(START)));
+        let rt = SharedBudgetRuntime::load(dir.path()).with_clock(clock.clone());
+        let ledger = LedgerStore::open(dir.path().join("ledger.sqlite3")).unwrap();
+        Self {
+            dir,
+            clock,
+            rt,
+            ledger,
+        }
+    }
+
+    fn new(rig: &Rig, cap: u64, hold: u64) -> Self {
+        Self::build(rig, cap, hold, true, true)
+    }
+
+    /// A daemon restart: fresh runtime (no breaker, leases or cache).
+    fn restart(&mut self) {
+        self.rt = SharedBudgetRuntime::load(self.dir.path()).with_clock(self.clock.clone());
+    }
+
+    fn write_config(&self, block: bool) {
+        let enterprise = if block {
+            r#","enterprise":{"registration_id":"acme-ai-budget"}"#
+        } else {
+            ""
+        };
+        fs::write(
+            self.dir.path().join("shared-budget.json"),
+            format!(
+                r#"{{"schema_version":1,"monthly_cap_usd_cents":100000,"time_zone":"UTC","turn_hold_usd_cents":1000{enterprise}}}"#
+            ),
+        )
+        .unwrap();
+    }
+
+    fn charge_scan_enabled(&self, installation: &str) -> bool {
+        let conn = rusqlite::Connection::open(self.dir.path().join("ledger.sqlite3")).unwrap();
+        conn.query_row(
+            "SELECT enabled FROM enterprise_charge_scan WHERE installation_id = ?1",
+            [installation],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    fn startup(&mut self) -> Vec<String> {
+        enterprise_budget::startup(&mut self.ledger, &self.rt)
+    }
+
+    fn installation_id(&self) -> String {
+        fs::read_to_string(self.dir.path().join("corporate-budget/installation_id"))
+            .unwrap()
+            .trim()
+            .to_string()
+    }
+
+    fn admit(&mut self, session: &str, prompt: Option<&str>) -> SharedBudgetOutcome {
+        self.admit_for(session, prompt, None)
+    }
+
+    fn admit_for(
+        &mut self,
+        session: &str,
+        prompt: Option<&str>,
+        provider: Option<&str>,
+    ) -> SharedBudgetOutcome {
+        shared_budget::admit(&mut self.ledger, &self.rt, session, None, prompt, provider).unwrap()
+    }
+
+    fn reconcile(&mut self, calls: usize) -> enterprise_budget::ReconcileReport {
+        enterprise_budget::reconcile(&mut self.ledger, &self.rt, calls).unwrap()
+    }
+
+    fn ops_in(&self, state: EnterpriseOpState) -> usize {
+        self.ledger
+            .enterprise_reserve_ops_in_state(&self.installation_id(), state)
+            .unwrap()
+            .len()
+    }
+
+    fn sql_count(&self, table: &str) -> i64 {
+        let conn = rusqlite::Connection::open(self.dir.path().join("ledger.sqlite3")).unwrap();
+        conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap()
+    }
+}
+
+struct Granted {
+    id: SharedPoolReservationId,
+    pool_id: String,
+    hold: u64,
+    reused: bool,
+}
+
+fn allowed(outcome: SharedBudgetOutcome) -> Granted {
+    match outcome {
+        SharedBudgetOutcome::Allowed {
+            reservation_id,
+            pool_id,
+            hold_usd_cents,
+            hold_reused,
+            ..
+        } => Granted {
+            id: reservation_id,
+            pool_id,
+            hold: hold_usd_cents,
+            reused: hold_reused,
+        },
+        other => panic!("expected Allowed, got {other:?}"),
+    }
+}
+
+fn denied(outcome: SharedBudgetOutcome) -> (SharedBudgetDenyReason, Option<String>) {
+    match outcome {
+        SharedBudgetOutcome::Denied { reason, detail, .. } => (reason, detail),
+        other => panic!("expected Denied, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_new_hold_is_granted_by_the_authority_and_journalled_acked() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    let hold = allowed(node.admit("s1", Some("p1")));
+    assert_eq!((hold.hold, hold.reused), (1_000, false));
+    assert_eq!(rig.held(), 1_000);
+    assert_eq!(rig.calls("reserve"), 1);
+
+    let installation = node.installation_id();
+    let acked = node
+        .ledger
+        .enterprise_reserve_ops_in_state(&installation, EnterpriseOpState::Acked)
+        .unwrap();
+    assert_eq!(acked.len(), 1);
+    assert_eq!(acked[0].reservation_id, Some(hold.id));
+    assert!(acked[0].request_id.starts_with(&format!("{installation}:")));
+}
+
+#[test]
+fn settled_and_released_holds_are_mirrored_exactly_once() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    let first = allowed(node.admit("s1", Some("p1")));
+    let second = allowed(node.admit("s2", Some("p2")));
+    let now = node.rt.now();
+    node.ledger.settle_shared(first.id, Some(400), now).unwrap();
+    node.ledger.release_shared(second.id, now).unwrap();
+
+    let report = node.reconcile(8);
+    assert_eq!((report.acked, report.rejected, report.failed), (2, 0, 0));
+    let settled = rig.holds_in("settled");
+    assert_eq!(settled.len(), 1);
+    assert_eq!(settled[0]["final"], 400);
+    assert_eq!(rig.holds_in("released").len(), 1);
+    assert_eq!(rig.state()["spent_settled"], 400);
+    assert_eq!((rig.calls("settle"), rig.calls("release")), (1, 1));
+
+    // Nothing is owed any more: a second pass sends nothing.
+    assert_eq!(node.reconcile(8).calls, 0);
+    assert_eq!((rig.calls("settle"), rig.calls("release")), (1, 1));
+}
+
+#[test]
+fn a_post_hoc_charge_is_mirrored_once_under_its_own_id() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    allowed(node.admit("s1", Some("p1")));
+    shared_budget::charge(
+        &mut node.ledger,
+        &node.rt,
+        "s2",
+        None,
+        250,
+        "charge-key-1",
+        ChargeSource::SubagentTranscript,
+        None,
+        None,
+    )
+    .unwrap();
+
+    assert_eq!(node.reconcile(8).acked, 1);
+    assert_eq!(rig.calls("charge"), 1);
+    assert_eq!(rig.state()["spent_settled"], 250);
+    assert_eq!(node.reconcile(8).calls, 0);
+    assert_eq!(rig.calls("charge"), 1);
+}
+
+#[test]
+fn concurrent_installations_never_over_reserve_one_500_dollar_pool() {
+    let rig = Arc::new(Rig::new());
+    // 8 installations each ask for a USD 100 hold against USD 500.
+    let handles: Vec<_> = (0..8)
+        .map(|i| {
+            let rig = rig.clone();
+            std::thread::spawn(move || {
+                let mut node = Node::new(&rig, 1_000_000, 10_000);
+                node.admit(&format!("session-{i}"), Some("p1"))
+            })
+        })
+        .collect();
+    let outcomes: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+
+    let granted = outcomes
+        .iter()
+        .filter(|o| matches!(o, SharedBudgetOutcome::Allowed { .. }))
+        .count();
+    let insufficient = outcomes
+        .iter()
+        .filter(|o| {
+            matches!(o, SharedBudgetOutcome::Denied { reason: SharedBudgetDenyReason::AuthorityDenied, detail: Some(d), .. } if d == "insufficient")
+        })
+        .count();
+    assert_eq!((granted, insufficient), (5, 3), "{outcomes:?}");
+    assert_eq!(rig.held(), 50_000);
+    let state = rig.state();
+    assert_eq!(state["calls"]["reserve"], 8);
+    assert!(
+        state["limit"].as_i64().unwrap() - state["spent_settled"].as_i64().unwrap() - rig.held()
+            >= 0
+    );
+}
+
+#[test]
+fn the_installation_ceiling_denies_locally_without_asking_the_authority() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 1_500, 1_000);
+    allowed(node.admit("s1", Some("p1")));
+    let (reason, detail) = denied(node.admit("s2", Some("p2")));
+    assert_eq!(reason, SharedBudgetDenyReason::CapExhausted);
+    assert_eq!(detail.as_deref(), Some("local_ceiling"));
+    assert_eq!(rig.calls("reserve"), 1);
+}
+
+#[test]
+fn an_unavailable_authority_fails_closed_and_the_circuit_denies_before_journalling() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    let first = allowed(node.admit("s0", Some("p0")));
+    rig.set_mode("unavailable");
+
+    let (reason, detail) = denied(node.admit("s1", Some("p1")));
+    assert_eq!(reason, SharedBudgetDenyReason::AuthorityUnavailable);
+    assert_eq!(detail.as_deref(), Some("unavailable"));
+    // The in-doubt reserve waits for recovery; its local hold is gone.
+    assert_eq!(node.ops_in(EnterpriseOpState::InDoubt), 1);
+    let pool = PoolId(first.pool_id);
+    let principal = PrincipalId(LOCAL_BUDGET_OWNER.to_string());
+    assert!(node
+        .ledger
+        .active_shared_hold_for_lane(
+            &pool,
+            &principal,
+            "s1",
+            None,
+            ExecutorKind::AgentAbsent,
+            node.rt.now()
+        )
+        .unwrap()
+        .is_none());
+
+    // Breaker open: the next prompt is denied with no call and no new op.
+    rig.set_mode("ok");
+    let calls_before = rig.calls("reserve");
+    let (reason, detail) = denied(node.admit("s2", Some("p2")));
+    assert_eq!(reason, SharedBudgetDenyReason::AuthorityUnavailable);
+    assert_eq!(detail.as_deref(), Some("circuit_open"));
+    assert_eq!(rig.calls("reserve"), calls_before);
+    assert_eq!(node.ops_in(EnterpriseOpState::InDoubt), 1);
+    assert_eq!(node.ops_in(EnterpriseOpState::Pending), 0);
+}
+
+#[test]
+fn a_response_for_the_wrong_pool_is_not_trusted() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    rig.set_mode("wrong_pool");
+    let (reason, detail) = denied(node.admit("s1", Some("p1")));
+    assert_eq!(reason, SharedBudgetDenyReason::AuthorityUnavailable);
+    assert_eq!(detail.as_deref(), Some("wrong_pool"));
+    assert_eq!(node.ops_in(EnterpriseOpState::InDoubt), 1);
+    assert_eq!(node.ops_in(EnterpriseOpState::Acked), 0);
+}
+
+#[test]
+fn a_lost_answer_is_recovered_by_get_then_release_exactly_once() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    rig.set_mode("apply_then_crash");
+    let (reason, _) = denied(node.admit("s1", Some("p1")));
+    assert_eq!(reason, SharedBudgetDenyReason::AuthorityUnavailable);
+    // The authority applied the reserve although Libra never saw the frame.
+    assert_eq!(rig.held(), 1_000);
+
+    rig.set_mode("ok");
+    node.restart();
+    assert!(node.startup().is_empty());
+    assert_eq!(rig.held(), 0);
+    assert_eq!(rig.holds_in("released").len(), 1);
+    assert_eq!(node.ops_in(EnterpriseOpState::Resolved), 1);
+    assert_eq!(node.ops_in(EnterpriseOpState::InDoubt), 0);
+    // Never replayed: one reserve, one get, one release.
+    assert_eq!(
+        (rig.calls("reserve"), rig.calls("get"), rig.calls("release")),
+        (1, 1, 1)
+    );
+    assert_eq!(node.reconcile(8).calls, 0);
+}
+
+#[test]
+fn a_crash_between_the_journal_and_the_connector_call_recovers_exactly_once() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    let seed = allowed(node.admit("s0", Some("p0")));
+    let installation = node.installation_id();
+
+    // Journal the intent exactly as Admit does, then "crash" before the
+    // connector is ever called.
+    let now = node.rt.now();
+    let request_id = format!("{installation}:{}", uuid::Uuid::new_v4());
+    let pool = PoolId(seed.pool_id);
+    let principal = PrincipalId(LOCAL_BUDGET_OWNER.to_string());
+    let outcome = node
+        .ledger
+        .reserve_shared_with_enterprise_op(
+            MeteredReserveRequest {
+                base: SharedPoolReserveRequest {
+                    pool_id: &pool,
+                    principal_id: &principal,
+                    session_id: "crashy",
+                    amount: 1_000,
+                    unit: &QuotaUnit::UsdCents,
+                    idempotency_key: "k-crash",
+                    now,
+                    ttl_secs: 3_600,
+                    attribution: ExecutorAttribution::main_executor(Some(ChargeSource::TurnHold)),
+                },
+                session_cap: None,
+                capacity_source: CapacitySource::LocalConfigured { cap: 100_000 },
+            },
+            None,
+            &installation,
+            &request_id,
+        )
+        .unwrap();
+    let EnterpriseReserveOutcome::Granted { reservation, op } = outcome else {
+        panic!("expected a journalled grant");
+    };
+    assert_eq!(op.state, EnterpriseOpState::Pending);
+
+    node.restart();
+    assert!(node.startup().is_empty());
+
+    // Pending became in-doubt, the local hold is released, and the lookup
+    // found nothing at the authority, which fences the id.
+    let op = node.ledger.enterprise_op(&request_id).unwrap().unwrap();
+    assert_eq!(op.state, EnterpriseOpState::Resolved);
+    assert!(matches!(
+        node.ledger.release_shared(reservation.id, now),
+        Ok(SharedPoolReleaseOutcome::AlreadyFinal(_))
+    ));
+    assert!(rig.state()["fenced"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|id| id == request_id.as_str()));
+    assert_eq!(rig.calls("reserve"), 1, "only the seed reserve was sent");
+    assert_eq!(rig.calls("get"), 1);
+    assert_eq!(node.reconcile(8).calls, 0);
+}
+
+#[test]
+fn check_admits_only_a_lane_the_authority_acknowledged() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    let before = shared_budget::check(&node.ledger, &node.rt, "s1", None, None).unwrap();
+    assert!(
+        matches!(before, SharedBudgetOutcome::Denied { .. }),
+        "{before:?}"
+    );
+
+    allowed(node.admit("s1", Some("p1")));
+    let after = shared_budget::check(&node.ledger, &node.rt, "s1", None, None).unwrap();
+    assert!(matches!(
+        after,
+        SharedBudgetOutcome::Checked {
+            state: SharedBudgetCheckState::Admitted,
+            ..
+        }
+    ));
+    // A lane with no hold is never admitted locally, even with a healthy
+    // authority and plenty of cap.
+    let other = shared_budget::check(&node.ledger, &node.rt, "s2", None, None).unwrap();
+    let (reason, detail) = denied(other);
+    assert_eq!(reason, SharedBudgetDenyReason::AuthorityUnavailable);
+    assert_eq!(detail.as_deref(), Some("no_acked_hold"));
+}
+
+#[test]
+fn a_new_turn_reuses_an_acked_hold_and_a_restart_expires_it_never_releases_it() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    let first = allowed(node.admit("s1", Some("p1")));
+    let second = allowed(node.admit("s1", Some("p2")));
+    assert!(second.reused);
+    assert_eq!(second.id, first.id);
+    assert_eq!((rig.calls("reserve"), rig.calls("balance")), (1, 0));
+
+    // A restart counts the lease as elapsed: the next new turn takes the
+    // fresh-reserve path with a new id.
+    node.restart();
+    node.clock.set(at("2026-11-16T12:00:10Z"));
+    let third = allowed(node.admit("s1", Some("p3")));
+    assert!(!third.reused);
+    assert_ne!(third.id, first.id);
+    assert_eq!(rig.calls("reserve"), 2);
+
+    // The old hold carried p1 and p2: it is expired, not released, and its
+    // prompt rows survive for a late Stop.
+    let principal = PrincipalId(LOCAL_BUDGET_OWNER.to_string());
+    let old = node
+        .ledger
+        .get_shared_reservation(first.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(old.state, ReservationState::Expired);
+    assert_eq!(
+        node.ledger
+            .prompts_for_hold(&principal, "s1", first.id)
+            .unwrap(),
+        vec!["p1".to_string(), "p2".to_string()]
+    );
+    assert_eq!(
+        node.ledger.hold_for_prompt(&principal, "s1", "p3").unwrap(),
+        Some(third.id)
+    );
+
+    // Nothing refunds it: no release, the authority still holds both, and
+    // the expiry is reported as an orphan until a later record carries it.
+    assert_eq!(node.reconcile(8).calls, 0);
+    assert_eq!(rig.calls("release"), 0);
+    assert_eq!(rig.holds_in("granted").len(), 2);
+    let snapshot = enterprise_budget::snapshot(&node.ledger, &node.rt)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (
+            snapshot.orphan_expiries.count,
+            snapshot.orphan_expiries.amount
+        ),
+        (1, 1_000)
+    );
+}
+
+#[test]
+fn a_superseded_expiry_is_mirrored_as_a_local_expiry_settle_never_a_release() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    let first = allowed(node.admit("s1", Some("p1")));
+    node.restart();
+    node.clock.set(at("2026-11-16T12:00:10Z"));
+    let third = allowed(node.admit("s1", Some("p3")));
+    node.clock.set(at("2026-11-16T12:00:20Z"));
+    node.ledger
+        .settle_shared(third.id, Some(900), node.rt.now())
+        .unwrap();
+
+    // The carrier's settle goes first; only then is the old hold superseded.
+    assert_eq!(node.reconcile(8).acked, 1);
+    assert_eq!(node.reconcile(8).acked, 1);
+    let mut finals: Vec<i64> = rig
+        .holds_in("settled")
+        .iter()
+        .map(|h| h["final"].as_i64().unwrap())
+        .collect();
+    finals.sort_unstable();
+    assert_eq!(finals, vec![0, 900]);
+    assert_eq!(rig.state()["spent_settled"], 900);
+    assert_eq!(rig.calls("release"), 0);
+    assert_eq!(
+        node.ledger
+            .get_shared_reservation(first.id)
+            .unwrap()
+            .unwrap()
+            .state,
+        ReservationState::Expired
+    );
+    assert_eq!(node.reconcile(8).calls, 0);
+}
+
+#[test]
+fn a_lease_that_elapses_in_a_running_daemon_expires_the_hold_never_releases_it() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    let first = allowed(node.admit("s1", Some("p1")));
+    allowed(node.admit("s1", Some("p2")));
+    assert_eq!(rig.calls("reserve"), 1);
+
+    node.rt.enterprise().age_leases(Duration::from_secs(7_201));
+    let third = allowed(node.admit("s1", Some("p3")));
+    assert!(!third.reused);
+    assert_eq!(rig.calls("reserve"), 2);
+    assert_eq!(
+        node.ledger
+            .get_shared_reservation(first.id)
+            .unwrap()
+            .unwrap()
+            .state,
+        ReservationState::Expired
+    );
+    node.reconcile(8);
+    assert_eq!(rig.calls("release"), 0);
+}
+
+#[test]
+fn an_open_circuit_leaves_the_old_hold_in_service() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    let first = allowed(node.admit("s1", Some("p1")));
+    rig.set_mode("unavailable");
+    // A different lane fails and opens the breaker.
+    denied(node.admit("s2", Some("p2")));
+    // Lease elapsed for s1, but the circuit is open: s1's new prompt is
+    // denied while its old hold stays live and acked for in-flight tool calls.
+    node.rt.enterprise().age_leases(Duration::from_secs(7_201));
+    let (reason, detail) = denied(node.admit("s1", Some("p3")));
+    assert_eq!(reason, SharedBudgetDenyReason::AuthorityUnavailable);
+    assert_eq!(detail.as_deref(), Some("circuit_open"));
+    assert_eq!(
+        node.ledger
+            .get_shared_reservation(first.id)
+            .unwrap()
+            .unwrap()
+            .state,
+        ReservationState::Active
+    );
+    let check = shared_budget::check(&node.ledger, &node.rt, "s1", None, None).unwrap();
+    assert!(matches!(
+        check,
+        SharedBudgetOutcome::Checked {
+            state: SharedBudgetCheckState::Admitted,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn a_changed_registration_starts_from_a_fresh_client() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    allowed(node.admit("s0", Some("p0")));
+    rig.set_mode("unavailable");
+    denied(node.admit("s1", Some("p1")));
+    let before = enterprise_budget::snapshot(&node.ledger, &node.rt)
+        .unwrap()
+        .unwrap();
+    assert!(before.breaker_open && before.balance.is_some());
+
+    // The operator re-registers the connector at a new version.
+    fs::write(
+        node.dir
+            .path()
+            .join("corporate-budget/registrations/acme.json"),
+        serde_json::to_string_pretty(&rig.registration_version(true, "1.2.1")).unwrap(),
+    )
+    .unwrap();
+    let after = enterprise_budget::snapshot(&node.ledger, &node.rt)
+        .unwrap()
+        .unwrap();
+    assert!(!after.breaker_open);
+    assert_eq!(after.consecutive_failures, 0);
+    assert!(after.balance.is_none());
+
+    rig.set_mode("ok");
+    allowed(node.admit("s2", Some("p2")));
+}
+
+#[test]
+fn identity_files_are_private_and_a_readable_lane_key_is_refused() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    allowed(node.admit("s1", Some("p1")));
+    let home = node.dir.path().join("corporate-budget");
+    for name in ["installation_id", "lane_key"] {
+        let mode = fs::metadata(home.join(name)).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "{name}");
+    }
+    // No temp file is left behind by the atomic publish.
+    let mut names: Vec<String> = fs::read_dir(&home)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, vec!["installation_id", "lane_key", "registrations"]);
+
+    fs::set_permissions(home.join("lane_key"), fs::Permissions::from_mode(0o640)).unwrap();
+    let (reason, detail) = denied(node.admit("s2", Some("p2")));
+    assert_eq!(reason, SharedBudgetDenyReason::ConfigInvalid);
+    assert_eq!(detail.as_deref(), Some("lane_key_permissions"));
+}
+
+#[test]
+fn a_lapsed_hold_is_released_by_recovery() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    rig.set_mode("apply_then_crash");
+    denied(node.admit("s1", Some("p1")));
+    rig.set_control(json!({"mode": "ok", "lapse": true}));
+    node.restart();
+    assert!(node.startup().is_empty());
+    assert_eq!(rig.holds_in("released").len(), 1);
+    assert_eq!(node.ops_in(EnterpriseOpState::Resolved), 1);
+    assert_eq!((rig.calls("get"), rig.calls("release")), (1, 1));
+}
+
+#[test]
+fn recovery_resumes_at_release_when_a_one_call_pass_ran_out_of_budget() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    rig.set_mode("apply_then_crash");
+    denied(node.admit("s1", Some("p1")));
+    rig.set_mode("ok");
+    node.restart();
+
+    // One call: `get` sees the hold granted; the budget is spent, so the
+    // op remembers it is owed a release.
+    let first = node.reconcile(1);
+    assert_eq!(first.calls, 1);
+    let owed = node
+        .ledger
+        .enterprise_reserve_ops_in_state(&node.installation_id(), EnterpriseOpState::InDoubt)
+        .unwrap();
+    assert_eq!(owed[0].last_error_code.as_deref(), Some("release_pending"));
+    assert_eq!((rig.calls("get"), rig.calls("release")), (1, 0));
+    // Backing off: nothing is due at the same instant.
+    assert_eq!(node.reconcile(1).calls, 0);
+
+    // Later one call is enough: release directly, no second `get`.
+    node.clock.set(at("2026-11-16T12:00:10Z"));
+    let resumed = node.reconcile(1);
+    assert_eq!((resumed.calls, resumed.resolved), (1, 1));
+    assert_eq!((rig.calls("get"), rig.calls("release")), (1, 1));
+    assert_eq!(rig.held(), 0);
+}
+
+#[test]
+fn an_unapproved_registration_denies_config_invalid_without_a_connector_call() {
+    let rig = Rig::new();
+    let mut node = Node::build(&rig, 100_000, 1_000, true, false);
+    let (reason, detail) = denied(node.admit("s1", Some("p1")));
+    assert_eq!(reason, SharedBudgetDenyReason::ConfigInvalid);
+    assert_eq!(detail.as_deref(), Some("registration_unapproved"));
+    assert_eq!(rig.calls("reserve"), 0);
+}
+
+#[test]
+fn rotating_the_installation_id_drains_what_is_owed_first() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    let hold = allowed(node.admit("s1", Some("p1")));
+    let old = node.installation_id();
+    let now = node.rt.now();
+    node.ledger.settle_shared(hold.id, Some(300), now).unwrap();
+
+    let fresh = enterprise_budget::rotate_installation_id(&mut node.ledger, &node.rt).unwrap();
+    assert_ne!(fresh, old);
+    assert_eq!(node.installation_id(), fresh);
+    assert_eq!(rig.holds_in("settled")[0]["final"], 300);
+    assert!(node
+        .ledger
+        .enterprise_mirror_backlog(&old, now + time::Duration::days(1), 10)
+        .unwrap()
+        .is_empty());
+
+    // The next hold is journalled under the new id.
+    allowed(node.admit("s2", Some("p2")));
+    let acked = node
+        .ledger
+        .enterprise_reserve_ops_in_state(&fresh, EnterpriseOpState::Acked)
+        .unwrap();
+    assert_eq!(acked.len(), 1);
+}
+
+#[test]
+fn a_codex_lane_stays_local_and_never_reaches_the_authority() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    // Not enrolled: inert, exactly as without the block.
+    assert_eq!(
+        node.admit_for("c1", Some("t1"), Some("codex")),
+        SharedBudgetOutcome::NotConfigured
+    );
+    // Enrolled: the local hold is granted and the authority is not asked.
+    fs::write(node.dir.path().join("shared-budget.codex"), "").unwrap();
+    allowed(node.admit_for("c2", Some("t2"), Some("codex")));
+    assert_eq!(rig.calls("reserve"), 0);
+    assert!(!node
+        .dir
+        .path()
+        .join("corporate-budget/installation_id")
+        .exists());
+    assert_eq!(node.sql_count("enterprise_budget_ops"), 0);
+}
+
+#[test]
+fn without_the_block_the_local_path_is_untouched() {
+    let rig = Rig::new();
+    let mut node = Node::build(&rig, 100_000, 1_000, false, true);
+    assert!(node.startup().is_empty());
+    let hold = allowed(node.admit("s1", Some("p1")));
+    assert_eq!(hold.hold, 1_000);
+    let check = shared_budget::check(&node.ledger, &node.rt, "s1", None, None).unwrap();
+    assert!(matches!(
+        check,
+        SharedBudgetOutcome::Checked {
+            state: SharedBudgetCheckState::Admitted,
+            ..
+        }
+    ));
+    let now = node.rt.now();
+    node.ledger.settle_shared(hold.id, Some(100), now).unwrap();
+    assert_eq!(
+        node.reconcile(8),
+        enterprise_budget::ReconcileReport::default()
+    );
+
+    // No connector call, no identity, no registration directory, no rows.
+    assert_eq!(rig.calls("reserve") + rig.calls("settle"), 0);
+    assert!(!node.dir.path().join("corporate-budget").exists());
+    assert_eq!(node.sql_count("enterprise_budget_ops"), 0);
+    assert_eq!(node.sql_count("enterprise_charge_scan"), 0);
+    assert!(enterprise_budget::snapshot(&node.ledger, &node.rt)
+        .unwrap()
+        .is_none());
+}
+
+#[test]
+fn removing_the_block_switches_the_ledger_mode_off_at_the_next_start() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    allowed(node.admit("s1", Some("p1")));
+    let installation = node.installation_id();
+    let enabled = |node: &Node| -> bool {
+        let conn = rusqlite::Connection::open(node.dir.path().join("ledger.sqlite3")).unwrap();
+        conn.query_row(
+            "SELECT enabled FROM enterprise_charge_scan WHERE installation_id = ?1",
+            [&installation],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    assert!(enabled(&node));
+
+    fs::write(
+        node.dir.path().join("shared-budget.json"),
+        r#"{"schema_version":1,"monthly_cap_usd_cents":100000,"time_zone":"UTC"}"#,
+    )
+    .unwrap();
+    node.restart();
+    assert!(node.startup().is_empty());
+    assert!(!enabled(&node));
+}
+
+#[test]
+fn rotation_refuses_while_a_hold_is_active_under_the_old_id() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    allowed(node.admit("s1", Some("p1")));
+    let old = node.installation_id();
+    let err = enterprise_budget::rotate_installation_id(&mut node.ledger, &node.rt).unwrap_err();
+    assert!(
+        matches!(err, enterprise_budget::RotateError::Undrained(_)),
+        "{err:?}"
+    );
+    assert_eq!(node.installation_id(), old);
+}
+
+#[test]
+fn rotation_refuses_while_an_expiry_is_unsettled_under_the_old_id() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    allowed(node.admit("s1", Some("p1")));
+    let old = node.installation_id();
+    // The hold's TTL passes with no Stop: it expires unsettled (an orphan).
+    node.clock.set(at("2026-11-16T14:30:00Z"));
+    node.ledger
+        .expire_stale_shared_pool_reservations(node.rt.now())
+        .unwrap();
+    let err = enterprise_budget::rotate_installation_id(&mut node.ledger, &node.rt).unwrap_err();
+    assert!(
+        matches!(err, enterprise_budget::RotateError::Undrained(_)),
+        "{err:?}"
+    );
+    assert_eq!(node.installation_id(), old);
+}
+
+#[test]
+fn removing_the_block_live_switches_the_mode_off_and_tags_the_charges() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    allowed(node.admit("s1", Some("p1")));
+    let installation = node.installation_id();
+    shared_budget::charge(
+        &mut node.ledger,
+        &node.rt,
+        "s2",
+        None,
+        250,
+        "charge-key-live",
+        ChargeSource::SubagentTranscript,
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(node.charge_scan_enabled(&installation));
+
+    // No restart: the next request after the removal does the final tag.
+    node.write_config(false);
+    allowed(node.admit("s3", Some("p3")));
+    assert!(!node.charge_scan_enabled(&installation));
+    let conn = rusqlite::Connection::open(node.dir.path().join("ledger.sqlite3")).unwrap();
+    let charge_ops: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM enterprise_budget_ops WHERE op = 'charge'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(charge_ops, 1);
+
+    // Putting the block back records the mode again.
+    node.write_config(true);
+    allowed(node.admit("s4", Some("p4")));
+    assert!(node.charge_scan_enabled(&installation));
+}
+
+/// The three identity-invalid payloads the budget refuses today.
+fn bad_identities() -> Vec<(&'static str, Option<&'static str>)> {
+    vec![
+        ("", None),
+        ("execution-owner-v1:abc", None),
+        ("s1", Some("")),
+    ]
+}
+
+#[test]
+fn an_invalid_identity_is_denied_never_refused_under_the_block() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    for (session, agent) in bad_identities() {
+        let admit =
+            shared_budget::admit(&mut node.ledger, &node.rt, session, agent, Some("p"), None)
+                .unwrap();
+        let (reason, detail) = denied(admit);
+        assert_eq!(reason, SharedBudgetDenyReason::ConfigInvalid, "{session:?}");
+        assert!(
+            detail
+                .as_deref()
+                .is_some_and(|d| d.starts_with("identity_invalid:")),
+            "{detail:?}"
+        );
+        let check = shared_budget::check(&node.ledger, &node.rt, session, agent, None).unwrap();
+        let (reason, _) = denied(check);
+        assert_eq!(reason, SharedBudgetDenyReason::ConfigInvalid, "{session:?}");
+    }
+    // Nothing was held, journalled or sent.
+    assert_eq!(rig.calls("reserve") + rig.calls("balance"), 0);
+    assert_eq!(node.sql_count("shared_pool_reservations"), 0);
+    assert_eq!(node.sql_count("enterprise_budget_ops"), 0);
+}
+
+#[test]
+fn an_invalid_identity_is_still_refused_without_the_block_or_for_codex() {
+    let rig = Rig::new();
+    // No block: exactly today's Refused answers.
+    let mut plain = Node::build(&rig, 100_000, 1_000, false, true);
+    for (session, agent) in bad_identities() {
+        let admit = shared_budget::admit(
+            &mut plain.ledger,
+            &plain.rt,
+            session,
+            agent,
+            Some("p"),
+            None,
+        )
+        .unwrap();
+        assert!(
+            matches!(admit, SharedBudgetOutcome::Refused { .. }),
+            "{admit:?}"
+        );
+        let check = shared_budget::check(&plain.ledger, &plain.rt, session, agent, None).unwrap();
+        assert!(
+            matches!(check, SharedBudgetOutcome::Refused { .. }),
+            "{check:?}"
+        );
+    }
+    // Block present, but a Codex lane: unchanged.
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    let admit = shared_budget::admit(
+        &mut node.ledger,
+        &node.rt,
+        "",
+        None,
+        Some("t"),
+        Some("codex"),
+    )
+    .unwrap();
+    assert!(
+        matches!(admit, SharedBudgetOutcome::Refused { .. }),
+        "{admit:?}"
+    );
+    assert_eq!(rig.calls("reserve"), 0);
+}
+
+/// Identity payloads that fail validation, including whitespace-only ones.
+fn all_bad_identities() -> Vec<(&'static str, Option<&'static str>)> {
+    let mut all = bad_identities();
+    all.push(("   ", None));
+    all.push(("s1", Some("  ")));
+    all
+}
+
+#[test]
+fn an_explicit_claude_code_provider_is_denied_like_the_default_under_the_block() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    let mut plain = Node::build(&rig, 100_000, 1_000, false, true);
+    let provider = Some("claude-code");
+    for (session, agent) in all_bad_identities() {
+        let admit = shared_budget::admit(
+            &mut node.ledger,
+            &node.rt,
+            session,
+            agent,
+            Some("p"),
+            provider,
+        )
+        .unwrap();
+        let (reason, detail) = denied(admit);
+        assert_eq!(reason, SharedBudgetDenyReason::ConfigInvalid, "{session:?}");
+        assert!(detail.is_some_and(|d| d.starts_with("identity_invalid:")));
+        let check = shared_budget::check(&node.ledger, &node.rt, session, agent, provider).unwrap();
+        let (reason, _) = denied(check);
+        assert_eq!(reason, SharedBudgetDenyReason::ConfigInvalid, "{session:?}");
+
+        // The block-less path is unchanged.
+        let check =
+            shared_budget::check(&plain.ledger, &plain.rt, session, agent, provider).unwrap();
+        assert!(
+            matches!(check, SharedBudgetOutcome::Refused { .. }),
+            "{check:?}"
+        );
+        let admit = shared_budget::admit(
+            &mut plain.ledger,
+            &plain.rt,
+            session,
+            agent,
+            Some("p"),
+            provider,
+        )
+        .unwrap();
+        assert!(
+            matches!(admit, SharedBudgetOutcome::Refused { .. }),
+            "{admit:?}"
+        );
+    }
+    assert_eq!(rig.calls("reserve") + rig.calls("balance"), 0);
+    assert_eq!(node.sql_count("shared_pool_reservations"), 0);
+}
+
+/// Asserts the lane `session` has no hold and no acked op, and that Check
+/// denies it: nothing proceeds without an acknowledged authority hold.
+fn assert_no_turn_without_an_acked_hold(node: &Node, session: &str, rows_before: i64) {
+    assert_eq!(node.sql_count("shared_pool_reservations"), rows_before);
+    let check = shared_budget::check(&node.ledger, &node.rt, session, None, None).unwrap();
+    let (reason, _) = denied(check);
+    assert_eq!(reason, SharedBudgetDenyReason::AuthorityUnavailable);
+}
+
+#[test]
+fn a_prompt_replay_is_denied_never_refused_under_the_block() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    let mut plain = Node::build(&rig, 100_000, 1_000, false, true);
+    for n in [&mut node, &mut plain] {
+        let hold = allowed(n.admit("s1", Some("p1")));
+        // The turn ends; a delayed Admit for the same prompt then replays.
+        let now = n.rt.now();
+        n.ledger.settle_shared(hold.id, Some(100), now).unwrap();
+    }
+    let rows = node.sql_count("shared_pool_reservations");
+
+    let replay = node.admit("s1", Some("p1"));
+    let (reason, detail) = denied(replay);
+    assert_eq!(reason, SharedBudgetDenyReason::ConfigInvalid);
+    assert_eq!(detail.as_deref(), Some("prompt_replay"));
+    assert_eq!(rig.calls("reserve"), 1, "the replay asked nobody");
+    assert_no_turn_without_an_acked_hold(&node, "s1", rows);
+
+    // Without the block the same replay is the Refused it always was.
+    let refused = plain.admit("s1", Some("p1"));
+    assert!(
+        matches!(refused, SharedBudgetOutcome::Refused { .. }),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_pool_in_another_unit_is_denied_never_refused_under_the_block() {
+    let rig = Rig::new();
+    // Learn the month's pool id from a block-less probe.
+    let mut probe = Node::build(&rig, 100_000, 1_000, false, true);
+    let pool_id = allowed(probe.admit("probe", Some("p"))).pool_id;
+
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    let mut plain = Node::build(&rig, 100_000, 1_000, false, true);
+    for n in [&mut node, &mut plain] {
+        let now = n.rt.now();
+        n.ledger
+            .ensure_pool(&PoolId(pool_id.clone()), &QuotaUnit::Tokens, 1_000, now)
+            .unwrap();
+    }
+
+    let (reason, detail) = denied(node.admit("s1", Some("p1")));
+    assert_eq!(reason, SharedBudgetDenyReason::ConfigInvalid);
+    assert_eq!(detail.as_deref(), Some("pool_unit_mismatch"));
+    assert_eq!(rig.calls("reserve"), 0);
+    assert_eq!(node.sql_count("enterprise_budget_ops"), 0);
+    // No hold of any kind was created. (Check is not asked here: it reads
+    // the pool's remaining first, which a foreign-unit pool cannot answer.)
+    assert_eq!(node.sql_count("shared_pool_reservations"), 0);
+
+    let refused = plain.admit("s1", Some("p1"));
+    assert!(
+        matches!(refused, SharedBudgetOutcome::Refused { .. }),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_key_conflict_is_denied_never_refused_under_the_block() {
+    let rig = Rig::new();
+    let mut node = Node::new(&rig, 100_000, 1_000);
+    let mut plain = Node::build(&rig, 100_000, 1_000, false, true);
+    for n in [&mut node, &mut plain] {
+        // Another session creates the month's pool.
+        let seed = allowed(n.admit("seed", Some("p0")));
+        // A charge row squats on the idempotency key the next hold would use
+        // (the daemon's own key spaces are disjoint; the ledger's is shared).
+        let now = n.rt.now();
+        let principal = PrincipalId(LOCAL_BUDGET_OWNER.to_string());
+        n.ledger
+            .charge_shared(libra_governor_ledger::SharedPoolChargeRequest {
+                pool_id: &PoolId(seed.pool_id),
+                principal_id: &principal,
+                session_id: "s1",
+                amount: 10,
+                unit: &QuotaUnit::UsdCents,
+                idempotency_key: "hold:2:s1|-|p2:p1",
+                now,
+                attribution: ExecutorAttribution::main_executor(Some(ChargeSource::TurnHold)),
+                capacity_source: CapacitySource::LocalConfigured { cap: 100_000 },
+                usage_known: true,
+            })
+            .unwrap();
+    }
+    let rows = node.sql_count("shared_pool_reservations");
+
+    let (reason, detail) = denied(node.admit("s1", Some("p1")));
+    assert_eq!(reason, SharedBudgetDenyReason::ConfigInvalid);
+    assert_eq!(detail.as_deref(), Some("pool_key_conflict"));
+    assert_eq!(rig.calls("reserve"), 1, "only the seed reserve was sent");
+    assert_no_turn_without_an_acked_hold(&node, "s1", rows);
+
+    let refused = plain.admit("s1", Some("p1"));
+    assert!(
+        matches!(refused, SharedBudgetOutcome::Refused { .. }),
+        "{refused:?}"
+    );
+}

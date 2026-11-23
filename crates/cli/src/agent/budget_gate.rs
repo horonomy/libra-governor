@@ -256,6 +256,21 @@ fn denied_reason(
              governor_held gateway, or set \"enforcement\" back to \"hooks\" in \
              shared-budget.json ({LABEL})."
         ),
+        SharedBudgetDenyReason::AuthorityDenied => format!(
+            "Libra enterprise budget: the budget authority refused this prompt{}; no spend was \
+             started ({LABEL}).",
+            detail
+                .map(|d| format!(" ({})", one_line(d)))
+                .unwrap_or_default()
+        ),
+        SharedBudgetDenyReason::AuthorityUnavailable => format!(
+            "Libra enterprise budget: the budget authority is unavailable or has no \
+             acknowledged hold for this lane{}, so this prompt cannot start; it fails closed \
+             rather than falling back to the local cap ({LABEL}).",
+            detail
+                .map(|d| format!(" ({})", one_line(d)))
+                .unwrap_or_default()
+        ),
         SharedBudgetDenyReason::ClockAnomaly => format!(
             "Libra shared budget paused: the system clock is earlier than a recorded \
              budget period (clock anomaly); correct the clock to continue. If the clock is already \
@@ -830,6 +845,29 @@ mod tests {
             }),
             Admission::Block { .. }
         ));
+    }
+
+    #[test]
+    fn an_enterprise_denial_blocks_the_prompt_and_never_falls_back() {
+        for reason in [
+            SharedBudgetDenyReason::AuthorityDenied,
+            SharedBudgetDenyReason::AuthorityUnavailable,
+        ] {
+            let outcome = SharedBudgetOutcome::Denied {
+                reason,
+                remaining_usd_cents: None,
+                period_end: None,
+                detail: Some("circuit_open".into()),
+            };
+            let Admission::Block { reason: text } = decide_admit(&outcome) else {
+                panic!("{reason:?} must block");
+            };
+            assert!(text.contains("circuit_open"), "{text}");
+            assert!(
+                decide_check(&outcome).is_some(),
+                "{reason:?} must deny Check"
+            );
+        }
     }
 
     #[test]
