@@ -28,8 +28,8 @@ restored and verified against a saved snapshot, window 2026-11-23
 the owner-merge gate. Stored artifacts (`ent-jobs/`): the protection restore
 read-back `protection-restore-readback-2026-11-23.txt` (2026-11-23T02:41Z:
 `enforce_admins` true, strict false, 7 contexts, normalized hash equals the snapshot
-hash `f3d8d8a6...5ad2`, MATCH True) with `protection-restore-verify.sh` exit 0 at
-02:20Z; and `github-spend-readback-2026-11-23.txt` (org budgets all 0 with
+hash `f3d8d8a6...5ad2`, MATCH True; the restore itself ran at the end of the window and its console
+output was not stored, so the read-back is the recorded proof); and `github-spend-readback-2026-11-23.txt` (org budgets all 0 with
 `prevent_further_usage`, usage net 0, only Actions storage rows). R2: hosted CI
 did not run. `CI_UNAVAILABLE_EXTERNAL` is the classification label, **not a verified
 cause**: the org Actions budget of 0 is consistent with the outage but not confirmed,
