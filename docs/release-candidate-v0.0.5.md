@@ -11,7 +11,8 @@ epic: HORO-2325. **Final code SHA: `82b37e1`**
 (`82b37e1a7810550b84366288de2393dd9683fb36`, the merge of #349, the last of the
 nine enterprise PRs #341-#349; 2026-11-23). All code and the R3/R4/R5 evidence
 below are at that SHA. The **release candidate is the `main` commit that merges
-this docs-only packet**: it differs from `82b37e1` only under `docs/`. The
+this docs-only packet**: it is expected to differ from `82b37e1` only under
+`docs/` (an expectation until the tree comparison is recorded). The
 candidate SHA is recorded in the sealed evidence bundle, together with a tree
 comparison outside `docs/` and an R3 re-run on it; it is not written here
 because it cannot be known before the merge. The founder's SHA-specific GO, if
@@ -169,7 +170,7 @@ ticket-backed limit below stays open until its fix is merged and verified.
 
 Final code SHA: `82b37e1a7810550b84366288de2393dd9683fb36` (`main` after #349).
 The release candidate is the `main` commit that merges this docs-only packet
-(it differs from `82b37e1` only under `docs/`); its SHA, a tree comparison
+(expected to differ from `82b37e1` only under `docs/`, unproven until the tree comparison is recorded); its SHA, a tree comparison
 outside `docs/` and an R3 re-run on it are recorded in the sealed evidence
 bundle. Per-ticket criteria are in `ACCEPTANCE-C2-C5.md` and, for R11,
 `acceptance/ACCEPTANCE-ENTERPRISE.md`.
@@ -180,13 +181,19 @@ Two release criteria are **not met as written** and are stated as deviations:
   (#341-#349) are merged as merge commits, but hosted CI could not run (GitHub
   Actions has been stopped org-wide since 2026-11-16, org budget 0), so the
   owner explicitly authorized a one-window admin merge with `enforce_admins`
-  temporarily off (restored and verified against a saved snapshot; window
+  temporarily off (restored and verified against a saved snapshot, read-back 2026-11-23T02:41Z, `ent-jobs/protection-restore-readback-2026-11-23.txt`, hash match; window
   2026-11-23 01:53Z-02:20Z), merges pinned to the reviewed heads, GitHub spend
-  zero. Each head had an independent `OWNER-MERGE-REVIEW` at the exact head
+  zero (`ent-jobs/github-spend-readback-2026-11-23.txt`: org budgets all 0 with
+  `prevent_further_usage`, usage net 0, only Actions storage rows). Each head had an independent `OWNER-MERGE-REVIEW` at the exact head
   (PASS, blocking 0). This is a deviation recorded for the founder, not a
   satisfied R1.
 - **R2 (hosted CI) NOT RUN** on `82b37e1` or on the candidate:
-  `CI_UNAVAILABLE_EXTERNAL`, never `CI_PASS`. The local-equivalent R3 run below
+  `CI_UNAVAILABLE_EXTERNAL`, never `CI_PASS`; that label classifies the outcome and
+  is not a verified cause (the org budget of 0 is consistent with it; GitHub gives
+  no message when no run is created, see `ent-jobs/ENT-341-REJECTION-DIAGNOSIS-2026-11-23.md`;
+  PRs #344-#349 were also stacked on non-main bases, which `ci.yml`/`codeql.yml`
+  `pull_request` triggers for `main` or `release/**` would not have matched even
+  with budget). The local-equivalent R3 run below
   stands in as `LOCAL_EQUIVALENT_PASS`, which is not a hosted-CI result. The
   two-principal harness and SonarCloud were not run on `82b37e1`.
 

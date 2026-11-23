@@ -8,7 +8,8 @@ the final candidate, after each sentence is re-checked against the evidence in
 is merged to `main` (PRs #341-#349; final code SHA `82b37e1`). The whole
 workspace passed locally at `82b37e1` (3552 tests). **Deviations, stated
 plainly:** hosted CI did not run (R2 NOT RUN, `CI_UNAVAILABLE_EXTERNAL`: GitHub
-Actions stopped org-wide since 2026-11-16, org budget 0), and the PRs were
+Actions stopped org-wide since 2026-11-16, org budget 0, which is consistent with
+but not a confirmed cause), and the PRs were
 merged by an owner-authorized one-window admin merge rather than through the
 owner-merge gate (R1 not met as written). Real-provider rechecks were not run
 on `82b37e1`. The release candidate is the `main` commit that merges the
@@ -22,8 +23,9 @@ If your company runs a budget authority service and you provide a connector
 for it, every Claude Code turn on every Libra installation can draw from one
 company pool held by that service. A turn starts only if the authority granted
 a hold for it. If the authority denies, errors, times out or answers
-inconsistently, the prompt is refused; Libra never falls back to the local cap
-alone or to unlimited while the `enterprise` block is present. Settlements,
+inconsistently, the prompt is refused; in the tested scenarios Libra does not fall
+back to the local cap alone or to unlimited while the `enterprise` block is present
+(see the not-a-hard-cap caveat below). Settlements,
 charges and releases are mirrored to the authority from a durable journal and
 applied once by request id. The company figures Libra shows are the
 authority's, with their age.
