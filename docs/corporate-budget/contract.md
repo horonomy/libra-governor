@@ -93,7 +93,7 @@ Every request carries:
 |---|---|
 | `contract_version` | `libra.corporate-budget/0.1` |
 | `op` | One of `describe`, `balance`, `reserve`, `settle`, `release`, `charge`, `get` |
-| `installation_id` | Random UUID created once per Libra state dir at first registration |
+| `installation_id` | Random UUID created once per Libra state dir at first registration and bound locally to that directory (see section 8); a copy of the directory is refused, never sent |
 | `pool` | `{account_fingerprint, pool_alias}` from the approved binding |
 | `unit` | `usd_cents` |
 
@@ -245,8 +245,8 @@ a tick pass is small: at most 2 calls, and no new call starts once 3 s have
 elapsed (a call already running finishes; the first call is always allowed). A
 pass that is paused (open circuit, unusable registration) or that only failed
 doubles the wait, up to 15 minutes, and resets on the next pass that makes
-headway; a tick that gets no answer because the daemon is busy does not back
-off. Each pass first sweeps expired local holds, then reports in-doubt
+headway; a tick that gets no answer because the daemon is busy keeps its
+cadence for the first two in a row and backs off from the third. Each pass first sweeps expired local holds, then reports in-doubt
 reserves, rejected ops and the owed backlog. The up-to-8-call budget is for
 daemon start and the explicit `Reconcile` request, which carries no wall-clock
 bound by default and so can hold the accept loop for as long as its calls take.
@@ -256,10 +256,14 @@ enterprise mode off at the next request or reconcile, not at the heartbeat.
 ## 6. Lease and lapse
 
 Libra sends durations (`lease_secs`), never absolute deadlines, and tracks the
-lease locally as `send_time + lease_secs` (conservative) on a **monotonic**
-clock; the authority's `lease_expires_at` is display only. A daemon restart, an
-unreadable persisted instant, or a backward wall-clock step counts the lease as
-**elapsed** (fresh-reserve path).
+lease locally as `send_time + lease_secs` (conservative); the authority's
+`lease_expires_at` is display only. The local lease and the freshness of a
+cached balance are read on **both** the monotonic and the wall clock and the
+larger age counts, because the monotonic clock stops while a laptop sleeps. A
+daemon restart (nothing is persisted) counts the lease as **elapsed**
+(fresh-reserve path). A wall clock that reads earlier than the moment the lease
+was sent counts the lease as elapsed and a cached balance as stale; a smaller
+backward step is not detected.
 
 When `lease_secs` passes with no `settle` or `release`, the authority lapses
 the hold into a **provisional charge at its full amount**. This is
@@ -340,9 +344,24 @@ present. **Deleting the block** is a same-user operator action. When the ledger
 shows enterprise mode was enabled (the P5 `enterprise_charge_scan.enabled`
 state) but the block is absent, doctor reports an Error; rows booked while the
 block is absent are not mirrored (disclosed). **Cloning or restoring a state
-dir** duplicates `installation_id` and makes two hosts share an idempotency
-namespace; the operator rule is to run `corporate-budget` re-registration on the
-copy, which rotates the id. This is disclosed, not defended against.
+dir** would make two hosts share an idempotency namespace, so the id is bound
+locally to its directory (inode and birth time of `corporate-budget/`, never
+sent). A copied, restored or cross-volume-moved directory is refused with
+`config_invalid` / `installation_cloned`: it admits nothing and sends nothing
+under the original id, and the start-up drain, the tick and `Reconcile` pause.
+`rotate-installation-id --abandon-copied-ops` gives the copy a new id and lane
+key and abandons its copied owed operations locally (`abandoned_clone`); they
+belong to the original, which mirrors them. A same-user process can rewrite or
+delete the binding, and block-level copies (disk image, VM clone, filesystem
+send) keep inodes; this is disclosed, not defended against. A copy taken
+before the original was first bound binds itself on its first start, and where
+the filesystem records no birth time only the inode is compared. Abandoned
+operations are never sent, so spend a copy booked on a live hold reaches the
+authority only through the original (its `local_expiry` settle or its own
+settle) and can be under-reported; a restored backup whose original is gone
+loses its owed operations. The connector path
+trust check (executable, runtime files and every directory on their path) runs
+before every spawn and on Check and Admit (`connector_untrusted:<reason>`).
 
 ### Status surfaces
 
@@ -455,7 +474,8 @@ Libra cannot:
   authority's `spent_other` includes it.
 - Protect against a same-user process editing config, the ledger or the
   connector (digests catch connector drift, not a running attacker), deleting
-  the `enterprise` block, or cloning a state dir.
+  the `enterprise` block, or rewriting the installation binding (a plain copy of
+  a state dir is detected; a block-level image or VM clone is not).
 - Verify cryptographically that responses come from the authority.
 - Make an orphan expiry exact: it stays over-counted at the hold amount until
   amended (safe direction). A superseded expiry relies on Libra's own
