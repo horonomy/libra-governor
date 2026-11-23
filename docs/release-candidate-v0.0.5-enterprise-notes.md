@@ -1,15 +1,18 @@
 # Libra Governor v0.0.5: enterprise shared budget (release-notes section, DRAFT)
 
-**Draft for the owner's release review. Not a release GO.** Tagging and
-publishing is a separate founder decision. Paste into
-`docs/release-notes/v0.0.5.md` only after R11 in
-`docs/release-procedure-v0.0.5.md` is met at the final SHA and each sentence is
-re-checked against the evidence in
-[`ACCEPTANCE-ENTERPRISE.md`](acceptance/ACCEPTANCE-ENTERPRISE.md). At the time
-of writing the feature is implemented on the integration branch (`d01e326`),
-the whole workspace passed locally at that head, a nine-scenario journey
-passed against one unchanged binary, and hosted CI has not run
-(`CI_UNAVAILABLE_EXTERNAL`: the org Actions budget is exhausted).
+**Release text for the owner's review. Not a release GO.** Tagging and
+publishing is a separate founder decision. This section is not yet part of
+`docs/release-notes/v0.0.5.md`; move it there only on the founder's decision for
+the final candidate, after each sentence is re-checked against the evidence in
+[`ACCEPTANCE-ENTERPRISE.md`](acceptance/ACCEPTANCE-ENTERPRISE.md). The feature
+is merged to `main` (PRs #341-#349; final code SHA `82b37e1`). The whole
+workspace passed locally at `82b37e1` (3552 tests). **Deviations, stated
+plainly:** hosted CI did not run (R2 NOT RUN, `CI_UNAVAILABLE_EXTERNAL`: GitHub
+Actions stopped org-wide since 2026-11-16, org budget 0), and the PRs were
+merged by an owner-authorized one-window admin merge rather than through the
+owner-merge gate (R1 not met as written). Real-provider rechecks were not run
+on `82b37e1`. The release candidate is the `main` commit that merges the
+docs-only packet; its SHA is the one recorded in the sealed evidence.
 
 ## Enterprise shared budget (preview)
 
@@ -80,13 +83,21 @@ See the [operator guide](corporate-budget/operator-guide.md).
 
 Nothing below may be claimed beyond this list.
 
-- Whole workspace at `d01e326`: fmt, clippy `-D warnings`, compile and tests
-  all exit 0 (183 targets, 3560 passed, 0 failed, 42 ignored; the 20x lock loop
-  is counted separately), local run.
-- Local path, no `enterprise` block: 15 sample wire messages are byte-identical
-  to the base `42537c4`, and one scripted local ledger sequence leaves the same
-  rows in every pre-existing table as on the base (effects compared, not file
-  bytes: the new tables are additive).
+- Whole workspace at `82b37e1` (clean detached checkout, private target
+  directory, 2026-11-23): `cargo fmt --all -- --check` rc 0; `cargo clippy
+  --workspace --all-targets -j 4 -- -D warnings` rc 0; `cargo nextest run
+  --workspace -j 4 --no-fail-fast` rc 0, 3552 run, 3552 passed, 42 skipped, 0
+  failed. Two tests are flagged leaky (`launch_run`
+  `ac4_sigterm_to_the_wrapper_never_reaches_a_decoy_or_an_escapee` and
+  `ac5_a_process_started_outside_the_wrapper_is_never_governed`); they
+  deliberately spawn escapees and are unchanged since v0.0.4. This is a local
+  run, not hosted CI. An earlier measurement at `d01e326` (integration branch,
+  before the merges) was 183 targets, 3560 passed, 42 ignored.
+- Local path, no `enterprise` block: the 15 sample wire messages in
+  `local_wire_goldens` (byte-identical to the base `42537c4`) and the local
+  ledger-effects golden pass in the `82b37e1` run, as do 15 Claude hook/golden
+  tests. The ledger golden compares the effects of one scripted local sequence
+  in every pre-existing table, not file bytes (the new tables are additive).
 - Fault handling: garbage, trailing, oversize and mismatched connector output,
   a crash before apply and a timeout each deny the prompt, leave one in-doubt
   operation and open the circuit. A connector changed after approval is denied
@@ -97,31 +108,42 @@ Nothing below may be claimed beyond this list.
   refused: it admits nothing and sends nothing under the original installation
   id, and its copied owed operations are abandoned on rotation, never sent. A
   late `Stop` after a locally expired hold is mirrored as a second settle that
-  the authority applies as an amend.
-- Sample authority: the example connector and fake budget service pass a
-  50-test suite that covers each conformance obligation of the contract
-  (`corporate-budget/conformance.md`). The operator walkthrough
-  (`corporate-budget/walkthrough.md`) is generated from the recorded journey run.
+  the authority applies as an amend. These are covered by tests in the
+  workspace run above.
+- Codex stays off: the named tests `shared_budget_codex`, `shared_budget_core`,
+  `doctor_codex_golden` and `doctor_codex_enrolled` pass at `82b37e1`, including
+  that without the enrolment marker every Codex settle is `not_configured` and
+  writes zero rows, and that removing the marker returns settlement to inert.
+- Sample authority: the example connector and fake budget service have 51 Python
+  tests (a regex-anchoring fix landed in #343), covering each conformance
+  obligation of the contract (`corporate-budget/conformance.md`). The last
+  recorded passing run of that suite is the 50-test run at `0aa5cb6`; a recorded
+  run of the 51 tests is NOT_VERIFIED here. There is no hosted CI job for these
+  Python tests (HORO-2603, DEFERRED). The operator walkthrough
+  (`corporate-budget/walkthrough.md`) is generated from a recorded journey run.
 - Golden journey, nine scenarios, two daemons and one fictional USD 500
   pool, against a loopback fake authority and one binary (sha256 unchanged):
   concurrent admission, settle and charge once, crash recovery, lease lapse,
   fail-closed faults, block removal and rotation, rollback and re-enable. All
-  scenarios passed and the driver exited 0, on the tree that contains
-  `d01e326` plus the harness. Admit latency on the release Mac (evidence, no
-  threshold; debug build, fake connector over loopback): p50 82.3 ms, p95
-  85.3 ms over 100 admits.
-- Not run: hosted CI and any real authority. Independent review covered the
-  slice heads, a delta review of the final-round commits, a whole-diff review
-  of the integration pull request, three full-area reviews of the ledger
-  operations, the corporate budget command and the enterprise tests, a full
-  read of the connector client, wire decoding, response binding and the
-  daemon's spawn path, and reviews of the fixes those raised. Open, recorded in
-  the pull request and the acceptance matrix: two
-  contract rows (the balance renewal and the doctor alarm for `conflict`) have
-  no end-to-end test, and a list of Low findings. A pre-existing timing test
-  (`write_lock_cross_process`) failed three times in about 45 runs (5.0 s,
-  848 ms and 855 ms against a 500 ms bound; baseline 4 ms; HORO-2594); it is
-  recorded, not changed, and passed 20 of 20 on each of the last three heads.
+  scenarios passed and the driver exited 0, on the integration tree that
+  contains `d01e326` plus the harness. **That run is history and was not
+  repeated on `82b37e1` (NOT_RUN there).** Admit latency (evidence, no
+  threshold; debug build, fake connector over loopback, same earlier run): p50
+  82.3 ms, p95 85.3 ms over 100 admits.
+- Not run: hosted CI (R2), any real authority, and the real-provider rechecks
+  (A73, C7-Claude, C7-Codex) on `82b37e1`, which make billable calls under a
+  zero-spend instruction; the last real-provider evidence is on `15c94e8` and
+  is carried forward only for behavior the diff does not touch. The gateway
+  default-off check on the `82b37e1` binary is **PENDING**. Independent review:
+  each of #341-#349 has an exact-head `OWNER-MERGE-REVIEW` (verdict PASS,
+  blocking 0), in addition to the earlier slice, delta, whole-diff and
+  full-area reviews. Open and recorded: two contract rows (the balance renewal
+  and the doctor alarm for `conflict`) have no end-to-end test, a list of Low
+  findings, and the HORO-2603 Mediums (the #342 expired-hold scan cost; no
+  hosted CI job for the Python tests), both DEFERRED. A pre-existing timing test
+  (`write_lock_cross_process`) failed three times in about 45 runs earlier (5.0
+  s, 848 ms and 855 ms against a 500 ms bound; baseline 4 ms; HORO-2594); it is
+  recorded, not changed, and passed in the `82b37e1` run.
 
 Related: [operator guide](corporate-budget/operator-guide.md),
 [contract](corporate-budget/contract.md),
