@@ -116,25 +116,29 @@ Nothing below may be claimed beyond this list.
   writes zero rows, and that removing the marker returns settlement to inert.
 - Sample authority: the example connector and fake budget service have 51 Python
   tests (a regex-anchoring fix landed in #343), covering each conformance
-  obligation of the contract (`corporate-budget/conformance.md`). The last
-  recorded passing run of that suite is the 50-test run at `0aa5cb6`; a recorded
-  run of the 51 tests is NOT_VERIFIED here. There is no hosted CI job for these
-  Python tests (HORO-2603, DEFERRED). The operator walkthrough
+  obligation of the contract (`corporate-budget/conformance.md`); all 51 pass at
+  `82b37e1` (`python3 -I -m unittest discover -s examples/corporate-budget-connector`,
+  OK). There is no hosted CI job for these Python tests (HORO-2603, DEFERRED). The operator walkthrough
   (`corporate-budget/walkthrough.md`) is generated from a recorded journey run.
 - Golden journey, nine scenarios, two daemons and one fictional USD 500
   pool, against a loopback fake authority and one binary (sha256 unchanged):
   concurrent admission, settle and charge once, crash recovery, lease lapse,
   fail-closed faults, block removal and rotation, rollback and re-enable. All
-  scenarios passed and the driver exited 0, on the integration tree that
-  contains `d01e326` plus the harness. **That run is history and was not
-  repeated on `82b37e1` (NOT_RUN there).** Admit latency (evidence, no
-  threshold; debug build, fake connector over loopback, same earlier run): p50
-  82.3 ms, p95 85.3 ms over 100 admits.
+  scenarios passed and the driver exited 0. Re-run at `82b37e1` (clean tree
+  `ab4c0d52998519423c15c6c4ac6c91dc941789c0`), one debug binary (sha256
+  `12ba5caf7c80381cb1eb40ab0c06c7e6218d79b031fdc9dc1c1feb750f41f27b`, unchanged
+  before, after and in every scenario). The earlier run on the integration tree
+  at `d01e326` plus the harness is history. Admit latency at `82b37e1`
+  (evidence, no threshold; debug build, python fake authority over loopback):
+  p50 86.5 ms, p95 96.3 ms, max 117.3 ms, mean 84.9 ms over 100 admits.
 - Not run: hosted CI (R2), any real authority, and the real-provider rechecks
   (A73, C7-Claude, C7-Codex) on `82b37e1`, which make billable calls under a
   zero-spend instruction; the last real-provider evidence is on `15c94e8` and
-  is carried forward only for behavior the diff does not touch. The gateway
-  default-off check on the `82b37e1` binary is **PENDING**. Independent review:
+  is carried forward only for behavior the diff does not touch. The gateway is
+  off by default on the `82b37e1` release binary (sha256
+  `ef5cff518d4b038afd320e931a32659e505ba22e4da184ce039da9d153e223b7`): no
+  `config.json`, no listener on port 18941, `gateway status` not running.
+  Independent review:
   each of #341-#349 has an exact-head `OWNER-MERGE-REVIEW` (verdict PASS,
   blocking 0), in addition to the earlier slice, delta, whole-diff and
   full-area reviews. Open and recorded: two contract rows (the balance renewal
