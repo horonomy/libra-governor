@@ -115,6 +115,10 @@ const MIGRATIONS: &[Migration] = &[
         version: 24,
         sql: include_str!("../migrations/0024_shared_hold_prompts.sql"),
     },
+    Migration {
+        version: 25,
+        sql: include_str!("../migrations/0025_enterprise_budget_ops.sql"),
+    },
 ];
 
 /// The highest migration version this build of the crate knows about
@@ -469,10 +473,93 @@ mod tests {
                 r.get(0)
             })
             .unwrap();
-        assert_eq!(version, 24);
-        assert_eq!(latest_known_version(), 24);
+        assert_eq!(version, latest_known_version());
         // Re-applying is a no-op.
         apply_all(&mut conn).unwrap();
+    }
+
+    #[test]
+    fn migration_25_adds_the_enterprise_journal_and_leaves_existing_data_unchanged() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        apply_known_through(&mut conn, 24);
+        conn.execute(
+            "INSERT INTO quota_pools (pool_id, unit_json, capacity, schema_version, created_at, updated_at)
+             VALUES ('metered:acme/usd', '\"usd_cents\"', 5000, 'v1', '2026-10-24T00:00:00Z', '2026-10-24T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO shared_pool_reservations (
+                id, pool_id, principal_id, session_id, amount, state, settled_amount,
+                usage_known, idempotency_key, created_at, expires_at, settled_at,
+                released_at, schema_version
+             ) VALUES ('a', 'metered:acme/usd', 'acme', 'sess-1', 900, 'settled', 700, 1, 'k',
+                       '2026-10-24T00:00:00Z', '2026-10-24T01:00:00Z', NULL, NULL, 'v1')",
+            [],
+        )
+        .unwrap();
+        let before_pools = table_snapshot(
+            &conn,
+            "quota_pools",
+            &["pool_id", "unit_json", "capacity", "created_at"],
+        );
+        let before_rows = table_snapshot(
+            &conn,
+            "shared_pool_reservations",
+            &["id", "pool_id", "amount", "state", "settled_amount"],
+        );
+        let before_schema: Vec<_> = schema_snapshot(&conn);
+
+        apply_all(&mut conn).unwrap();
+
+        assert_eq!(
+            table_snapshot(
+                &conn,
+                "quota_pools",
+                &["pool_id", "unit_json", "capacity", "created_at"]
+            ),
+            before_pools
+        );
+        assert_eq!(
+            table_snapshot(
+                &conn,
+                "shared_pool_reservations",
+                &["id", "pool_id", "amount", "state", "settled_amount"]
+            ),
+            before_rows
+        );
+        // Forward-only and additive: every earlier schema object is untouched.
+        let after_schema = schema_snapshot(&conn);
+        for object in &before_schema {
+            assert!(after_schema.contains(object), "changed: {object:?}");
+        }
+        for table in [
+            "enterprise_budget_ops",
+            "enterprise_charge_scan",
+            "enterprise_charge_baseline",
+        ] {
+            let rows: i64 = conn
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(rows, 0, "{table} starts empty");
+        }
+        assert_eq!(applied_versions(&conn).last(), Some(&25));
+        assert_eq!(latest_known_version(), 25);
+        apply_all(&mut conn).unwrap();
+
+        // The CHECK constraints reject unknown ops and states.
+        let bad = |op: &str, state: &str| {
+            conn.execute(
+                "INSERT INTO enterprise_budget_ops
+                   (request_id, installation_id, op, amount, state, created_at, updated_at)
+                 VALUES (?1, 'i', ?2, 1, ?3, 't', 't')",
+                rusqlite::params![format!("{op}-{state}"), op, state],
+            )
+        };
+        assert!(bad("reserve", "pending").is_ok());
+        assert!(bad("refund", "pending").is_err());
+        assert!(bad("reserve", "lost").is_err());
     }
 
     #[test]
