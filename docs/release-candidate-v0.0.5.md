@@ -1,10 +1,13 @@
 # v0.0.5 release-candidate packet (Libra Governor)
 
-Status: **not a release decision.** Nothing is tagged, published or
-deployed. `READY_FOR_RELEASE=false`, `RELEASE_APPROVED=false`,
-`RELEASED=false`. No v0.0.5 tag, GitHub Release or production activation
-occurs without a **separate, SHA-specific founder GO**; that GO names the
-exact commit, and any later merge invalidates it.
+Status (updated 2026-11-23, after publication): **v0.0.5 is published** as a
+GitHub Pre-release, tag `v0.0.5` at `8353989a739ffdef20c4d233d42d42b9d58e2a37`,
+on the founder's SHA-specific GO. The tag and assets are final. The text below
+is the pre-publication packet and is kept as history; where it says nothing is
+tagged or released, the Release and the notes in `release-notes/v0.0.5.md` are
+authoritative. The artifact was built locally (hosted CI and the release
+workflow could not run), has no provenance attestation, and hosted CI and the
+real-provider rechecks are NOT_RUN.
 
 Baseline: the immutable `v0.0.4` tag (`313d26a`, Cooperative Preview). Tracking
 epic: HORO-2325. **Final code SHA: `82b37e1`**
@@ -211,11 +214,11 @@ Two release criteria are **not met as written** and are stated as deviations:
 | Independent product QA, provider-free, history at `f9746b7`..`95e090d`, not re-run on `82b37e1` (dynamic, executors who did not write the candidate, tests or preflight) | **DONE against the pinned binaries, with three executors**: QA-1 (operator journey, docs-versus-behaviour, privacy sweep, migration over v0.0.4-written hooks, hand-quoted and wrapped commands): re-run at `f9746b7` gave 38 PASS (36 plus E16b and E21c, newly runnable), 2 FAIL, 4 NOT RUN, plus 5 added cases all PASS; both FAILs were documentation wording (Codex hooks without the marker, and `doctor --verify-trust` visible in `--help`), since corrected in #292; no Critical or High defect, and the remaining findings are Low and not fixed in this candidate (for example a no-op reinstall still writes a backup file, a broken-pipe panic on `install | head`, a protocol-skew hook message says "daemon unreachable"), tracked in HORO-2349; QA-2 (adversarial hooks and rollouts, lane isolation, multi-session restart, 238-cent arithmetic): found D-1, fixed in #291 and re-verified (10 negative-counter cases book the flat hold; no regressions); re-run result 6 PASS, 1 FAIL, 1 NOT RUN: the FAIL is D-2 (Low, unchanged: Codex Stop writes the execution receipt block to stderr, documented), and orphan recovery after the 3600 s hold TTL was not run (no clock injection); QA-3 (Claude differential against the published v0.0.4 binary): 13 rows plus the Codex negative-counter cases, zero unexpected differences (QA-3 rated the missing settlement ceiling High; it is identical on v0.0.4, disclosed and tracked in HORO-2350). Results: `qa/results/QA1-QA3`, matrix `qa/ACCEPTANCE-TO-EVIDENCE-MATRIX.md`, pins in the matrix. Developer tests and static reviews are separate columns there and never stand in for these runs |
 | Independent product QA, real host (Codex and Claude Code), history at `95e090d`, **not re-run on `82b37e1`** (carried forward, NOT_RUN there) | **Codex: run, partial.** On codex-cli 0.163.0 in an isolated QA home with the final artifact (code `95e090d`): hooks trusted and verified (3 of 3); an enrolled turn is admitted, executes and is settled from measured rollout usage; Codex honours the block decision at admission; a resumed session keeps its ids and each turn is booked once; untrusted hooks are skipped silently with the ledger unchanged; the final artifact was smoke-run. Claude Code (C6): one real turn each with the final artifact and with the published v0.0.4 binary, same prompt and model, hooks installed into an isolated settings file: identical hook set (six hooks and the statusline), identical Stop and SessionEnd settlement shape, held 0 after the turn; the booked cents differed (6 against 4) only because of the model's prompt-cache split, and both match the pinned pricing table with round-up. Not verified: interrupt, compact and fork id stability; Codex subagents (documented gap); Claude Code statusline rendering, subagents and `/compact` on a real host; agreement of Libra cents with a provider bill or published prices (stand-in rates were used). Evidence is in the release-evidence directory (`qa/results/REALHOST-C-codex.md`) |
 | Protocol v25 compatibility statement | Daemon and CLI must come from the same release; a v24 daemon rejects a request carrying `provider`, and a pre-C3 v25 daemon rejects `SettleTurn` (an enrolled install is then ungated until the daemon restarts; `doctor` probes this) |
-| Jira Fix Version and Goal for v0.0.5 | Fix Version (HORO id 10356) and Goal (CBLPCRLM-72, linked to epic HORO-2325) were created 2026-11-16 and read back (R8 per `docs/release-procedure-v0.0.5.md`); the Fix Version stays unreleased until the founder's SHA-specific GO. Per-child dispositions at `82b37e1` are not re-read in this pass (NOT_VERIFIED) |
+| Jira Fix Version and Goal for v0.0.5 | Fix Version (HORO id 10356) and Goal (CBLPCRLM-72, linked to epic HORO-2325) were created 2026-11-16 and read back (R8 per `docs/release-procedure-v0.0.5.md`); the Fix Version was unreleased until the founder's SHA-specific GO (given and published 2026-11-23; the released flag is handled after publication, see the Jira record). Per-child dispositions at `82b37e1` are not re-read in this pass (NOT_VERIFIED) |
 | Open dependency PRs (#187 to #195, #260 to #262) | None required for v0.0.5 (`DEPENDENCY-DISPOSITION.md`); #192 to #195 change the release workflow actions and are deliberately not in this release |
 | Golden journey at `82b37e1` | **PASS**: nine scenarios S1 to S9 all PASS, driver exit 0, one debug binary sha256 `12ba5caf7c80381cb1eb40ab0c06c7e6218d79b031fdc9dc1c1feb750f41f27b` before, after and in every scenario (`final-82b37e1/journey.out`, `journey.results.json`). Admit latency evidence from that run (no threshold; debug build, python fake authority over loopback): p50 86.5 ms, p95 96.3 ms, max 117.3 ms, mean 84.9 ms over 100 admits |
 | Sample connector Python suite at `82b37e1` | **PASS**: `python3 -I -m unittest discover -s examples/corporate-budget-connector` ran 51 tests, OK (`final-82b37e1/sample-python-tests.out`) |
-| Founder SHA-specific GO | NOT GIVEN |
+| Founder SHA-specific GO | GIVEN 2026-11-23 for `8353989a739ffdef20c4d233d42d42b9d58e2a37`; published as tag `v0.0.5` |
 
 ### Open decisions
 
@@ -226,41 +229,20 @@ Two release criteria are **not met as written** and are stated as deviations:
    Additional open items: the R1 and R2 deviations above, the NOT_RUN provider rechecks, and HORO-2603.
 3. **Pre-existing behaviour (HORO-2350), disclosed, not changed:** a Claude
    `SessionEnd` without a `Stop` left its hold until it expired (Medium, fail-safe; fixed by HORO-2440, see the known-limitations table). The per-charge ceiling on measured settlement was fixed in #295.
-4. **Founder SHA-specific GO.** Not given; tagging, publication and deployment stay gated.
+4. **Founder SHA-specific GO.** Given 2026-11-23 for `8353989`; the pre-release was published (tag and assets final).
 
 ## Release notes
 
-Two files hold the release text. The pre-enterprise body is
-[`release-notes/v0.0.5.md`](release-notes/v0.0.5.md) (frozen earlier; the release
-workflow publishes `docs/release-notes/<tag>.md` as the first Release body and
-fails closed) with its working copy
-[`release-candidate-v0.0.5-notes.md`](release-candidate-v0.0.5-notes.md). The
-enterprise section (R11(g)) is
-[`release-candidate-v0.0.5-enterprise-notes.md`](release-candidate-v0.0.5-enterprise-notes.md);
-**it is not yet part of `docs/release-notes/v0.0.5.md`**, and moving it there is
-a separate step that waits for the founder's decision on the final SHA. There is
-no CHANGELOG file in this repository.
-
-What the release workflow requires of that file (`.github/workflows/release.yml`,
-job `create-release`, step "require the approved release-notes body"): it must exist,
-be non-empty and under 100000 bytes, and contain each of nine literal, case-sensitive
-markers (`grep -qF`): `not a hard spending cap`, `Admission-bounded (cooperative)`,
-`In-turn overshoot`, `Codex is not gated`, `never your provider bill`,
-`Accounting boundary`, `Fail-open behaviour`, `over-accounted by approximately 5x`,
-`NOT a security boundary`. The draft is built from the approved v0.0.4 wording; the
-only disclosure rewritten is the Codex one (now "Codex is not gated by default", with the
-opt-in explained), and disclosure 5 now names opted-in Codex turns. All nine markers were
-checked present in the draft with the same `grep -qF` test the workflow uses.
-
-Fields that cannot exist before the final freeze: the candidate SHA (recorded in the sealed evidence) and
-the artifact checksum (both recorded in the Release at publication; the checksum is
-produced by the release workflow when the tag is built, and bit-for-bit reproducibility
-is not claimed), and the independent product QA result line (`QA_RESULT_AT_FREEZE`).
-
-Freeze procedure (after the founder names a SHA): `git mv`/copy the draft to
-`docs/release-notes/v0.0.5.md`, replace `QA_RESULT_AT_FREEZE` with the recorded QA
-verdict, re-run the nine-marker check, and confirm `scripts/check-release-tag.sh v0.0.5`
-passes against the workspace version. Do not tag until the founder GO.
+The release text is [`release-notes/v0.0.5.md`](release-notes/v0.0.5.md). It is
+the body published with the `v0.0.5` Release: version, publication base, full
+SHA, artifact checksums, the verification status (hosted CI NOT_RUN, real-provider
+rechecks NOT_RUN, no attestation) and the enterprise section (R11(g)), with the
+nine workflow markers checked present. An earlier revision of that file
+predated the enterprise work and wrongly said hosted CI passed; it was replaced
+after publication. [`release-candidate-v0.0.5-notes.md`](release-candidate-v0.0.5-notes.md)
+and [`release-candidate-v0.0.5-enterprise-notes.md`](release-candidate-v0.0.5-enterprise-notes.md)
+are the working drafts it was built from. There is no CHANGELOG file in this
+repository.
 
 ## Rollback
 

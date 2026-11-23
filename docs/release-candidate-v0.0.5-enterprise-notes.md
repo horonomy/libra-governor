@@ -1,9 +1,9 @@
 # Libra Governor v0.0.5: enterprise shared budget (release-notes section, DRAFT)
 
-**Release text for the owner's review. Not a release GO.** Tagging and
-publishing is a separate founder decision. This section is not yet part of
-`docs/release-notes/v0.0.5.md`; move it there only on the founder's decision for
-the final candidate, after each sentence is re-checked against the evidence in
+**Working draft, now published.** This section was moved into
+`docs/release-notes/v0.0.5.md` and published with the `v0.0.5` Release (tag at
+`8353989`) after the founder's GO; that file is authoritative. Each sentence was
+re-checked against the evidence in
 [`ACCEPTANCE-ENTERPRISE.md`](acceptance/ACCEPTANCE-ENTERPRISE.md). The feature
 is merged to `main` (PRs #341-#349; final code SHA `82b37e1`). The whole
 workspace passed locally at `82b37e1` (3552 tests). **Deviations, stated
