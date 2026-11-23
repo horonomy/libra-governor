@@ -1,10 +1,13 @@
 # v0.0.5 release-candidate packet (Libra Governor)
 
-Status: **not a release decision.** Nothing is tagged, published or
-deployed. `READY_FOR_RELEASE=false`, `RELEASE_APPROVED=false`,
-`RELEASED=false`. No v0.0.5 tag, GitHub Release or production activation
-occurs without a **separate, SHA-specific founder GO**; that GO names the
-exact commit, and any later merge invalidates it.
+Status (updated 2026-11-23, after publication): **v0.0.5 is published** as a
+GitHub Pre-release, tag `v0.0.5` at `8353989a739ffdef20c4d233d42d42b9d58e2a37`,
+on the founder's SHA-specific GO. The tag and assets are final. The text below
+is the pre-publication packet and is kept as history; where it says nothing is
+tagged or released, the Release and the notes in `release-notes/v0.0.5.md` are
+authoritative. The artifact was built locally (hosted CI and the release
+workflow could not run), has no provenance attestation, and hosted CI and the
+real-provider rechecks are NOT_RUN.
 
 Baseline: the immutable `v0.0.4` tag (`313d26a`, Cooperative Preview). Tracking
 epic: HORO-2325. **Final code SHA: `82b37e1`**
@@ -230,37 +233,16 @@ Two release criteria are **not met as written** and are stated as deviations:
 
 ## Release notes
 
-Two files hold the release text. The pre-enterprise body is
-[`release-notes/v0.0.5.md`](release-notes/v0.0.5.md) (frozen earlier; the release
-workflow publishes `docs/release-notes/<tag>.md` as the first Release body and
-fails closed) with its working copy
-[`release-candidate-v0.0.5-notes.md`](release-candidate-v0.0.5-notes.md). The
-enterprise section (R11(g)) is
-[`release-candidate-v0.0.5-enterprise-notes.md`](release-candidate-v0.0.5-enterprise-notes.md);
-**it is not yet part of `docs/release-notes/v0.0.5.md`**, and moving it there is
-a separate step that waits for the founder's decision on the final SHA. There is
-no CHANGELOG file in this repository.
-
-What the release workflow requires of that file (`.github/workflows/release.yml`,
-job `create-release`, step "require the approved release-notes body"): it must exist,
-be non-empty and under 100000 bytes, and contain each of nine literal, case-sensitive
-markers (`grep -qF`): `not a hard spending cap`, `Admission-bounded (cooperative)`,
-`In-turn overshoot`, `Codex is not gated`, `never your provider bill`,
-`Accounting boundary`, `Fail-open behaviour`, `over-accounted by approximately 5x`,
-`NOT a security boundary`. The draft is built from the approved v0.0.4 wording; the
-only disclosure rewritten is the Codex one (now "Codex is not gated by default", with the
-opt-in explained), and disclosure 5 now names opted-in Codex turns. All nine markers were
-checked present in the draft with the same `grep -qF` test the workflow uses.
-
-Fields that cannot exist before the final freeze: the candidate SHA (recorded in the sealed evidence) and
-the artifact checksum (both recorded in the Release at publication; the checksum is
-produced by the release workflow when the tag is built, and bit-for-bit reproducibility
-is not claimed), and the independent product QA result line (`QA_RESULT_AT_FREEZE`).
-
-Freeze procedure (after the founder names a SHA): `git mv`/copy the draft to
-`docs/release-notes/v0.0.5.md`, replace `QA_RESULT_AT_FREEZE` with the recorded QA
-verdict, re-run the nine-marker check, and confirm `scripts/check-release-tag.sh v0.0.5`
-passes against the workspace version. Do not tag until the founder GO.
+The release text is [`release-notes/v0.0.5.md`](release-notes/v0.0.5.md). It is
+the body published with the `v0.0.5` Release: version, publication base, full
+SHA, artifact checksums, the verification status (hosted CI NOT_RUN, real-provider
+rechecks NOT_RUN, no attestation) and the enterprise section (R11(g)), with the
+nine workflow markers checked present. An earlier revision of that file
+predated the enterprise work and wrongly said hosted CI passed; it was replaced
+after publication. [`release-candidate-v0.0.5-notes.md`](release-candidate-v0.0.5-notes.md)
+and [`release-candidate-v0.0.5-enterprise-notes.md`](release-candidate-v0.0.5-enterprise-notes.md)
+are the working drafts it was built from. There is no CHANGELOG file in this
+repository.
 
 ## Rollback
 
