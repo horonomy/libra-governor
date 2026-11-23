@@ -12,6 +12,7 @@ members = [
     "crates/evidence-adapter",
     "crates/quota-source",
     "crates/oneshot-runner",
+    "crates/corporate-budget",
     "crates/quota-observation",
     "crates/two-principal-harness",
     "crates/pacing-gate",

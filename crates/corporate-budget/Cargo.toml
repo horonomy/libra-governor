@@ -1,0 +1,22 @@
+[package]
+name = "corporate-budget"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Libra Governor: wire types, registration, approval identity and response binding checks for the libra.corporate-budget/0.1 enterprise budget authority contract (HORO-2570). Separate from quota observation; never an observation source."
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+time.workspace = true
+thiserror.workspace = true
+oneshot-runner = { path = "../oneshot-runner" }
+
+[dev-dependencies]
+tempfile.workspace = true
+jsonschema.workspace = true
+# Test-only: proves a quota-observation registration is rejected by this
+# loader and the reverse. Production code never references it.
+libra-governor-quota-observation = { path = "../quota-observation" }
