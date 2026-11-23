@@ -130,6 +130,7 @@ mod codex_app_server_client;
 mod codex_hook;
 mod codex_hooks_file;
 mod codex_verify_trust_cmd;
+mod corporate_budget_cmd;
 mod daemon_cmd;
 mod doctor_cmd;
 mod dogfood_evidence_cmd;
@@ -210,6 +211,7 @@ Usage:
   libra-governor shared-budget status [--json]
   libra-governor shared-budget prune --keep-months <n> --time-zone <IANA> [--apply]
   libra-governor shared-budget export --period <YYYY-MM> [--out <file>] [--time-zone <IANA>] [--raw-ids] [--overwrite]
+  libra-governor corporate-budget <register|approve|list|show|enable|disable|test|rotate-installation-id> (see `corporate-budget --help`)
 
 Global options:
   -h, --help     Print this help and exit
@@ -297,6 +299,7 @@ fn main() {
         ["launch", "status"] => std::process::exit(launch_cmd::status()),
         ["metered-pool", ..] => std::process::exit(metered_pool_cmd::run(&args[1..])),
         ["shared-budget", ..] => std::process::exit(shared_budget_cmd::run(&args[1..])),
+        ["corporate-budget", ..] => std::process::exit(corporate_budget_cmd::run(&args[1..])),
         ["economics", "explain", sel, value]
             if matches!(
                 *sel,
@@ -318,8 +321,9 @@ fn main() {
         // (`tests/write_lock_cross_process.rs`). Not part of the public
         // CLI surface — deliberately absent from USAGE/--help. Acquires
         // the real cross-process lock on `<config-path>`'s sidecar via
-        // `write_lock::acquire`, prints exactly one line ("LOCKED" on
-        // success, "LOCK_FAILED: <message>" on failure) and flushes
+        // `write_lock::acquire`, prints exactly one stdout line ("LOCKED" on
+        // success, "LOCK_FAILED: <message>" on failure; one diagnostic
+        // `LOCK_WAIT_US=<n>` line goes to stderr) and flushes
         // stdout immediately so a parent test process can synchronize on
         // it without sleeping, then holds the lock for `<hold-ms>`
         // milliseconds (releasing it on exit, or immediately on

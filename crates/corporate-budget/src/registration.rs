@@ -6,7 +6,9 @@
 //! `deny_unknown_fields` make this loader reject a quota-observation
 //! registration, and the reverse.
 
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Read;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -21,6 +23,9 @@ const MAX_PATH_CHARS: usize = 4_096;
 const MAX_ARGS: usize = 32;
 const MAX_RUNTIME_FILES: usize = 64;
 const MAX_TEXT_CHARS: usize = 256;
+/// A real registration is well under 8 KiB; the cap keeps a hostile or
+/// corrupt file from being slurped into memory on every call.
+pub const MAX_REGISTRATION_BYTES: u64 = 64 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Capability {
@@ -160,6 +165,8 @@ pub enum RegistrationError {
     FileRead(PathBuf, String),
     #[error("failed to parse registration file {0:?}: {1}")]
     Parse(PathBuf, String),
+    #[error("registration file {0:?} exceeds the 65536-byte cap")]
+    FileTooLarge(PathBuf),
 }
 
 fn is_hex64(value: &str) -> bool {
@@ -308,13 +315,39 @@ pub fn load_registrations(directory: &Path) -> Result<Vec<Registration>, Registr
 
     let mut loaded = Vec::with_capacity(paths.len());
     for path in paths {
-        let raw = fs::read_to_string(&path)
-            .map_err(|e| RegistrationError::FileRead(path.clone(), e.to_string()))?;
-        let registration: Registration = serde_json::from_str(&raw)
-            .map_err(|e| RegistrationError::Parse(path.clone(), e.to_string()))?;
-        registration.validate()?;
-        loaded.push(registration);
+        loaded.push(load_registration_file(&path)?);
     }
     check_uniqueness(&loaded)?;
     Ok(loaded)
+}
+
+/// Reads, parses and validates one registration file, refusing more than
+/// [`MAX_REGISTRATION_BYTES`].
+pub fn load_registration_file(path: &Path) -> Result<Registration, RegistrationError> {
+    let read_error =
+        |e: std::io::Error| RegistrationError::FileRead(path.to_owned(), e.to_string());
+    // NOFOLLOW: a symlink in place of the file is refused, and NONBLOCK keeps
+    // a FIFO from hanging the open; only a regular file is read.
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .map_err(read_error)?;
+    if !file.metadata().map_err(read_error)?.is_file() {
+        return Err(RegistrationError::FileRead(
+            path.to_owned(),
+            "not a regular file".to_owned(),
+        ));
+    }
+    let mut raw = Vec::new();
+    file.take(MAX_REGISTRATION_BYTES + 1)
+        .read_to_end(&mut raw)
+        .map_err(read_error)?;
+    if raw.len() as u64 > MAX_REGISTRATION_BYTES {
+        return Err(RegistrationError::FileTooLarge(path.to_owned()));
+    }
+    let registration: Registration = serde_json::from_slice(&raw)
+        .map_err(|e| RegistrationError::Parse(path.to_owned(), e.to_string()))?;
+    registration.validate()?;
+    Ok(registration)
 }

@@ -237,6 +237,22 @@ one `balance` for a new-turn renewal with a stale cache). A reconciler pass
 after a request makes at most one call; larger drains (up to 8 ops) run only on
 heartbeat, the explicit `Reconcile` request and daemon start.
 
+The heartbeat is a daemon tick, not request traffic: every 60 s (plus up to
+12.5% jitter) while an `enterprise` block is in force, it asks the accept loop
+for one `Reconcile`, so a connector spawn is serialised with `Admit` and never
+overlaps it. The accept loop is serial and a hook client gives up after 5 s, so
+a tick pass is small: at most 2 calls, and no new call starts once 3 s have
+elapsed (a call already running finishes; the first call is always allowed). A
+pass that is paused (open circuit, unusable registration) or that only failed
+doubles the wait, up to 15 minutes, and resets on the next pass that makes
+headway; a tick that gets no answer because the daemon is busy does not back
+off. Each pass first sweeps expired local holds, then reports in-doubt
+reserves, rejected ops and the owed backlog. The up-to-8-call budget is for
+daemon start and the explicit `Reconcile` request, which carries no wall-clock
+bound by default and so can hold the accept loop for as long as its calls take.
+Without the block no tick pass runs; removing the block live switches
+enterprise mode off at the next request or reconcile, not at the heartbeat.
+
 ## 6. Lease and lapse
 
 Libra sends durations (`lease_secs`), never absolute deadlines, and tracks the
@@ -327,6 +343,29 @@ block is absent are not mirrored (disclosed). **Cloning or restoring a state
 dir** duplicates `installation_id` and makes two hosts share an idempotency
 namespace; the operator rule is to run `corporate-budget` re-registration on the
 copy, which rotates the id. This is disclosed, not defended against.
+
+### Status surfaces
+
+`shared-budget status --json` gains an `enterprise` object only under the
+block (absent otherwise; every existing field is unchanged): `guarantee`
+(`admission-bounded-cooperative-authority-reserved`), `registration_id`,
+`connector_state` (`ready`; `unusable` with a cause code; or `busy` when an
+admission or reconcile held the runtime and the status read did not wait),
+`installation_id`,
+`breaker_open`, `consecutive_failures`, `freshness` (`fresh`, `stale`,
+`unavailable`: no balance cached since the daemon started, or, when `busy`, not
+read on this call), `max_staleness_secs`, `balance` (the authority's figures, its
+sanitized `window_id` and `as_of`, and `age_secs`), `unresolved_reserves`,
+`mirror_backlog` with the oldest age of its journalled items and a count of
+items not yet journalled (age unknown, never reported as young), `rejected_ops`
+with `rejected_by_code` and `unsynced_conflict` (rejected `conflict` ops),
+`in_doubt_by_code`, `lease_lapsed_holds` (live acked holds whose local lease has
+elapsed; a daemon restart counts every lease as elapsed), `orphan_expiries`, and
+`not_covered` (the section 10 limits). It is read from the ledger and daemon
+memory and never calls the connector. `doctor` adds registration, identity-file
+mode, connector-digest (measured from disk, connector not run), breaker,
+balance-age, backlog, rejected-op and orphan-expiry checks; a check that could
+not run is a warning that says so, never a pass.
 
 ## 9. Coordination rules
 

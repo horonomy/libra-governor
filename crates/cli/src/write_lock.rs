@@ -12,7 +12,12 @@ pub mod test_hold_cmd {
     pub fn run(config_path: &str, hold_ms: &str) {
         let path = std::path::PathBuf::from(config_path);
         let hold_ms: u64 = hold_ms.parse().unwrap_or(0);
-        match super::acquire(&path) {
+        let started = std::time::Instant::now();
+        let acquired = super::acquire(&path);
+        // Diagnostic only, on stderr so the stdout protocol the tests assert is
+        // unchanged: the time spent inside `acquire`, apart from process start.
+        eprintln!("LOCK_WAIT_US={}", started.elapsed().as_micros());
+        match acquired {
             Ok(guard) => {
                 println!("LOCKED");
                 std::io::stdout().flush().ok();

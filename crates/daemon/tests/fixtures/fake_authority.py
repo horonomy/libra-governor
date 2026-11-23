@@ -11,12 +11,19 @@ Control file (optional) `{"mode": ...}`:
   apply_then_crash    reserve is applied, then exit 1 without a frame
   crash_before_apply  reserve exits 1 before applying anything
   wrong_pool          every envelope names another pool
-Also `{"lapse": true}`: `get` reports a granted hold as `lapsed`.
+  garbage             stdout is not JSON, exit 0
+  trailing            a valid frame followed by more output, exit 0
+  oversize            a valid frame larger than the 64 KiB response cap
+  echo_mismatch       the frame echoes a different request id
+  (a slow answer is `delay_ms` above the client deadline)
+Also `{"lapse": true}`: `get` reports a granted hold as `lapsed`, and
+`{"delay_ms": N}`: every op sleeps N ms before it is handled.
 """
 import fcntl
 import json
 import os
 import sys
+import time
 
 STATE, CONTROL = sys.argv[1], sys.argv[2]
 VERSION = "libra.corporate-budget/0.1"
@@ -86,7 +93,17 @@ def reply(state, mode, op, request_id, result):
     }
     if request_id is not None:
         frame["request_id"] = request_id
-    sys.stdout.write(json.dumps(frame))
+    if mode == "echo_mismatch" and request_id is not None:
+        frame["request_id"] = "not-" + request_id
+    if mode == "garbage":
+        sys.stdout.write("this is not a frame")
+        return
+    if mode == "oversize":
+        frame["pad"] = "x" * (80 * 1024)
+    text = json.dumps(frame)
+    if mode == "trailing":
+        text += '{"second":"frame"}'
+    sys.stdout.write(text)
 
 
 def error(code, retry="later"):
@@ -102,10 +119,17 @@ def error(code, retry="later"):
 
 
 def handle(request, state, mode, control):
+    if control.get("delay_ms"):
+        time.sleep(control["delay_ms"] / 1000.0)
     op = request["op"]
     rid = request.get("request_id")
     state["calls"][op] = state["calls"].get(op, 0) + 1
     state["log"].append([op, rid])
+    if mode.startswith("error:"):
+        # error:<code>:<retry>, e.g. error:conflict:never (contract section 5).
+        _, code, retry = mode.split(":")
+        save(state)
+        return error(code, retry)
     if mode == "unavailable":
         save(state)
         return error("unavailable")
@@ -118,6 +142,35 @@ def handle(request, state, mode, control):
             save(state)
             sys.exit(1)
         amount = int(request["amount"])
+        if mode.startswith("deny:"):
+            # deny:<code>: a denial the authority answers, nothing held.
+            save(state)
+            return reply(
+                state, mode, op, rid, {"decision": "denied", "code": mode.split(":", 1)[1]}
+            )
+        if mode == "partial_grant":
+            # Applies a hold smaller than asked and says so: Libra must not trust it.
+            state["version"] += 1
+            holds[rid] = {
+                "state": "granted",
+                "amount": amount - 1,
+                "n": state["version"],
+                "seq": 0,
+                "final": 0,
+            }
+            save(state)
+            return reply(
+                state,
+                mode,
+                op,
+                rid,
+                {
+                    "decision": "granted",
+                    "hold_ref": "hold-" + str(state["version"]),
+                    "amount": str(amount - 1),
+                    "lease_expires_at": "2026-11-16T14:00:00Z",
+                },
+            )
         if rid in state["fenced"]:
             result = {"decision": "denied", "code": "request_fenced"}
         elif rid in holds:
@@ -165,6 +218,15 @@ def handle(request, state, mode, control):
             return error("invalid", "never")
         actual = int(request["actual"])
         seq = int(request["seq"])
+        # What the daemon actually sent, so a test can hold it to the contract.
+        hold.setdefault("settles", []).append(
+            {
+                "seq": seq,
+                "actual": actual,
+                "basis": request.get("basis"),
+                "usage_known": request.get("usage_known"),
+            }
+        )
         if hold["state"] == "released":
             result = {"state": "already_final", "final": "0", "version": str(state["version"])}
         elif hold["state"] == "granted":

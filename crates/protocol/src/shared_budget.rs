@@ -11,6 +11,8 @@
 //!
 //! The generic `MeteredPool` request refuses the `local-budget` owner;
 //! only [`SharedBudgetRequest`] may mutate that pool.
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use libra_governor_domain::{ChargeSource, ExecutorKind, SharedPoolReservationId};
@@ -24,6 +26,10 @@ pub const SHARED_BUDGET_GUARANTEE: &str = "admission-bounded-cooperative";
 /// and it is not a provider-bill guarantee. Never say "hard cap" without both
 /// qualifiers "modelled worst case" and "gateway-routed".
 pub const SHARED_BUDGET_GUARANTEE_GATEWAY: &str = "gateway-reserved-modelled-worst-case";
+/// What kind of limit an enterprise budget authority gives (ADR-0027). Not a
+/// hard cap: in-turn overshoot and spend that bypasses Libra are not stopped.
+pub const SHARED_BUDGET_GUARANTEE_ENTERPRISE: &str =
+    "admission-bounded-cooperative-authority-reserved";
 /// The `enforcement` a [`SharedBudgetStatus`] reports when the hooks book spend.
 pub const SHARED_BUDGET_ENFORCEMENT_HOOKS: &str = "hooks";
 /// The `enforcement` a [`SharedBudgetStatus`] reports when the gateway books
@@ -155,6 +161,50 @@ pub enum SharedBudgetRequest {
     },
     /// Read-only budget posture.
     Status {},
+    /// One bounded enterprise reconciler pass (contract section 5): the
+    /// answer is [`SharedBudgetOutcome::Reconciled`], or `NotConfigured`
+    /// when no `enterprise` block is in force. With no limits given the pass
+    /// may make up to 8 connector calls with no wall-clock bound, so it can
+    /// hold the daemon's serial accept loop for as long as they take; the
+    /// periodic tick passes small limits. The daemon clamps `max_calls` to
+    /// 1..=8 and `wall_ms` to 30 s.
+    Reconcile {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_calls: Option<u32>,
+        /// Stop starting new calls after this long; a call already running
+        /// finishes, and the first call is always allowed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        wall_ms: Option<u64>,
+    },
+}
+
+/// What one enterprise reconciler pass did and what it left owed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnterpriseReconcileReport {
+    /// Connector calls the pass made.
+    pub calls: u64,
+    /// Mirror ops the authority acknowledged.
+    pub acked: u64,
+    /// In-doubt reserves resolved by `get` (and `release` when granted).
+    pub resolved: u64,
+    /// Mirror ops finally refused in this pass.
+    pub rejected: u64,
+    /// Calls that failed and were left to back off.
+    pub failed: u64,
+    /// Mirror ops the journal refused to record.
+    pub refused: u64,
+    /// Why the pass stopped early (`circuit_open` or a registration cause).
+    pub paused: Option<String>,
+    /// `in_doubt` reserves still unresolved after the pass. Meaningless (zero)
+    /// when `paused` names an unusable registration: nothing could be read.
+    pub in_doubt: u64,
+    /// Every `rejected` op on the journal (an operator-visible conflict).
+    /// Meaningless (zero) when `paused` names an unusable registration.
+    pub rejected_total: u64,
+    /// Mirror ops still owed to the authority, due or backing off.
+    /// Meaningless (zero) when `paused` names an unusable registration.
+    pub backlog: u64,
+    pub breaker_open: bool,
 }
 
 /// Why an `Admit` or `Check` was denied (nothing is charged).
@@ -304,6 +354,81 @@ pub struct SharedBudgetExecutorRow {
     pub reserved_usd_cents: u64,
 }
 
+/// The authority's last balance answer as the daemon holds it. Text is
+/// sanitised and bounded by the daemon (contract section 4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnterpriseBalanceView {
+    pub window_id: String,
+    pub limit: i64,
+    pub spent_settled: i64,
+    pub held_active: i64,
+    pub spent_other: i64,
+    pub remaining: i64,
+    pub version: i64,
+    pub as_of: String,
+    /// Whole seconds since the daemon received this answer.
+    pub age_secs: u64,
+}
+
+/// Expired holds the authority still counts at the hold amount.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnterpriseOrphanView {
+    pub count: u64,
+    pub oldest_age_secs: Option<i64>,
+    pub amount: u64,
+}
+
+/// The enterprise authority state (ADR-0027). Present on a [`SharedBudgetStatus`]
+/// only when the file carries an `enterprise` block; ledger and memory only,
+/// it never reflects a connector call made for the status read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnterpriseStatus {
+    pub guarantee: String,
+    pub registration_id: String,
+    /// `ready`; `unusable` with the cause code in `connector_detail`; or
+    /// `busy` when an admission or reconcile held the runtime and this status
+    /// read did not wait (nothing below was read on that call).
+    pub connector_state: String,
+    pub connector_detail: Option<String>,
+    pub installation_id: Option<String>,
+    pub breaker_open: bool,
+    pub consecutive_failures: u32,
+    /// `fresh`, `stale` (older than `max_staleness_secs`) or `unavailable`
+    /// (no balance cached since the daemon started, or, when
+    /// `connector_state` is `busy`, not read on this call).
+    pub freshness: String,
+    pub max_staleness_secs: Option<u64>,
+    pub balance: Option<EnterpriseBalanceView>,
+    pub unresolved_reserves: u64,
+    pub mirror_backlog: u64,
+    pub mirror_backlog_oldest_age_secs: Option<u64>,
+    /// Backlog items with no journalled op yet; their age is not recorded, so
+    /// `mirror_backlog_oldest_age_secs` covers only the other items.
+    #[serde(default)]
+    pub mirror_backlog_unjournalled: u64,
+    pub rejected_ops: u64,
+    /// Rejected ops by their stored error-code class (`conflict`,
+    /// `request_fenced`, ...); never connector text. Rejections made locally
+    /// before the authority was asked carry their own classes
+    /// (`circuit_open`, `registration_invalid`, `approval_drift`,
+    /// `request_invalid`), so `conflict` is always an authority answer.
+    #[serde(default)]
+    pub rejected_by_code: BTreeMap<String, u64>,
+    /// In-doubt reserves by the code of their last failed attempt.
+    #[serde(default)]
+    pub in_doubt_by_code: BTreeMap<String, u64>,
+    /// Settle, charge or release ops the authority answered `conflict` to
+    /// (contract section 5): journalled `rejected`, never retried.
+    #[serde(default)]
+    pub unsynced_conflict: u64,
+    /// Live acked holds whose local lease has elapsed (contract section 6).
+    /// A daemon restart counts every lease as elapsed, so this is Libra's
+    /// conservative view, not the authority's.
+    #[serde(default)]
+    pub lease_lapsed_holds: u64,
+    pub orphan_expiries: EnterpriseOrphanView,
+}
+
 /// The `Status` report.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SharedBudgetStatus {
@@ -411,6 +536,9 @@ pub struct SharedBudgetStatus {
     /// booked at their reservation. Daemon memory, since start.
     #[serde(default)]
     pub orphans_booked: u64,
+    /// Absent (and omitted from the wire) without an `enterprise` block.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enterprise: Option<EnterpriseStatus>,
 }
 
 fn default_enforcement() -> String {
@@ -540,6 +668,8 @@ pub enum SharedBudgetOutcome {
         disposition: String,
     },
     Status(Box<SharedBudgetStatus>),
+    /// Answer to `Reconcile` under an `enterprise` block.
+    Reconciled(Box<EnterpriseReconcileReport>),
 }
 
 #[cfg(test)]
@@ -576,6 +706,37 @@ mod tests {
         );
         let status: SharedBudgetRequest = serde_json::from_str(r#"{"op":"status"}"#).unwrap();
         assert_eq!(status, SharedBudgetRequest::Status {});
+    }
+
+    #[test]
+    fn reconcile_round_trips_with_its_report() {
+        let request: SharedBudgetRequest = serde_json::from_str(r#"{"op":"reconcile"}"#).unwrap();
+        assert_eq!(
+            request,
+            SharedBudgetRequest::Reconcile {
+                max_calls: None,
+                wall_ms: None
+            }
+        );
+        let limited = SharedBudgetRequest::Reconcile {
+            max_calls: Some(2),
+            wall_ms: Some(3_000),
+        };
+        let json = serde_json::to_value(&limited).unwrap();
+        assert_eq!(json["max_calls"], 2);
+        assert_eq!(
+            serde_json::from_value::<SharedBudgetRequest>(json).unwrap(),
+            limited
+        );
+        let out = SharedBudgetOutcome::Reconciled(Box::new(EnterpriseReconcileReport {
+            calls: 2,
+            paused: Some("circuit_open".into()),
+            ..EnterpriseReconcileReport::default()
+        }));
+        let json = serde_json::to_value(&out).unwrap();
+        assert_eq!(json["outcome"], "reconciled");
+        let back: SharedBudgetOutcome = serde_json::from_value(json).unwrap();
+        assert_eq!(back, out);
     }
 
     #[test]
@@ -708,6 +869,7 @@ mod tests {
             input_bound_violations: 0,
             unrouted_sessions: 0,
             orphans_booked: 0,
+            enterprise: None,
         })
         .unwrap();
         let obj = status.as_object_mut().unwrap();
