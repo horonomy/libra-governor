@@ -2,63 +2,30 @@
 
 > Never start work you are unlikely to afford to finish.
 
-Libra is a local **Governor**: a data-plane daemon that sits between
-agentic work and the LLM provider it talks to (an agentic coding tool —
-Claude Code today — is the current integration). It estimates the cost
-and time-to-complete of a task *before*
-admitting it, tracks spend against that estimate as the task runs, and
-makes replanning a deliberate, auditable decision rather than an implicit
-one. See [`PRODUCT.md`](PRODUCT.md) for the full product North Star and
-[`ARCHITECTURE.md`](ARCHITECTURE.md) for how the pieces fit together.
+Three Claude Code windows and a handful of subagents are working at once. Each
+one sees only its own spend, so you learn the month's total from the invoice.
+Libra is a local program that keeps one count for all of them and refuses new
+prompts when the budget you set runs low, before the money is spent.
+
+What to look for after setup (`libra-governor shared-budget status`; output
+observed from the v0.0.5 release binary, no daemon running):
+
+```
+Config: valid; monthly cap $200.00 in America/New_York
+Daemon: not reachable ... it was not started. Spend, holds and per-executor figures are unavailable until it runs.
+```
+
+With the daemon running, `status` also shows what is held and left.
+
+**v0.0.5 · Apple Silicon macOS · Cooperative Preview, not a hard cap · no build attestation.**
+Full limits: [Release status and capability](#release-status-and-capability) below.
+
+How it works: Libra estimates the cost and time of a task *before* letting it
+start, tracks spend against that estimate while it runs, and makes any change of
+plan a visible decision. See [`PRODUCT.md`](PRODUCT.md) and
+[`ARCHITECTURE.md`](ARCHITECTURE.md).
 
 **Product page and hosted docs:** [libra.horonom.com](https://libra.horonom.com) ([docs](https://libra.horonom.com/docs/)) — Developer Preview.
-
-**Release status.** The latest *published* release is **v0.0.5** (tag `v0.0.5`, GitHub pre-release, 2026-11-23; Apple Silicon macOS only). It carries the **local monthly shared budget** Cooperative Preview introduced in v0.0.4 ([ADR-0026](docs/adr/0026-local-monthly-shared-budget.md), [ADR-0025](docs/adr/0025-v0-0-4-scope-evidence-and-exclusions.md)), adds **opt-in, off-by-default Codex accounting** against the same shared budget, plus an enterprise path for a pool owned by your own budget service that has only been exercised against a fake authority, not a real company service (see "Local monthly budget" below). It is a Cooperative Preview, not a hard cap. Its verification is stated in [`docs/release-notes/v0.0.5.md`](docs/release-notes/v0.0.5.md): local only, hosted CI not run, real-provider rechecks not run on the final build, and no build-provenance attestation. `main` may carry documentation changes newer than the tag. v0.0.3 is a separate line (`release/v0.0.3`, [ADR-0014](docs/adr/0014-v0-0-3-go-scope-and-exclusions.md)). The feature set below is the v0.0.3 baseline that `main` builds on: everything from v0.0.2 (the v0.0.1 MVP 3
-local flow, Codex support, local extension points — see below) plus the
-Agent Execution Economics work (HORO-1666–1673, HORO-1689): hierarchical
-resource accounting, a progressive remaining-cost estimator with shadow
-runtime decisions, counterfactual policy replay, and economic-truth
-reconstruction (`libra-governor economics explain`).
-
-### Capability status (v0.0.3 baseline; v0.0.4 evidence lives in ADR-0025) — what is production-evidenced and what is not
-
-The founder's v0.0.3 GO verdict is **narrowed to the evidence that actually
-exists.** Full record: [`docs/adr/0014-v0-0-3-go-scope-and-exclusions.md`](docs/adr/0014-v0-0-3-go-scope-and-exclusions.md).
-
-**Production-evidenced** (real DogFood evidence, not just synthetic tests —
-see `experiments/v003_1689_dogfood/README.md`):
-- Duration estimation (the progressive/bucketed estimator, `libra-governor
-  calibration report`).
-- Admission (preflight cost/time estimation and admission-replay policies).
-- Flat / single-tenant resource accounts — the only account shape any real
-  installation has ever produced.
-
-**Implemented and tested, but explicitly not yet production-evidenced — do
-not rely on these for production decisions:**
-- The shadow-decision / early-warning mechanism (proactive Stop/Degrade
-  proposals). Real-usage measurement has twice (synthetic and real
-  DogFood) produced zero classifiable samples against the pre-registered
-  floors. Tracked: HORO-1693.
-- Multi-level / multi-tenant hierarchical custody accounting
-  (organization → principal → session → agent). No real installation has
-  ever created a non-flat account; the code path has no production caller.
-  Intentionally kept research/latent — see HORO-1694. Not wired further
-  without a real multi-level product requirement.
-
-### Also in this release (carried from v0.0.2)
-
-- **Codex support** (HORO-1157/1167) — Claude Code and Codex share the
-  same Governor core through a stable Agent Adapter contract; capability
-  differences between the two are reported honestly, not papered over.
-- **Local extension points** (HORO-1174) — an optional, outbound-only
-  Business Context Provider fetch and signed event/policy webhooks, plus
-  one inbound path over the existing 0600 Unix socket for external
-  Outcome Providers. Off by default; narrowing-only where it touches
-  policy (see `docs/adr/0005-local-extension-points.md`).
-
-**Team Alpha (a hosted control plane for shared team policy) is not part
-of this release.** It remains gated on real evidence that the local
-product sees repeated use — see HORO-1154.
 
 ## Requirements
 
@@ -162,7 +129,8 @@ cp libra-governor-aarch64-apple-darwin/libra-governor ~/.local/bin/
    `settings.json` change.
 3. Open any project in Claude Code and submit a prompt.
 4. Watch the statusline (bottom of the Claude Code UI) update within a
-   couple of seconds to something like:
+   couple of seconds to something like this (this is the per-task estimate; the
+   shared-budget count from the opening is `libra-governor shared-budget status`):
 
    ```
    libra: task a1b2c3d4 | plan e5f6a7b8 | preflight: Preflight complete | recon: 0.0s | remaining P90: 42s | stable
@@ -176,15 +144,65 @@ interrupts your normal Claude Code workflow (see "Safe defaults" below). If
 you turn on the optional local monthly budget, a prompt can be refused (see
 "Local monthly budget").
 
+## Release status and capability
+
+**Release status.** The latest *published* release is **v0.0.5** (tag `v0.0.5`, GitHub pre-release, 2026-11-23; Apple Silicon macOS only). It carries the **local monthly shared budget** Cooperative Preview introduced in v0.0.4 ([ADR-0026](docs/adr/0026-local-monthly-shared-budget.md), [ADR-0025](docs/adr/0025-v0-0-4-scope-evidence-and-exclusions.md)), adds **opt-in, off-by-default Codex accounting** against the same shared budget, plus an enterprise path for a pool owned by your own budget service that has only been exercised against a fake authority, not a real company service (see "Local monthly budget" below). It is a Cooperative Preview, not a hard cap. Its verification is stated in [`docs/release-notes/v0.0.5.md`](docs/release-notes/v0.0.5.md): local only, hosted CI not run, real-provider rechecks not run on the final build, and no build-provenance attestation. `main` may carry documentation changes newer than the tag. v0.0.3 is a separate line (`release/v0.0.3`, [ADR-0014](docs/adr/0014-v0-0-3-go-scope-and-exclusions.md)). The feature set below is the v0.0.3 baseline that `main` builds on: everything from v0.0.2 (the v0.0.1 MVP 3
+local flow, Codex support, local extension points — see below) plus the
+Agent Execution Economics work (HORO-1666–1673, HORO-1689): hierarchical
+resource accounting, a progressive remaining-cost estimator with shadow
+runtime decisions, counterfactual policy replay, and economic-truth
+reconstruction (`libra-governor economics explain`).
+
+### Capability status (v0.0.3 baseline; v0.0.4 evidence lives in ADR-0025) — what is production-evidenced and what is not
+
+These labels were set at v0.0.3 for the estimator and accounting features listed
+here. The shared monthly budget that v0.0.4 and v0.0.5 added is not in this
+list; its limits are under "Local monthly budget".
+
+The founder's v0.0.3 GO verdict is **narrowed to the evidence that actually
+exists.** Full record: [`docs/adr/0014-v0-0-3-go-scope-and-exclusions.md`](docs/adr/0014-v0-0-3-go-scope-and-exclusions.md).
+
+**Production-evidenced** (real DogFood evidence, not just synthetic tests —
+see `experiments/v003_1689_dogfood/README.md`):
+- Duration estimation (the progressive/bucketed estimator, `libra-governor
+  calibration report`).
+- Admission (preflight cost/time estimation and admission-replay policies).
+- Flat / single-tenant resource accounts — the only account shape any real
+  installation has ever produced.
+
+**Implemented and tested, but explicitly not yet production-evidenced — do
+not rely on these for production decisions:**
+- The shadow-decision / early-warning mechanism (proactive Stop/Degrade
+  proposals). Real-usage measurement has twice (synthetic and real
+  DogFood) produced zero classifiable samples against the pre-registered
+  floors. Tracked: HORO-1693.
+- Multi-level / multi-tenant hierarchical custody accounting
+  (organization → principal → session → agent). No real installation has
+  ever created a non-flat account; the code path has no production caller.
+  Intentionally kept research/latent — see HORO-1694. Not wired further
+  without a real multi-level product requirement.
+
+### Also in this release (carried from v0.0.2)
+
+- **Codex support** (HORO-1157/1167) — Claude Code and Codex share the
+  same Governor core through a stable Agent Adapter contract; capability
+  differences between the two are reported honestly, not papered over.
+- **Local extension points** (HORO-1174) — an optional, outbound-only
+  Business Context Provider fetch and signed event/policy webhooks, plus
+  one inbound path over the existing 0600 Unix socket for external
+  Outcome Providers. Off by default; narrowing-only where it touches
+  policy (see `docs/adr/0005-local-extension-points.md`).
+
+**Team Alpha (a hosted control plane for shared team policy) is not part
+of this release.** It remains gated on real evidence that the local
+product sees repeated use — see HORO-1154.
+
 ## Local monthly budget (optional, Cooperative Preview)
 
-Three Claude Code windows and a handful of subagents are working at once. Each
-one sees only its own spend, so you learn the month's total from the invoice.
-
-Libra keeps one count for all of them. Before each prompt it reserves a hold from
-the shared remainder; when less than one hold is left, sessions that hold no
-budget are blocked. `status` shows the cap and period, and with the daemon running
-what is held and left, before that happens. You do not need it if you run one agent at a time.
+Libra keeps one count for every Claude Code session and subagent on this machine
+(see the opening of this README). Before each prompt it reserves a hold from the
+shared remainder; when less than one hold is left, sessions that hold no budget
+are blocked. You do not need it if you run one agent at a time.
 
 It is a cooperative limit on Libra's own estimates, not a hard cap and not your
 provider bill. Observed with the v0.0.5 pre-release binary (2026-11-24, sha256
