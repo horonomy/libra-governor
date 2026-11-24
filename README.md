@@ -13,7 +13,7 @@ one. See [`PRODUCT.md`](PRODUCT.md) for the full product North Star and
 
 **Product page and hosted docs:** [libra.horonom.com](https://libra.horonom.com) ([docs](https://libra.horonom.com/docs/)) — Developer Preview.
 
-**Release status.** The latest *published* release is v0.0.4, the Option 2 **local monthly shared budget** Cooperative Preview ([ADR-0026](docs/adr/0026-local-monthly-shared-budget.md), [ADR-0025](docs/adr/0025-v0-0-4-scope-evidence-and-exclusions.md)); Apple Silicon macOS only. `main` is the **v0.0.5 candidate** line: unreleased and untagged, nothing is published from it, and releasing it is a separate founder GO. v0.0.5 adds **opt-in, off-by-default Codex accounting** against the same shared budget (see "Local monthly budget" below); it is still a Cooperative Preview, not a hard cap. v0.0.3 is a separate line (`release/v0.0.3`, [ADR-0014](docs/adr/0014-v0-0-3-go-scope-and-exclusions.md)). The feature set below is the v0.0.3 baseline that `main` builds on: everything from v0.0.2 (the v0.0.1 MVP 3
+**Release status.** The latest *published* release is **v0.0.5** (tag `v0.0.5`, GitHub pre-release, 2026-11-23; Apple Silicon macOS only). It carries the **local monthly shared budget** Cooperative Preview introduced in v0.0.4 ([ADR-0026](docs/adr/0026-local-monthly-shared-budget.md), [ADR-0025](docs/adr/0025-v0-0-4-scope-evidence-and-exclusions.md)), adds **opt-in, off-by-default Codex accounting** against the same shared budget, and an **Enterprise Shared Budget Preview** for a pool owned by your own budget service (see "Local monthly budget" below). It is a Cooperative Preview, not a hard cap. Its verification is stated in [`docs/release-notes/v0.0.5.md`](docs/release-notes/v0.0.5.md): local only, hosted CI not run, real-provider rechecks not run on the final build, and no build-provenance attestation. `main` may carry documentation changes newer than the tag. v0.0.3 is a separate line (`release/v0.0.3`, [ADR-0014](docs/adr/0014-v0-0-3-go-scope-and-exclusions.md)). The feature set below is the v0.0.3 baseline that `main` builds on: everything from v0.0.2 (the v0.0.1 MVP 3
 local flow, Codex support, local extension points — see below) plus the
 Agent Execution Economics work (HORO-1666–1673, HORO-1689): hierarchical
 resource accounting, a progressive remaining-cost estimator with shadow
@@ -63,8 +63,8 @@ product sees repeated use — see HORO-1154.
 ## Requirements
 
 - A Rust toolchain (`cargo`, `rustc`) — see <https://rustup.rs> — only if you
-  build from source. The v0.0.4 Apple Silicon tarball needs no toolchain.
-- Supported platform for the Cooperative Preview (v0.0.4, and the v0.0.5 candidate): Apple Silicon
+  build from source. The Apple Silicon release tarball needs no toolchain.
+- Supported platform for the Cooperative Preview (v0.0.4 and v0.0.5): Apple Silicon
   macOS (aarch64). Linux builds and runs in CI; Intel macOS is not built or
   tested. Both are unsupported and unverified for the local monthly budget;
   Windows is unsupported. Claude Code with hook and statusline support, and/or
@@ -76,11 +76,12 @@ product sees repeated use — see HORO-1154.
 
 ## Install
 
-The v0.0.4 GitHub Release carries an Apple Silicon macOS tarball
-(`libra-governor-aarch64-apple-darwin.tar.gz`) with a sha256 and a GitHub
-build-provenance attestation (`gh attestation verify <file> --repo
-horonomy/libra-governor`); see `docs/release-notes/v0.0.4.md`. No other platform
-is published, and the v0.0.5 candidate on `main` is unreleased. There is no
+The v0.0.5 GitHub Release carries an Apple Silicon macOS tarball
+(`libra-governor-aarch64-apple-darwin.tar.gz`) with a sha256 but **no**
+build-provenance attestation; see `docs/release-notes/v0.0.5.md`. The v0.0.4
+release does carry an attestation (`gh attestation verify <file> --repo
+horonomy/libra-governor`; `docs/release-notes/v0.0.4.md`). No other platform
+is published. There is no
 `curl | sh`-a-prebuilt-binary path to offer honestly. Either install the
 tarball (next section) or build from source, using a clone with
 `cargo install`:
@@ -111,17 +112,16 @@ libra-governor install
 libra-governor doctor
 ```
 
-### Install the v0.0.4 tarball (Apple Silicon macOS only)
+### Install the v0.0.5 tarball (Apple Silicon macOS only)
 
 ```bash
-mkdir libra-v0.0.4 && cd libra-v0.0.4
-gh release download v0.0.4 --repo horonomy/libra-governor
+mkdir libra-v0.0.5 && cd libra-v0.0.5
+gh release download v0.0.5 --repo horonomy/libra-governor
 shasum -a 256 -c libra-governor-aarch64-apple-darwin.tar.gz.sha256
-gh attestation verify libra-governor-aarch64-apple-darwin.tar.gz --repo horonomy/libra-governor
 tar -xzf libra-governor-aarch64-apple-darwin.tar.gz
 mkdir -p ~/.local/bin
 cp libra-governor-aarch64-apple-darwin/libra-governor ~/.local/bin/
-~/.local/bin/libra-governor --version      # libra-governor 0.0.4
+~/.local/bin/libra-governor --version      # libra-governor 0.0.5
 ~/.local/bin/libra-governor install
 ~/.local/bin/libra-governor doctor
 ```
@@ -130,7 +130,10 @@ cp libra-governor-aarch64-apple-darwin/libra-governor ~/.local/bin/
   above) or `curl`. A copy saved by a web browser carries macOS's quarantine
   attribute, and Gatekeeper may refuse to run the extracted binary (not tested
   here); if it does, remove the attribute only after you have verified the
-  checksum and attestation (`xattr -d com.apple.quarantine <file>`).
+  checksum (`xattr -d com.apple.quarantine <file>`). v0.0.5 has no attestation to
+  check; the sha256 file only shows the download matches what was published. To
+  verify an attestation, install v0.0.4 instead (same steps with `v0.0.4`, plus
+  `gh attestation verify libra-governor-aarch64-apple-darwin.tar.gz --repo horonomy/libra-governor`).
 - `install` writes the binary's absolute path into the hook commands in
   `~/.claude/settings.json`. Keep the binary at one stable path: installing
   again from a different path can leave a second hook set (see the v0.0.4 release
@@ -175,8 +178,38 @@ you turn on the optional local monthly budget, a prompt can be refused (see
 
 ## Local monthly budget (optional, Cooperative Preview)
 
+**Do you need this?** You do if several agent sessions draw on one spending
+allowance and nothing in between keeps count: a few Claude Code windows plus
+background subagents on one laptop, or a team whose agents spend from one company
+allocation. Each session sees only its own spend, so the month's total is known
+only after the invoice. Libra keeps one count for all of them. Before each prompt
+it reserves a hold from the shared remainder, and once less than one hold is left
+it blocks prompts from sessions that hold no budget, instead of letting each session
+spend against a full cap. The company-allocation case is the enterprise preview
+described below (your own budget service, not a hosted Libra).
+If you run one agent at a time, or only need the provider's own hard limit, you
+do not need it.
+
+**What you can check yourself.** After `libra-governor shared-budget init`, the
+v0.0.5 release binary reports the cap, period and guarantee label (observed
+2026-11-24, v0.0.5 tarball, sha256 verified, isolated state dir):
+
+```
+$ libra-governor shared-budget init --monthly-usd 200 --time-zone America/New_York
+  Monthly cap:  $200.00 (calendar month in America/New_York)
+  Turn hold:    $10.00 reserved per prompt
+  Guarantee:    admission-bounded (cooperative); Libra-accounted list-price-equivalent USD, not a provider bill or quota
+$ libra-governor shared-budget status
+Config: valid; monthly cap $200.00 in America/New_York
+Daemon: not reachable ... it was not started. Spend, holds and per-executor figures are unavailable until it runs.
+```
+
+With the daemon running, `status` also lists settled, held and remaining USD per
+executor, and `doctor` checks the same state. The limits below say what that
+count does and does not cover.
+
 You can cap what Claude Code may spend in a calendar month on this machine
-(and, from the v0.0.5 candidate, optionally Codex too; see below). It is off
+(and, from v0.0.5, optionally Codex too; see below). It is off
 until you create the file:
 
 ```bash
@@ -196,7 +229,7 @@ it describes the implemented commands; verification status is in
 
 **What it is.** An admission-bounded (cooperative) limit on Libra-accounted,
 list-price-equivalent USD, shared by every Claude Code session and subagent
-(and, in the v0.0.5 candidate only and if you opted in, Codex main-lane turns;
+(and, in v0.0.5 only and if you opted in, Codex main-lane turns;
 no Codex subagents; v0.0.4 never counts Codex)
 on this host and OS user. When less than one turn hold remains, a prompt from
 a session that holds no budget is blocked with a message that names the
@@ -205,31 +238,31 @@ period end in your zone and how to raise the cap.
 **What it is not.** Not a provider bill, not provider quota and not a hard
 spending cap. With hooks only, spend *inside* a turn is seen after the fact,
 so a turn can cost more than its hold. Codex sessions are never counted in
-v0.0.4, and are counted in the v0.0.5 candidate only if you opt in (see
+v0.0.4, and are counted in v0.0.5 only if you opt in (see
 "Codex accounting" below).
 There is no gateway hard cap. Evidence is `TestOwnedLive` (real binaries and
 a real Claude Code build driven against a fake loopback upstream with synthetic
 usage), not observed against real provider traffic, billing or latency.
 
-**Cooperative Preview: what to expect.** v0.0.4 shipped this, and the v0.0.5 candidate keeps it, as a preview of
+**Cooperative Preview: what to expect.** v0.0.4 shipped this, and v0.0.5 keeps it, as a preview of
 cooperative admission, by founder scope decision (ADR-0026). It is not the
 original strict hard-cap guarantee.
 
 - *Not a strict monetary cap.* A prompt is admitted or refused up front;
   nothing stops spend once a turn is running, so in-turn overshoot is possible.
-- *Codex is not counted (v0.0.4) unless you opt in (v0.0.5 candidate only).* There is no gateway hard cap for the monthly
-  budget. In the v0.0.5 candidate, S11b to S11f are merged as dark code behind
+- *Codex is not counted (v0.0.4) unless you opt in (v0.0.5 only).* There is no gateway hard cap for the monthly
+  budget. In v0.0.5, S11b to S11f are merged as dark code behind
   `enforcement=gateway`, which is off by default and is neither enabled nor
   supported for use; no hard-cap guarantee is claimed, and enabling it awaits a
   founder decision. Otherwise the optional local gateway is a separate,
-  per-task mechanism that is not connected to the monthly budget. Codex accounting (v0.0.5 candidate) is
+  per-task mechanism that is not connected to the monthly budget. Codex accounting (v0.0.5) is
   opt-in and off by default; see "Codex accounting" below.
 - *Not your bill.* Amounts are Libra's list-price-equivalent estimates, or the
   flat turn hold when a turn cannot be measured. The pinned table can drift
   from the provider bill in either direction (prices change); see ADR-0026.
 - *Accounting boundary.* Counted: Claude Code sessions and subagents whose
   settlement hooks run and whose transcripts can be read and attributed, plus
-  (v0.0.5 candidate only) Codex main-lane turns if you opted in. Not counted or not attributable:
+  (v0.0.5 only) Codex main-lane turns if you opted in. Not counted or not attributable:
   any other executor, Codex subagents, a subagent without a
   readable transcript or agent id, and spend outside Claude Code. Such spend
   can settle at the flat hold, be recorded unattributed, or be missed. See
@@ -270,10 +303,11 @@ original strict hard-cap guarantee.
   restores the hook, and it is not a fix. A hand-written
   `subagent_unmeasured_charge_usd_cents` in `shared-budget.json` lowers the flat
   charge but under-counts a subagent that is genuinely unmeasurable. Do not
-  raise the cap or turn the budget off to work around this. The fix is tracked
-  for v0.0.5 and is not part of the published binary.
+  raise the cap or turn the budget off to work around this. A fix is merged
+  in the v0.0.5 source (before the `v0.0.5` tag), but subagents on a real host
+  were not verified for v0.0.5 (release notes), so treat it as unconfirmed.
 
-**Codex accounting (v0.0.5 candidate; opt-in, off by default).** Codex is not
+**Codex accounting (v0.0.5; opt-in, off by default).** Codex is not
 admitted or charged unless **both** a configured `shared-budget.json` **and**
 the marker file `<state-dir>/shared-budget.codex` exist; delete the marker to
 switch it off again (it is checked on every call). Without the marker the
@@ -297,7 +331,7 @@ When enrolled:
 - Codex hooks run only after you trust them in Codex's `/hooks`. Untrusted
   hooks are skipped silently and leave an enrolled install ungated; `doctor`
   can report trust as "likely not yet trusted" or "unknown", never "trusted".
-- (v0.0.5 candidate, not in the published v0.0.4 binary, where Codex turns are
+- (v0.0.5, not in the published v0.0.4 binary, where Codex turns are
   not counted at all.) Codex turns are priced from the pinned OpenAI
   list prices (standard tier, short context; `pricing-2026-11-static-v5`) for gpt-6.1-sol, gpt-6.1-terra, gpt-6-sol, gpt-6-astra, gpt-6-luna and gpt-5.3-codex; a
   `pricing_overrides` entry takes precedence. `gpt-6.1-sol` cache writes are priced at 1.25x input ($2.50 per 1M) because the provider invoices them that way; the other listed OpenAI rows price a cache write as input, so a Codex turn on them is under-counted if OpenAI bills them a write premium too. Any other Codex model (for
@@ -658,7 +692,7 @@ Removes exactly what this integration's own installer added:
    path was installed by `libra-governor install`, `uninstall` prints
    that command for you to run. The marker only records that
    `libra-governor install` ran from that path, so the v0.0.4 tarball binary
-   also gets the `cargo uninstall` hint (a known limitation, also present on the v0.0.5 candidate): delete the
+   also gets the `cargo uninstall` hint (a known limitation, also present on v0.0.5): delete the
    copied binary yourself instead.
 
 Run `libra-governor doctor` afterward to confirm — it will report
@@ -672,10 +706,9 @@ Run `libra-governor doctor` afterward to confirm — it will report
   not production-evidenced.** See "Capability status" above and
   [`docs/adr/0014-v0-0-3-go-scope-and-exclusions.md`](docs/adr/0014-v0-0-3-go-scope-and-exclusions.md).
 - **Developer Preview, not a general release.** v0.0.4 is published as a
-  Cooperative Preview for Apple Silicon macOS only (tarball with sha256 and
-  build-provenance attestation, see "Install" above); building from a local
-  clone with `cargo install` is the other install path. The v0.0.5 candidate is
-  unreleased.
+  Cooperative Preview for Apple Silicon macOS only (v0.0.5 tarball with sha256
+  and no attestation; v0.0.4 has an attestation; see "Install" above); building
+  from a local clone with `cargo install` is the other install path.
 - **No Team Alpha / hosted control plane.** Shared team policy, a
   management console, and any cloud component are unbuilt — see
   HORO-1154/1159/1163/1165. Everything in the published releases runs
