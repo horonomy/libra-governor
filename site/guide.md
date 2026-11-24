@@ -2,7 +2,7 @@
 
 Libra is a local Governor for coding-agent work. Its North Star is **never
 start work you are unlikely to afford to finish**. This Developer Preview is
-installed from the v0.0.4 Apple Silicon macOS release tarball or from source,
+installed from the v0.0.5 Apple Silicon macOS release tarball (a pre-release) or from source,
 and runs on your machine; it provides no hosted runtime,
 account system, control plane, or SaaS dependency.
 
