@@ -13,7 +13,7 @@ one. See [`PRODUCT.md`](PRODUCT.md) for the full product North Star and
 
 **Product page and hosted docs:** [libra.horonom.com](https://libra.horonom.com) ([docs](https://libra.horonom.com/docs/)) — Developer Preview.
 
-**Release status.** The latest *published* release is **v0.0.5** (tag `v0.0.5`, GitHub pre-release, 2026-11-23; Apple Silicon macOS only). It carries the **local monthly shared budget** Cooperative Preview introduced in v0.0.4 ([ADR-0026](docs/adr/0026-local-monthly-shared-budget.md), [ADR-0025](docs/adr/0025-v0-0-4-scope-evidence-and-exclusions.md)), adds **opt-in, off-by-default Codex accounting** against the same shared budget, and an **Enterprise Shared Budget Preview** for a pool owned by your own budget service (see "Local monthly budget" below). It is a Cooperative Preview, not a hard cap. Its verification is stated in [`docs/release-notes/v0.0.5.md`](docs/release-notes/v0.0.5.md): local only, hosted CI not run, real-provider rechecks not run on the final build, and no build-provenance attestation. `main` may carry documentation changes newer than the tag. v0.0.3 is a separate line (`release/v0.0.3`, [ADR-0014](docs/adr/0014-v0-0-3-go-scope-and-exclusions.md)). The feature set below is the v0.0.3 baseline that `main` builds on: everything from v0.0.2 (the v0.0.1 MVP 3
+**Release status.** The latest *published* release is **v0.0.5** (tag `v0.0.5`, GitHub pre-release, 2026-11-23; Apple Silicon macOS only). It carries the **local monthly shared budget** Cooperative Preview introduced in v0.0.4 ([ADR-0026](docs/adr/0026-local-monthly-shared-budget.md), [ADR-0025](docs/adr/0025-v0-0-4-scope-evidence-and-exclusions.md)), adds **opt-in, off-by-default Codex accounting** against the same shared budget, plus an enterprise path for a pool owned by your own budget service that has only been exercised against a fake authority, not a real company service (see "Local monthly budget" below). It is a Cooperative Preview, not a hard cap. Its verification is stated in [`docs/release-notes/v0.0.5.md`](docs/release-notes/v0.0.5.md): local only, hosted CI not run, real-provider rechecks not run on the final build, and no build-provenance attestation. `main` may carry documentation changes newer than the tag. v0.0.3 is a separate line (`release/v0.0.3`, [ADR-0014](docs/adr/0014-v0-0-3-go-scope-and-exclusions.md)). The feature set below is the v0.0.3 baseline that `main` builds on: everything from v0.0.2 (the v0.0.1 MVP 3
 local flow, Codex support, local extension points — see below) plus the
 Agent Execution Economics work (HORO-1666–1673, HORO-1689): hierarchical
 resource accounting, a progressive remaining-cost estimator with shadow
@@ -178,21 +178,17 @@ you turn on the optional local monthly budget, a prompt can be refused (see
 
 ## Local monthly budget (optional, Cooperative Preview)
 
-**Do you need this?** You do if several agent sessions draw on one spending
-allowance and nothing in between keeps count: a few Claude Code windows plus
-background subagents on one laptop, or a team whose agents spend from one company
-allocation. Each session sees only its own spend, so the month's total is known
-only after the invoice. Libra keeps one count for all of them. Before each prompt
-it reserves a hold from the shared remainder, and once less than one hold is left
-it blocks prompts from sessions that hold no budget, instead of letting each session
-spend against a full cap. The company-allocation case is the enterprise preview
-described below (your own budget service, not a hosted Libra).
-If you run one agent at a time, or only need the provider's own hard limit, you
-do not need it.
+Three Claude Code windows and a handful of subagents are working at once. Each
+one sees only its own spend, so you learn the month's total from the invoice.
 
-**What you can check yourself.** After `libra-governor shared-budget init`, the
-v0.0.5 release binary reports the cap, period and guarantee label (observed
-2026-11-24, v0.0.5 tarball, sha256 verified, isolated state dir):
+Libra keeps one count for all of them. Before each prompt it reserves a hold from
+the shared remainder; when less than one hold is left, sessions that hold no
+budget are blocked. `status` shows the cap and period, and with the daemon running
+what is held and left, before that happens. You do not need it if you run one agent at a time.
+
+It is a cooperative limit on Libra's own estimates, not a hard cap and not your
+provider bill. Observed with the v0.0.5 pre-release binary (2026-11-24, sha256
+verified, isolated state dir, no daemon running):
 
 ```
 $ libra-governor shared-budget init --monthly-usd 200 --time-zone America/New_York
@@ -205,8 +201,8 @@ Daemon: not reachable ... it was not started. Spend, holds and per-executor figu
 ```
 
 With the daemon running, `status` also lists settled, held and remaining USD per
-executor, and `doctor` checks the same state. The limits below say what that
-count does and does not cover.
+executor (per its `--help`; not run here), and `doctor` checks the same state.
+The limits below say what the count does and does not cover.
 
 You can cap what Claude Code may spend in a calendar month on this machine
 (and, from v0.0.5, optionally Codex too; see below). It is off
