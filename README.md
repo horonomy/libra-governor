@@ -2,7 +2,7 @@
 
 > Never start work you are unlikely to afford to finish.
 
-Three Claude Code windows and a handful of subagents are working at once. Each
+Three coding-agent windows and a handful of subagents are working at once. Each
 one sees only its own spend, so you learn the month's total from the invoice.
 Libra is a local program that keeps one count for all of them and refuses new
 prompts when the budget you set runs low, before the money is spent.
