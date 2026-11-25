@@ -39,7 +39,7 @@ hook schemas vs. what remains unverified.
   below), and a best-effort read of `~/.codex/config.toml`'s
   `[hooks.state]` trust gate.
 - **Local shared-budget gate: OFF by default, experimental (ADR-0026,
-  HORO-2283; v0.0.5 candidate, not in the published v0.0.4 binary).** Unless both `shared-budget.json` and the marker file
+  HORO-2283; v0.0.5, not in the published v0.0.4 binary).** Unless both `shared-budget.json` and the marker file
   `<state_dir>/shared-budget.codex` exist (a regular file, contents never
   read, removing it switches the gate off again), the Codex hook route never
   sends a shared-budget `Admit`, never sends `SettleTurn`, never blocks a
@@ -67,7 +67,7 @@ hook schemas vs. what remains unverified.
     stdout (the Estimate-vs-Actual receipt goes to stderr) and never blocks.
   - There is no `PreToolUse` gate for Codex; a long tool-free turn keeps its
     hold only until it expires.
-  - (v0.0.5 candidate, not in the published v0.0.4 binary): a turn on a pinned OpenAI model (gpt-6.1-sol, gpt-6.1-terra, gpt-6-sol, gpt-6-astra, gpt-6-luna and gpt-5.3-codex;
+  - (v0.0.5, not in the published v0.0.4 binary): a turn on a pinned OpenAI model (gpt-6.1-sol, gpt-6.1-terra, gpt-6-sol, gpt-6-astra, gpt-6-luna and gpt-5.3-codex;
     standard tier, short context) is priced from the pinned table, and a
     `pricing_overrides` entry for the model takes precedence. A model id is
     matched exactly or with a dated `-YYYYMMDD` suffix only. Any other model
@@ -157,9 +157,10 @@ across `compact`/`fork`/`resume`.
 
 ## Setup
 
-Use the same binary as for Claude Code. For the published v0.0.4 Apple Silicon
-tarball see the root README's "Install the v0.0.4 tarball" section (Codex
-accounting is not part of v0.0.4); or build from source:
+Use the same binary as for Claude Code. For the published Apple Silicon
+tarball see the root README's "Install the v0.0.5 tarball" section (Codex
+accounting is opt-in and advisory in v0.0.5 and is not part of v0.0.4); or
+build from source:
 
 ```bash
 cargo build --release -p libra-governor-cli
@@ -307,7 +308,7 @@ evidence-gathering.
 ## Platforms
 
 The only supported and verified platform is Apple Silicon (aarch64) macOS
-(the v0.0.4 Cooperative Preview). No platform check was found in the source, so
+(the Cooperative Preview, v0.0.4 and v0.0.5). No platform check was found in the source, so
 other platforms are not blocked, but Linux, Intel macOS and Windows are unsupported and
 unverified, including for Codex.
 
