@@ -97,6 +97,12 @@ jobs:
         run: |
           cargo install mdbook --version 0.5.2 --locked
           python3 tools/build_site.py
+      - name: release-status prose matches the newest tag (Ubuntu)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          git fetch --tags --force --quiet origin
+          python3 -m unittest tools.test_release_status
+          python3 tools/check_release_status.py
 
   # Secret scanning is provided by GitHub's native secret scanning + push
   # protection (enabled at the repository level; see SECURITY.md), not by
