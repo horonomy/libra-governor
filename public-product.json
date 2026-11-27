@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "libra-governor",
+  "name": "Libra Governor",
+  "public": true,
+  "maturity": "experimental",
+  "canonical_url": "https://libra.horonom.com",
+  "docs_url": "https://libra.horonom.com/docs/",
+  "github_url": "https://github.com/horonomy/libra-governor",
+  "latest_published_tag": "v0.0.5"
+}
