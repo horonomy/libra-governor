@@ -103,6 +103,11 @@ jobs:
           git fetch --tags --force --quiet origin
           python3 -m unittest tools.test_release_status
           python3 tools/check_release_status.py
+      - name: public-product.json matches the repository (Ubuntu)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          python3 -m unittest tools.test_check_public_product
+          python3 tools/check_public_product.py
 
   # Secret scanning is provided by GitHub's native secret scanning + push
   # protection (enabled at the repository level; see SECURITY.md), not by
