@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://horonomy.github.io/contracts/sync/0.1/task-record.schema.json",
+  "title": "libra.sync.task-record/0.1: one closed task, metadata only (PLANNED, not implemented; see ADR-0028)",
+  "description": "Exactly the fields the opt-in metadata sync may send for one task revision. additionalProperties is false at every level: a field not listed here cannot be sent. Deliberately absent: repository, path, branch, hostname, OS user, prompt, tool and command data, secrets. `synthetic` may appear only in published examples and golden fixtures; a producer never emits it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "installation_id",
+    "record_id",
+    "revision",
+    "task_id",
+    "pool_id",
+    "started_at",
+    "closed_at",
+    "duration_ms",
+    "outcome_class",
+    "settled",
+    "held",
+    "admission_p50",
+    "admission_p90",
+    "duration_p90_ms",
+    "gj3",
+    "guarantee",
+    "coverage",
+    "pricing_version",
+    "policy_fingerprint",
+    "member_alias"
+  ],
+  "properties": {
+    "schema_version": { "const": "libra.sync.task-record/0.1" },
+    "synthetic": { "const": true, "description": "Fixture marker. Never produced by a real client; a receiving endpoint rejects it outside test mode." },
+    "installation_id": { "type": "string", "format": "uuid", "description": "Random UUID generated at enrolment. Not derived from the machine, user or network." },
+    "record_id": { "type": "string", "format": "uuid", "description": "UUID v5 of the name \"<installation_id>:<task_id>:<revision>\" in the namespace UUID v5(NAMESPACE_URL, \"https://horonomy.github.io/contracts/sync/0.1/record-id\"). Makes redelivery idempotent." },
+    "revision": { "type": "integer", "minimum": 1, "description": "A later revision of the same task supersedes earlier ones; aggregates count only the highest revision per (installation_id, task_id)." },
+    "task_id": { "$ref": "#/$defs/opaque_id" },
+    "pool_id": { "$ref": "#/$defs/opaque_id" },
+    "started_at": { "type": "string", "format": "date-time" },
+    "closed_at": { "type": "string", "format": "date-time" },
+    "duration_ms": { "type": "integer", "minimum": 0 },
+    "outcome_class": {
+      "enum": ["succeeded", "failed", "abandoned", "unattested"],
+      "description": "`unattested` means no outcome authority reported (ADR-0017); it is the common case on a single-user install."
+    },
+    "settled": { "$ref": "#/$defs/amount" },
+    "held": { "$ref": "#/$defs/amount" },
+    "admission_p50": { "$ref": "#/$defs/amount" },
+    "admission_p90": { "$ref": "#/$defs/amount" },
+    "duration_p90_ms": { "type": ["integer", "null"], "minimum": 0, "description": "Null when no duration estimate existed at admission." },
+    "gj3": { "$ref": "#/$defs/gj3" },
+    "guarantee": {
+      "enum": ["admission_bounded_cooperative", "gateway_reserved_modelled_worst_case", "admission_bounded_cooperative_authority_reserved", "none", "unknown"],
+      "description": "Slug of the guarantee label in force, mapped 1:1 from the status document's `guarantee` string (ADR-0028 D5 table): the underscore form of SHARED_BUDGET_GUARANTEE, SHARED_BUDGET_GUARANTEE_GATEWAY or SHARED_BUDGET_GUARANTEE_ENTERPRISE (crates/protocol/src/shared_budget.rs). `none` = no shared budget configured; `unknown` = not established. Cooperative admission is never labelled a hard cap."
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hooks", "gateway", "codex"],
+      "properties": {
+        "hooks": { "$ref": "#/$defs/coverage_flag" },
+        "gateway": { "$ref": "#/$defs/coverage_flag" },
+        "codex": { "$ref": "#/$defs/coverage_flag" }
+      }
+    },
+    "pricing_version": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "policy_fingerprint": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "HMAC-SHA256, keyed with the per-installation random salt, over the canonical bytes of the local policy as the operator approved it. A bare SHA-256 of a low-entropy policy would be guessable; the salt never leaves the installation, so the value is stable within an installation and not testable against guessed policies elsewhere." },
+    "member_alias": {
+      "type": ["string", "null"],
+      "pattern": "^[A-Za-z0-9 ._-]{1,64}$",
+      "description": "Operator-set display alias, or null. Never defaulted from the OS user, hostname or git identity."
+    }
+  },
+  "$defs": {
+    "opaque_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$",
+      "description": "First 16 bytes of HMAC-SHA256(per-installation random salt, local id), hex. Stable within an installation, meaningless outside it."
+    },
+    "amount": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "unit", "basis", "source"],
+      "properties": {
+        "value": { "type": ["integer", "null"], "minimum": 0, "description": "Null only when basis is `unknown`." },
+        "unit": { "enum": ["usd_cents", "tokens"] },
+        "basis": {
+          "enum": [
+            "list_price_equivalent_usd",
+            "tokens",
+            "reservation_hold",
+            "estimate_p50",
+            "estimate_p90",
+            "provider_quota_observation",
+            "unknown"
+          ],
+          "description": "`provider_billed` is reserved by ADR-0028 and is intentionally not in this enum: nothing produces it."
+        },
+        "source": { "enum": ["hooks_transcript", "gateway", "codex", "ledger", "estimator", "quota_source", "unknown"] }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "basis": { "const": "unknown" } }, "required": ["basis"] },
+          "then": { "properties": { "value": { "type": "null" } } },
+          "else": { "properties": { "value": { "type": "integer" } } }
+        },
+        {
+          "description": "basis `tokens` is a token count; basis `list_price_equivalent_usd` is USD cents.",
+          "if": { "properties": { "basis": { "const": "tokens" } }, "required": ["basis"] },
+          "then": { "properties": { "unit": { "const": "tokens" } } }
+        },
+        {
+          "if": { "properties": { "basis": { "const": "list_price_equivalent_usd" } }, "required": ["basis"] },
+          "then": { "properties": { "unit": { "const": "usd_cents" } } }
+        },
+        {
+          "description": "Estimator quantiles come only from the estimator; quota readings only from a quota source.",
+          "if": { "properties": { "basis": { "enum": ["estimate_p50", "estimate_p90"] } }, "required": ["basis"] },
+          "then": { "properties": { "source": { "const": "estimator" } } }
+        },
+        {
+          "if": { "properties": { "basis": { "const": "provider_quota_observation" } }, "required": ["basis"] },
+          "then": { "properties": { "source": { "const": "quota_source" } } }
+        },
+        {
+          "description": "A basis that is not an estimate or a quota reading never has the estimator or quota source; `unknown` basis has `unknown` source.",
+          "if": { "properties": { "basis": { "enum": ["tokens", "list_price_equivalent_usd", "reservation_hold"] } }, "required": ["basis"] },
+          "then": { "properties": { "source": { "not": { "enum": ["estimator", "quota_source"] } } } }
+        },
+        {
+          "if": { "properties": { "basis": { "const": "unknown" } }, "required": ["basis"] },
+          "then": { "properties": { "source": { "const": "unknown" } } }
+        }
+      ]
+    },
+    "coverage_flag": { "enum": ["covered", "not_covered", "unknown"] },
+    "gj3": {
+      "description": "Per-record GJ3 facts. The receiver recomputes these facts from the rest of the record and rejects a mismatch per record with reason `gj3_mismatch` (dead-lettered, non-retryable).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["definitions_version", "on_budget", "on_time", "overrun_class", "loop_detected", "post_hoc_regret", "unauthorized_boundary_crossing"],
+      "properties": {
+        "definitions_version": { "const": "gj3-v1", "description": "Metric definitions v1; wording to be confirmed before release (ADR-0028 D8)." },
+        "on_budget": { "type": ["boolean", "null"], "description": "settled <= admission P90; null when either side is unknown." },
+        "on_time": { "type": ["boolean", "null"], "description": "duration <= P90 duration; null when no duration estimate." },
+        "overrun_class": { "enum": ["none", "rational", "avoidable", "unclassified", "not_evaluable"] },
+        "loop_detected": { "type": "boolean" },
+        "post_hoc_regret": { "type": ["boolean", "null"] },
+        "unauthorized_boundary_crossing": { "type": ["boolean", "null"] }
+      }
+    }
+  }
+}

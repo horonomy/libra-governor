@@ -11,8 +11,11 @@ info:
 
     Every request described here is **outbound only**, from the daemon to
     a provider the operator configured in `config.json`'s `[extensions]`
-    block. The daemon never opens a new inbound HTTP listener for any of
-    this — the only new *inbound* surface HORO-1174 adds is
+    block. The extension surfaces never open an inbound HTTP listener of
+    their own (the opt-in gateway binds its own loopback listener, and the
+    planned `libra-governor dashboard` is a separate foreground process; see
+    `docs/egress-inventory.md` and ADR-0028, neither of which is part of this
+    contract) — the only new *inbound* surface HORO-1174 adds is
     `Request::RecordOutcome` on the existing Unix domain socket protocol
     (see `crates/protocol`), which is out of scope for this document.
 

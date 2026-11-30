@@ -105,6 +105,12 @@ prompt, or tool output, and there is deliberately no debug body-dump
 logging switch at any level. Any future feature that would change this default requires an
 explicit, separately reviewed decision — it is not the default posture.
 
+*Planned (ADR-0028, not implemented):* v0.0.6 proposes a read-only local
+dashboard (loopback only) and an **opt-in, default-off** metadata sync that
+would never carry prompts, source, tool output, secrets, paths, repository,
+branch, hostname or OS user. Until it lands, the paragraph above is the whole
+truth. See [`docs/egress-inventory.md`](docs/egress-inventory.md).
+
 ## Local data plane
 
 - **Language:** Rust (workspace: `crates/domain`, `crates/protocol`,

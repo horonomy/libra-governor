@@ -25,6 +25,15 @@ Audited at `main` 7af0f89 across the Rust workspace, `providers/`, `scripts/`,
   other variable. `doctor`'s `telemetry`
   finding separately states that Libra itself has no telemetry code path.
 
+> **Planned, not implemented (ADR-0028, HORO-2821).** v0.0.6 plans a local
+> dashboard listener and a second opt-in network client (metadata sync). The
+> rows marked *planned* below, and the "two opt-in clients" claim in the next
+> section, describe that design only. **Until the implementing lanes land,
+> every statement above and every non-planned row is the current truth: one
+> opt-in network client (the gateway), no sync, no dashboard.** Sync is
+> **off by default** when it exists: nothing is sent unless an operator enrols
+> and approves the exact field set.
+
 ## Authorized vs unauthorized
 
 | Class | Status | Authorizer |
@@ -34,6 +43,8 @@ Audited at `main` 7af0f89 across the Rust workspace, `providers/`, `scripts/`,
 | Operator-run provider processes (`providers/`) calling Jira/GitHub | Outside Libra's runtime; started and configured by the operator, not by the daemon | Operator |
 | Telemetry, crash reports, update checks | **None exist** | n/a |
 | Ledger/evidence batch upload (manual or monthly) | **Does not exist**; refused at config load by the adapter | n/a |
+| *Planned:* privacy-filtered task-metadata sync (`crates/sync-client`) | **Planned, not implemented.** Off by default; HTTPS only; no prompts, source, tool output, secrets, paths, repo, branch, hostname or OS user | Operator enrols and approves the field-set digest; founder mandate in HORO-2820 (ADR-0028) |
+| *Planned:* local dashboard listener (`crates/local-ui`) | **Planned, not implemented.** Foreground, read-only, loopback literal, per-run token; inbound only | Operator runs `libra-governor dashboard` |
 
 ## Pathways
 
@@ -57,6 +68,8 @@ Audited at `main` 7af0f89 across the Rust workspace, `providers/`, `scripts/`,
 | 14 | `harness/two-principal/Dockerfile` | `apt-get update`/`install` at line 67 | Image build for the dev harness | Developer | Not shipped | n/a |
 | 15 | `experiments/phase0` (Python) | `experiments/phase0/src/phase0/sources/swebench.py`, `s3_trajs.py` (dataset sources) | Workspace-excluded research code | Researcher | Not shipped | n/a |
 | 16 | CI/release workflows | `.github/workflows/*` | GitHub-hosted | Maintainers | Not part of the shipped runtime | n/a |
+| 17 | *Planned, not implemented:* dashboard listener | `crates/local-ui` served from `crates/cli/src/dashboard_cmd.rs` | Literal `127.0.0.1` (optionally `[::1]`), ephemeral port, Host allowlist, bearer token, GET/HEAD only, no CORS (ADR-0028 D2) | Operator runs the subcommand; exits on Ctrl-C or 30 min idle | Inbound only; serves read-only ledger-derived metadata to the local browser; no client | planned: `local-ui` tests; guard asserts `hyper`/`hyper-util` features exclude `client` |
+| 18 | *Planned, not implemented:* metadata sync client | `crates/sync-client`, driven from `crates/daemon/src/sync_tick.rs` (`SyncLease`/`SyncAck` over the daemon socket) | HTTPS only (loopback plaintext only behind an explicit test flag), host pinned at enrolment, no redirects, optional `--ca-file`; capped exponential backoff (15 min) | Operator `sync enroll` + approval of the field-set digest; **off by default** | Yes, by design: closed `SyncTaskRecordV1` metadata only (`schemas/sync/0.1`, `additionalProperties: false`). Never prompts, source, tool output, secrets, paths, repo, branch, hostname, OS user | planned: schema fixtures (`schemas/sync/0.1/validate.py`), destination-rule tests, guard allowlist entries |
 
 Checked and absent: `reqwest`, `ureq`, `curl`, `isahc`, `surf`, `attohttpc`,
 `tungstenite`, `native-tls`, `openssl` (none in `Cargo.lock`); `UdpSocket`,
@@ -94,6 +107,21 @@ Checked and absent: `reqwest`, `ureq`, `curl`, `isahc`, `surf`, `attohttpc`,
   - every `crates/*` directory is a workspace member.
 - Gateway and extension destination rules and the evidence transport policy,
   as pinned by the tests in the table.
+
+## Planned guard changes (ADR-0028 D4; not made)
+
+When the dashboard and sync lanes land, the guard changes in the same PRs and
+this document is updated from *planned* to *delivered*:
+
+- `local-ui`: **not** in `SOURCE_ALLOWLIST` (its source stays scanned); added
+  to `DEP_ALLOWLIST` only; new assertion that its `hyper`/`hyper-util`
+  features exclude `client`; its entry point appears in `ENTRY_POINTS` and is
+  allowlisted only in `crates/cli/src/dashboard_cmd.rs`.
+- `sync-client`: holds a real client, so it joins `DEP_ALLOWLIST` and
+  `SOURCE_ALLOWLIST` like `gateway`, with destination-rule tests as its pinning
+  tests; its entry point is allowlisted only in the daemon's `sync_tick.rs`.
+- Public claim after delivery: **two opt-in network clients** (gateway,
+  metadata sync), both default-off.
 
 ## What is NOT enforced
 
