@@ -19,7 +19,9 @@ info:
       to `sessionStorage` and removes it from the address bar with
       `history.replaceState`. It never appears in a path, query parameter or
       cookie.
-    - `GET` and `HEAD` only. No CORS headers. A foreign `Origin` is `403`; a
+    - `GET` and `HEAD` only. No CORS headers. These apply to EVERY operation,
+      including `/` and `/assets/{file}`: any other method is `405` and a
+      foreign `Origin` is `403` (`forbidden_origin`). A
       `Host` outside the loopback allowlist, or a missing `Host`, is `421`
       (fail closed).
     - Responses carry `Cache-Control: no-store` and
@@ -77,6 +79,7 @@ paths:
       responses:
         "200": { description: HTML page., content: { text/html: { schema: { type: string } } } }
         "405": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
         "421": { $ref: "#/components/responses/Error" }
   /assets/{file}:
     get:
@@ -91,6 +94,7 @@ paths:
         "200": { description: Asset bytes., content: { "*/*": { schema: { type: string, format: binary } } } }
         "404": { $ref: "#/components/responses/Error" }
         "405": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
         "421": { $ref: "#/components/responses/Error" }
   /api/v1/meta:
     get:
@@ -129,6 +133,7 @@ paths:
               schema: { $ref: "#/components/schemas/BudgetResponse" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+        "405": { $ref: "#/components/responses/Error" }
         "421": { $ref: "#/components/responses/Error" }
   /api/v1/tasks:
     get:
@@ -148,6 +153,8 @@ paths:
               schema: { $ref: "#/components/schemas/TaskListResponse" }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "405": { $ref: "#/components/responses/Error" }
         "421": { $ref: "#/components/responses/Error" }
   /api/v1/tasks/{id}:
     get:
@@ -164,6 +171,8 @@ paths:
               schema: { $ref: "#/components/schemas/TaskResponse" }
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "405": { $ref: "#/components/responses/Error" }
         "421": { $ref: "#/components/responses/Error" }
   /api/v1/metrics:
     get:
@@ -181,6 +190,8 @@ paths:
               schema: { $ref: "#/components/schemas/MetricsResponse" }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "405": { $ref: "#/components/responses/Error" }
         "421": { $ref: "#/components/responses/Error" }
   /api/v1/sync:
     get:
@@ -199,6 +210,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/SyncResponse" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "405": { $ref: "#/components/responses/Error" }
         "421": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
@@ -505,6 +518,14 @@ components:
               type: object
               additionalProperties: { type: integer, minimum: 0 }
               description: Counts of dead-lettered records by reason code (including `record_conflict` and `installation_mismatch`); counts only.
+            batch_conflict:
+              type: integer
+              minimum: 0
+              description: Count of batch-level `409`s (stored digest for the `(tenant, installation, batch_id)` differs from the records sent). After the first, the same records are re-batched under a fresh `batch_id`; 3 consecutive `409`s pause sync with reason `batch_conflict` (ADR-0028 D9).
+            pause_detail:
+              type: [string, "null"]
+              maxLength: 128
+              description: The server's batch-level reason code when `pause_reason` is `unexpected_response` (for example an inconsistent `sync_gap`, `synthetic` in a real tenant, a record count outside 1..100 or an oversize body, all answered with a batch-level `422`); a code only, never record content.
             consecutive_failures: { type: integer, minimum: 0 }
             last_ack_at: { type: [string, "null"], format: date-time }
             next_retry_at: { type: [string, "null"], format: date-time }
