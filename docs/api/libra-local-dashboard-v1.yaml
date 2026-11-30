@@ -11,17 +11,30 @@ info:
 
     - Served by a foreground process on the literal loopback address
       `127.0.0.1` (optionally `[::1]`), ephemeral port, for one run only.
-    - Every request needs `Authorization: Bearer <per-run token>`. The token
-      is delivered to the browser only in the URL fragment (`#t=`) and kept in
-      `sessionStorage`; it is never a query parameter or cookie.
+    - Every `/api/*` request needs `Authorization: Bearer <per-run token>`.
+      The static page (`/`, `/index.html`) and `/assets/*` are served WITHOUT
+      the token (`security: []`): the browser must load them before script can
+      read the fragment, and they contain no data. The token is delivered to
+      the browser only in the URL fragment (`#t=`); on load the page moves it
+      to `sessionStorage` and removes it from the address bar with
+      `history.replaceState`. It never appears in a path, query parameter or
+      cookie.
     - `GET` and `HEAD` only. No CORS headers. A foreign `Origin` is `403`; a
-      `Host` outside the loopback allowlist is `421`.
+      `Host` outside the loopback allowlist, or a missing `Host`, is `421`
+      (fail closed).
     - Responses carry `Cache-Control: no-store` and
       `X-Content-Type-Options: nosniff`. HTML assets carry
       `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`
       and `Referrer-Policy: no-referrer`.
     - The server never writes the ledger, never spawns the daemon, and holds
       no HTTP client.
+    - This is a local, loopback, token-protected view. `/api/v1/budget` embeds
+      the status document unchanged, which includes local identifiers
+      (`state_dir`, `config.path`, executor `session_id` and `agent_id`).
+      They are returned to the local browser as-is and are NEVER synced: the
+      sync record (`schemas/sync/0.1`) has no such fields. The "no paths or
+      secrets" rule below applies to this API's own `reason` strings, not to
+      the embedded status document.
 
     ## Honesty rules (apply to every operation)
 
@@ -54,6 +67,31 @@ security:
 tags:
   - name: dashboard
 paths:
+  /:
+    get:
+      operationId: getIndex
+      tags: [dashboard]
+      summary: The dashboard page (static, token-free).
+      description: Static HTML; contains no data. Also served at `/index.html`.
+      security: []
+      responses:
+        "200": { description: HTML page., content: { text/html: { schema: { type: string } } } }
+        "405": { $ref: "#/components/responses/Error" }
+        "421": { $ref: "#/components/responses/Error" }
+  /assets/{file}:
+    get:
+      operationId: getAsset
+      tags: [dashboard]
+      summary: A committed front-end asset (static, token-free).
+      description: Build output embedded in the binary (ADR-0028 D3); no data, no remote references.
+      security: []
+      parameters:
+        - { name: file, in: path, required: true, schema: { type: string, pattern: "^[A-Za-z0-9._-]{1,128}$" } }
+      responses:
+        "200": { description: Asset bytes., content: { "*/*": { schema: { type: string, format: binary } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "405": { $ref: "#/components/responses/Error" }
+        "421": { $ref: "#/components/responses/Error" }
   /api/v1/meta:
     get:
       operationId: getMeta
@@ -76,8 +114,10 @@ paths:
       summary: Local monthly shared-budget posture.
       description: |
         Embeds the `libra.shared-budget-status.v1` document UNCHANGED under
-        `status` (same bytes `shared-budget status --json` prints). The
-        dashboard adds only the envelope. When the daemon is unreachable the
+        `status` (same bytes `shared-budget status --json` prints), including
+        its local identifiers (`state_dir`, `config.path`, executor
+        `session_id`/`agent_id`); the response is local-only and never synced.
+        The dashboard adds only the envelope. When the daemon is unreachable the
         embedded document has `state: daemon_unreachable` and `view_state` is
         `unavailable`; the server does not start the daemon. Live posture is
         cached for at least 2 seconds.
@@ -242,6 +282,17 @@ components:
         usd_meaning: { type: string }
         pricing_version: { type: string }
         not_covered: { type: array, items: { type: string } }
+    GuaranteeSlug:
+      type: string
+      enum: [admission_bounded_cooperative, gateway_reserved_modelled_worst_case, admission_bounded_cooperative_authority_reserved, none, unknown]
+      description: |
+        Same enum as `schemas/sync/0.1/task-record.schema.json` `guarantee`,
+        mapped 1:1 from the status `guarantee` string (ADR-0028 D5 table):
+        `SHARED_BUDGET_GUARANTEE`, `SHARED_BUDGET_GUARANTEE_GATEWAY`,
+        `SHARED_BUDGET_GUARANTEE_ENTERPRISE` in
+        `crates/protocol/src/shared_budget.rs`. Unrecognised strings map to
+        `unknown`. No slug means "hard cap"; "hard cap" wording needs ADR-0026's
+        qualifiers "modelled worst case" and "gateway-routed".
     OutcomeClass:
       type: string
       enum: [succeeded, failed, abandoned, unattested]
@@ -336,7 +387,7 @@ components:
         held: { $ref: "#/components/schemas/Amount" }
         admission_p50: { $ref: "#/components/schemas/Amount" }
         admission_p90: { $ref: "#/components/schemas/Amount" }
-        guarantee: { type: string, description: Pass-through guarantee label in force for this task. }
+        guarantee: { $ref: "#/components/schemas/GuaranteeSlug" }
         coverage: { $ref: "#/components/schemas/Coverage" }
         ledger_freshness:
           oneOf:
@@ -436,11 +487,20 @@ components:
             sync_state:
               type: string
               enum: [not_enrolled, enrolled_unapproved, active, paused_by_operator, paused_schema_change, disabled]
-              description: "`not_enrolled` is the default; sync is off."
+              description: "`not_enrolled` is the default; sync is off. Outbox rows are written only in `active`: nothing accumulates while enrolled-but-unapproved, paused or disabled (ADR-0028 D6)."
             schema_version: { const: libra.sync.task-record/0.1 }
             field_set_digest: { type: [string, "null"], pattern: "^[0-9a-f]{64}$" }
             approved_field_set_digest: { type: [string, "null"], pattern: "^[0-9a-f]{64}$" }
             outbox_pending: { type: integer, minimum: 0 }
-            sync_gap_count: { type: integer, minimum: 0 }
+            sync_gap_count: { type: integer, minimum: 0, description: "Sum of per-batch `sync_gap.count` deltas plus losses not yet reported." }
+            pause_reason:
+              type: [string, "null"]
+              enum: [null, operator, schema_changed, schema_version_unsupported, field_set_digest_rejected, credential_rejected, installation_mismatch, batch_conflict_repeated, destination_refused, redirect_refused, unexpected_response]
+              description: Why sync is paused (ADR-0028 D9); null when not paused.
+            dead_lettered:
+              type: object
+              additionalProperties: { type: integer, minimum: 0 }
+              description: Counts of dead-lettered records by reason code; counts only.
+            consecutive_failures: { type: integer, minimum: 0 }
             last_ack_at: { type: [string, "null"], format: date-time }
             next_retry_at: { type: [string, "null"], format: date-time }
