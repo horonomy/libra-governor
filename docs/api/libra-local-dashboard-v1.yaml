@@ -495,12 +495,16 @@ components:
             sync_gap_count: { type: integer, minimum: 0, description: "Sum of per-batch `sync_gap.count` deltas plus losses not yet reported." }
             pause_reason:
               type: [string, "null"]
-              enum: [null, operator, schema_changed, schema_version_unsupported, field_set_digest_rejected, credential_rejected, installation_mismatch, batch_conflict_repeated, destination_refused, redirect_refused, unexpected_response]
+              enum: [null, operator, schema_changed, schema_version_unsupported, field_set_digest_rejected, credential_rejected, installation_mismatch, batch_conflict, destination_refused, redirect_refused, unexpected_response]
               description: Why sync is paused (ADR-0028 D9); null when not paused.
+            record_conflict:
+              type: integer
+              minimum: 0
+              description: Records dead-lettered with reason `record_conflict` (same `record_id`, different digest already stored); an operator-visible integrity warning, never retried unchanged (ADR-0028 D9).
             dead_lettered:
               type: object
               additionalProperties: { type: integer, minimum: 0 }
-              description: Counts of dead-lettered records by reason code; counts only.
+              description: Counts of dead-lettered records by reason code (including `record_conflict` and `installation_mismatch`); counts only.
             consecutive_failures: { type: integer, minimum: 0 }
             last_ack_at: { type: [string, "null"], format: date-time }
             next_retry_at: { type: [string, "null"], format: date-time }
