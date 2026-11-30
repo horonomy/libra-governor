@@ -214,7 +214,7 @@ shown as-is, with explicit empty/stale/unavailable states in the API.
   dropped and counted. Each batch carries `sync_gap` as a **per-batch delta**
   (records lost since the previous acknowledged batch: overflow, rows not
   queued while paused, dead-lettered rows, including `record_conflict` rows); `since` is non-null if and only
-  if `count > 0`. The dashboard sums deltas over distinct `batch_id`s and
+  if `count > 0`. The dashboard sums deltas over distinct `batch_id`s (a re-batch after a `409` uses a fresh `batch_id`, so its delta is counted once) and
   shows the total as unknown coverage, never as zero.
 - **Enrolment.** `sync enroll --endpoint <https-url> --installation-id <uuid> --credential-stdin [--ca-file <path>]`.
   The credential is read from stdin only (never an argument) and stored in a
@@ -224,7 +224,12 @@ shown as-is, with explicit empty/stale/unavailable states in the API.
   schema (`schemas/sync/0.1/README.md`), so any change to a field, enum,
   pattern, length, type or const alters it and **pauses sync** until
   re-approved; only `$id`, `title`, `description`, `$comment` and the
-  `synthetic` fixture marker are excluded. The record's `policy_fingerprint`
+  `synthetic` fixture marker are excluded. The canonical form is: keys
+  sorted, no whitespace, arrays in schema order (so `enum` order matters);
+  exclusion applies to those keywords at schema level only (a property
+  literally named `description` or `title` inside `properties` is NOT
+  stripped); `canonical_schema` in `schemas/sync/0.1/validate.py` is the
+  reference implementation. The record's `policy_fingerprint`
   is an HMAC-SHA256 keyed with an installation-local random salt (a bare hash
   of a low-entropy policy would be guessable), so it identifies a policy
   within one installation only.
@@ -240,8 +245,11 @@ shown as-is, with explicit empty/stale/unavailable states in the API.
     test-only flag), unspecified, link-local (`169.254.0.0/16`, `fe80::/10`,
     which includes the cloud metadata address `169.254.169.254`), private
     (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`), CGNAT
-    (`100.64.0.0/10`), multicast, broadcast or reserved, or an IPv4-mapped
-    form of any of these. The client then connects to the **checked address
+    (`100.64.0.0/10`), multicast, broadcast or reserved, documentation
+    (`2001:db8::/32`), NAT64 (`64:ff9b::/96`), 6to4 (`2002::/16`) or Teredo
+    (`2001::/32`), or an IPv4-mapped or IPv4-compatible form of any of these.
+    Any IPv4 address embedded in an IPv6 address (mapped, compatible, NAT64,
+    6to4, Teredo) is extracted and checked against the IPv4 deny list too. The client then connects to the **checked address
     itself** (the resolved socket address is pinned for that connection; TLS
     still verifies the pinned hostname), so a second DNS answer cannot swap in
     a denied address. The check repeats on every reconnect, including after a
@@ -261,9 +269,11 @@ The public claim changes from "one opt-in network client (the gateway)" to
 Both are off by default, and nothing is sent unless the operator enrols and
 approves.** Loopback extension webhooks and the local dashboard listener are
 unchanged in kind (loopback only). This must be stated prominently wherever
-the egress posture is described; the README's "no cross-machine sync"
-statements and `doctor`'s telemetry finding need matching updates in the
-implementing lanes (not made here; code and CLI output are out of scope).
+the egress posture is described; the implementing lanes must update `README.md` ("no telemetry, update check,
+or upload" at ~597-614 and ~745; "No cross-machine sync or telemetry"),
+`docs/adr/0026-local-monthly-shared-budget.md` (~911: local-only export, no
+upload) and `doctor`'s telemetry finding (not made here; code and CLI output
+are out of scope).
 
 ### D8. GJ3 metric definitions v1
 
@@ -294,10 +304,10 @@ The golden fixtures in `schemas/sync/0.1/fixtures/` pin these definitions.
 The control plane's ingest contract (record_id is a UUID v5 dedup key;
 per-record `accepted | duplicate | rejected | conflict` inside a `200` batch
 response; batch-level `409`, `422`, `401`, `403`) maps to client actions as
-below. `batch_id` is unique per `(tenant, installation, batch_id)` on the
-control plane; a `409` means the same `batch_id` arrived with a different
-canonical digest of the `records` array (the replay digest covers only that
-array). The
+below. `batch_id` is unique per exactly `(tenant, installation, batch_id)` on the
+control plane; a `409` means the stored digest for that triple differs from
+the digest of the records just sent (the replay digest covers only the
+`records` array). The
 whole path runs in the daemon's `sync_tick`, off the admission path:
 **no response, error or outage ever blocks, delays or changes admission.**
 
@@ -305,10 +315,11 @@ whole path runs in the daemon's `sync_tick`, off the admission path:
 |---|---|---|
 | `200`, record `accepted` | ack: delete the row | `last_ack_at` advances; `outbox_pending` falls |
 | `200`, record `duplicate` | ack: delete the row (already stored; redelivery is idempotent) | counted as `duplicate_acked` |
-| `200`, record `rejected` | dead-letter: row moved to the dead-letter set with the server's reason code only; counted, added to the next `sync_gap` delta; never retried. Reason `installation_mismatch` is handled the same way | `dead_lettered` by reason, `last_rejection` |
+| `200`, record `rejected` | dead-letter: row moved to the dead-letter set with the server's reason code only; counted, added to the next `sync_gap` delta; never retried. Reasons `installation_mismatch`, `unknown_record_version`, `record_id` mismatch and `gj3_mismatch` are handled the same way | `dead_lettered` by reason, `last_rejection` |
 | `200`, record `conflict` (same `record_id`, different digest already stored) | dead-letter the row with reason `record_conflict`; never retried unchanged, never silently dropped; an operator-visible integrity warning | `record_conflict` counter, `dead_lettered` reason `record_conflict` |
-| `409` (same `batch_id`, different canonical `records` digest; a client bug) | keep rows; resend the **identical** records under the **same** `batch_id`. The outbox persists `batch_id` and the records digest so a retry is byte-identical for `records`. After 3 consecutive `409`s, pause | `batch_conflict` count; on pause, reason `batch_conflict` |
+| `409` (stored digest for this `(tenant, installation, batch_id)` differs from the sent records) | keep rows; after the **first** `409` re-batch the same records under a **fresh** `batch_id` (safe: `record_id` dedup makes the redelivery idempotent). The outbox persists `batch_id` and the records digest so a retry of the same `batch_id` is byte-identical for `records`. Count `batch_conflict`; after 3 consecutive `409`s, pause | `batch_conflict` count; on pause, reason `batch_conflict` |
 | `422` unknown `schema_version` or `field_set_digest` | keep rows, **pause**; never resend under a digest the server rejected | `paused`, reason `schema_version_unsupported` or `field_set_digest_rejected`, shown to the operator |
+| `422` any other batch-level reason: inconsistent `sync_gap`; envelope `synthetic: true` in a real tenant; `records` count outside 1..100; oversize body (the control plane answers a batch-level `422`, never `413`) | keep rows, **pause** (a client bug; never resend unchanged) | `paused`, reason `unexpected_response`, with the server's reason code as detail in `sync status` |
 | `401` | keep rows, **pause** | `paused`, reason `credential_rejected` (re-run `sync enroll` with a new credential) |
 | `403` (batch-envelope `installation_id` differs from the credential's installation) | keep rows, **pause** | `paused`, reason `installation_mismatch` (credential/installation error) |
 | `429`, `5xx`, timeout | keep rows; capped exponential backoff with jitter (honour `Retry-After`; ceiling 15 minutes) | `next_retry_at`, `consecutive_failures` |
@@ -316,14 +327,21 @@ whole path runs in the daemon's `sync_tick`, off the admission path:
 | destination refused by the resolved-address deny-list, or any `3xx` | keep rows, **pause** | `paused`, reason `destination_refused` or `redirect_refused` |
 | any other `4xx` | keep rows, **pause** (a client bug; do not guess) | `paused`, reason `unexpected_response` |
 
-Retries resend the same `records`; `sync_gap` and `sent_at` may change between
-retries because the replay digest excludes the envelope. Synthetic handling: a
+`sync_gap` and `sent_at` may differ between retries of the SAME `batch_id`
+because the replay digest covers `records` only; a `409` is never caused by
+those, so it is answered with a fresh `batch_id`, not a resend. Synthetic handling: a
 real tenant rejects synthetic records per record and answers `422` to an
 envelope `synthetic: true`; a synthetic (test-mode) tenant rejects
 non-synthetic records. A Governor in test mode therefore sends
 `synthetic: true` on both the batch and each of its records. A per-record
-`rejected` with reason `installation_mismatch` is dead-lettered and counted;
-only the batch-envelope `403` pauses.
+`rejected` is dead-lettered and counted, whatever the reason:
+`installation_mismatch`, `unknown_record_version`, a `record_id` that does not
+match its UUID v5 name, or `gj3_mismatch` (the receiver recomputes the gj3
+facts from the record and rejects a mismatch; non-retryable). Only the
+batch-envelope `403` pauses.
+
+The client never sends an empty batch and never more than 100 records: the
+minimum is 1 and an outbox larger than 100 rows is split across batches.
 
 While paused no new row is written; each task closed meanwhile is counted in
 `sync_gap` (see D6). The outbox row cap still applies to kept rows. Dead-letter
