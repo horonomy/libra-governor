@@ -2,13 +2,13 @@ import { useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { EmptyState, ErrorState, LoadingState, Money, Pill, StaleBanner, UnavailableState } from "@libra/ui";
 import { useTasks } from "../../api/hooks";
-import { ApiError } from "../../api/client";
+import { errorText } from "../../layout/ViewGate";
 import { formatDuration, formatTime } from "../../lib/format";
 import { OUTCOME_LABEL } from "../../lib/labels";
 
 const FILTERS = ["all", "succeeded", "failed", "abandoned", "unattested"] as const;
 
-export function OutcomePill({ outcome }: { outcome: string }): ReactNode {
+export function OutcomePill({ outcome }: { outcome: keyof typeof OUTCOME_LABEL }): ReactNode {
   const tone = outcome === "succeeded" ? "ok" : outcome === "failed" ? "danger" : outcome === "abandoned" ? "warn" : "neutral";
   return <Pill tone={tone}>{OUTCOME_LABEL[outcome] ?? "Outcome unknown"}</Pill>;
 }
@@ -20,12 +20,8 @@ export function TasksScreen(): ReactNode {
   let body: ReactNode;
   if (query.isPending) body = <LoadingState />;
   else if (query.isError) {
-    const unauthorized = query.error instanceof ApiError && query.error.kind === "unauthorized";
-    body = (
-      <ErrorState title={unauthorized ? "Dashboard token missing or rejected" : "Could not load tasks"}>
-        {unauthorized ? "Open the exact URL printed by libra-governor dashboard." : "The server response could not be used."}
-      </ErrorState>
-    );
+    const e = errorText(query.error);
+    body = <ErrorState title={e.title}>{e.body}</ErrorState>;
   } else {
     const pages = query.data.pages;
     const first = pages[0];
@@ -93,6 +89,9 @@ export function TasksScreen(): ReactNode {
   return (
     <>
       <h1>Tasks</h1>
+      <p className="muted">
+        Admission is Libra&apos;s budget check before work starts. P90 is the estimate that 9 in 10 similar tasks stay under.
+      </p>
       <label className="field">
         Outcome
         <select value={filter} onChange={(e) => setFilter(e.target.value as (typeof FILTERS)[number])}>

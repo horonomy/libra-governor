@@ -81,36 +81,60 @@ export function RatioBar({ title, met, notMet, notEvaluable }: RatioBarProps): R
   );
 }
 
-export interface RangeBarProps {
-  title: string;
-  p50: number | null;
-  p90: number | null;
-  actual: number | null;
-  format: (n: number) => string;
+export interface RangeMark {
+  key: string;
+  name: string;
+  kind: "estimate_p50" | "estimate_p90" | "actual";
+  /** Numeric position on the shared axis; null when the amount is unknown. */
+  value: number | null;
+  /** Text formatted from the mark's OWN amount (unit and basis), e.g. "$9.00" or "unknown". */
+  text: string;
 }
 
-/** Places an actual value against the P50 and P90 estimates on one axis. Unknown values are listed, not drawn. */
-export function RangeBar({ title, p50, p90, actual, format }: RangeBarProps): ReactNode {
-  const known = [p50, p90, actual].filter((n): n is number => n !== null);
-  const max = known.length > 0 ? Math.max(...known, 1) : 1;
-  const pos = (n: number) => `${Math.min(100, Math.max(0, (n / max) * 100))}%`;
-  const marks: ReadonlyArray<readonly [string, number | null, string]> = [
-    ["P50", p50, "estimate_p50"],
-    ["P90", p90, "estimate_p90"],
-    ["Actual", actual, "actual"],
-  ];
+export interface RangeBarProps {
+  title: string;
+  marks: RangeMark[];
+  /** True only when every known mark has the same unit, so one axis is honest. Otherwise values are listed separately. */
+  axis: boolean;
+}
+
+/**
+ * Places marks on one axis when they are comparable; otherwise only lists them.
+ * Unknown marks are listed as "unknown" and never drawn, and never hide the others.
+ */
+export function RangeBar({ title, marks, axis }: RangeBarProps): ReactNode {
+  const known = marks.filter((m): m is RangeMark & { value: number } => m.value !== null);
+  const max = known.length > 0 ? Math.max(...known.map((m) => m.value), 1) : 1;
+  const pct = (n: number) => Math.min(100, Math.max(0, (n / max) * 100));
   return (
     <figure className="lb-chart">
       <figcaption className="lb-chart-title">{title}</figcaption>
-      <div className="lb-range" aria-hidden="true">
-        {marks.map(([name, v, kind]) =>
-          v === null ? null : <span key={name} className="lb-range-mark" data-kind={kind} style={{ left: pos(v) }} />,
-        )}
-      </div>
+      {axis && known.length > 0 ? (
+        <div className="lb-range" aria-hidden="true">
+          {marks.map((m, i) => {
+            if (m.value === null) return null;
+            const p = pct(m.value);
+            return (
+              <span key={m.key}>
+                <span className="lb-range-mark" data-kind={m.kind} style={{ left: `${p}%` }} />
+                <span
+                  className="lb-range-label"
+                  data-align={p > 80 ? "end" : p < 20 ? "start" : "mid"}
+                  style={{ left: `${p}%`, top: `${1.5 + i * 1.1}rem` }}
+                >
+                  {m.name}
+                </span>
+              </span>
+            );
+          })}
+        </div>
+      ) : (
+        <p className="lb-range-note">These values use different units, so they are listed rather than drawn on one axis.</p>
+      )}
       <ul className="lb-legend">
-        {marks.map(([name, v]) => (
-          <li key={name}>
-            {name}: {v === null ? "unknown" : format(v)}
+        {marks.map((m) => (
+          <li key={m.key}>
+            <span className="lb-key" data-kind={m.kind} aria-hidden="true" /> {m.name}: {m.text}
           </li>
         ))}
       </ul>

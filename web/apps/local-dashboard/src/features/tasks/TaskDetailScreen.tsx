@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 import { Link, useParams } from "react-router";
-import { Card, Coverage, Fact, FactList, GuaranteeLabel, Money, Pill, RangeBar, formatAmount } from "@libra/ui";
+import { Card, Coverage, Fact, FactList, GuaranteeLabel, Money, Pill, RangeBar, formatAmount, type RangeMark } from "@libra/ui";
 import { useTask } from "../../api/hooks";
-import type { TaskT } from "../../api/schemas";
+import type { AmountT, TaskT } from "../../api/schemas";
 import { describeFreshness, formatDuration, formatTime, triState } from "../../lib/format";
 import { OVERRUN_LABEL } from "../../lib/labels";
 import { ViewGate } from "../../layout/ViewGate";
@@ -13,6 +13,21 @@ function TaskContent({ task }: { task: TaskT }): ReactNode {
   const gj3 = task.gj3;
   const overrun = gj3 ? OVERRUN_LABEL[gj3.overrun_class] : undefined;
   const p50 = task.admission_p50;
+  const amountMarks: ReadonlyArray<readonly [string, string, RangeMark["kind"], AmountT | undefined]> = [
+    ["p50", "P50", "estimate_p50", p50],
+    ["p90", "P90", "estimate_p90", task.admission_p90],
+    ["settled", "Settled", "actual", task.settled],
+  ];
+  // Each mark is formatted from its own amount; one axis is drawn only when all known marks share a unit.
+  const marks: RangeMark[] = amountMarks.map(([key, name, kind, a]) => ({
+    key,
+    name,
+    kind,
+    value: a?.value ?? null,
+    text: a ? formatAmount(a) : "not reported",
+  }));
+  const knownUnits = new Set(amountMarks.filter(([, , , a]) => a && a.value !== null).map(([, , , a]) => a!.unit));
+  const comparable = knownUnits.size <= 1;
   return (
     <>
       <Card title="Summary" id="summary">
@@ -32,7 +47,7 @@ function TaskContent({ task }: { task: TaskT }): ReactNode {
       <Card title="Estimate versus actual" id="estimate">
         <FactList>
           <Fact label="Estimate P50">{p50 ? <Money amount={p50} /> : "not reported"}</Fact>
-          <Fact label="Estimate P90 at admission">
+          <Fact label="Estimate P90 at admission (9 in 10 similar tasks stay under it)">
             <Money amount={task.admission_p90} />
           </Fact>
           <Fact label="Settled (actual)">
@@ -42,13 +57,7 @@ function TaskContent({ task }: { task: TaskT }): ReactNode {
             <Money amount={task.held} />
           </Fact>
         </FactList>
-        <RangeBar
-          title="P50, P90 and settled on one axis"
-          p50={p50?.value ?? null}
-          p90={task.admission_p90.value}
-          actual={task.settled.value}
-          format={(n) => formatAmount({ ...task.settled, value: n })}
-        />
+        <RangeBar title="P50, P90 and settled" marks={marks} axis={comparable} />
       </Card>
       <Card title="GJ3 facts (definitions gj3-v1)" id="gj3">
         {gj3 ? (
@@ -64,7 +73,7 @@ function TaskContent({ task }: { task: TaskT }): ReactNode {
         ) : (
           <p>No GJ3 facts reported for this task. They are unknown, not zero.</p>
         )}
-        <p className="muted">Definitions are v1 and their wording is unconfirmed (ADR-0028 D8).</p>
+        <p className="muted">These measures are provisional (version gj3-v1); their definitions may still change. The overrun class says why a task went over its estimate.</p>
       </Card>
       <Card title="Guarantee and coverage" id="guarantee">
         <GuaranteeLabel slug={task.guarantee} />

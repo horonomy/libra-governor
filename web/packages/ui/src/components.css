@@ -57,8 +57,16 @@
 [data-series="unknown"] { background: repeating-linear-gradient(45deg, var(--lb-series-unknown) 0 4px, transparent 4px 8px); }
 .lb-legend { display: flex; flex-wrap: wrap; gap: var(--lb-space-1) var(--lb-space-4); list-style: none; margin: var(--lb-space-2) 0 0; padding: 0; font-size: 0.8125rem; }
 .lb-swatch { display: inline-block; width: 0.75rem; height: 0.75rem; border-radius: 2px; vertical-align: -1px; border: 1px solid var(--lb-border); }
-.lb-range { position: relative; height: 1.25rem; border-bottom: 2px solid var(--lb-border); }
-.lb-range-mark { position: absolute; bottom: -2px; width: 3px; height: 1.25rem; background: var(--lb-text-muted); }
+.lb-range { position: relative; height: 5rem; margin-bottom: var(--lb-space-2); }
+.lb-range::before { content: ""; position: absolute; left: 0; right: 0; top: 1.125rem; border-top: 2px solid var(--lb-border); }
+.lb-range-mark { position: absolute; top: 0; width: 3px; height: 1.25rem; background: var(--lb-text-muted); }
+.lb-range-label { position: absolute; font-size: 0.75rem; color: var(--lb-text-muted); white-space: nowrap; transform: translateX(-50%); }
+.lb-range-label[data-align="end"] { transform: translateX(-100%); }
+.lb-range-label[data-align="start"] { transform: none; }
+.lb-range-note { margin: 0; font-size: 0.8125rem; color: var(--lb-text-muted); }
+.lb-key { display: inline-block; width: 0.25rem; height: 0.875rem; background: var(--lb-text-muted); vertical-align: -2px; }
+.lb-key[data-kind="estimate_p90"] { background: var(--lb-series-held); }
+.lb-key[data-kind="actual"] { background: var(--lb-series-settled); width: 0.375rem; }
 .lb-range-mark[data-kind="estimate_p90"] { background: var(--lb-series-held); }
 .lb-range-mark[data-kind="actual"] { background: var(--lb-series-settled); width: 5px; }
 
