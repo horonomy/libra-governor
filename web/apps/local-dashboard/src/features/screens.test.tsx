@@ -1,14 +1,12 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { axe } from "vitest-axe";
-import * as matchers from "vitest-axe/matchers";
+import "vitest-axe/extend-expect";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { setScenario } from "../mocks/handlers";
 import { renderApp } from "../test/render";
 import { SYNC_RECORD_FIELDS } from "./sync/syncFields";
-
-expect.extend(matchers);
 
 /** Text of the page without passthrough strings (server-supplied wording is shown verbatim and may legitimately mention a provider bill). */
 function ownText(container: HTMLElement): string {
@@ -22,7 +20,6 @@ const ROUTES = ["/budget", "/tasks", "/tasks/task-synthetic-0004", "/metrics", "
 describe("ADR-0028 honesty rules, every screen", () => {
   it.each(ROUTES)("%s never labels list-price USD as a bill", async (route) => {
     const { container } = renderApp(route);
-    await waitFor(() => expect(screen.queryByRole("status", { name: "" , busy: true })).toBeNull());
     await screen.findByRole("heading", { level: 1 });
     await waitFor(() => expect(container.querySelector('[data-kind="loading"]')).toBeNull());
     expect(ownText(container)).not.toMatch(/\bbill(ed|ing|s)?\b/i);
@@ -141,9 +138,9 @@ describe("Metrics", () => {
     expect(screen.getByText("2 of 3 met")).toBeInTheDocument();
     const overruns = screen.getByRole("region", { name: "Overruns" });
     expect(within(overruns).getByText("Unclassified overrun")).toBeInTheDocument();
-    expect(within(overruns).getByText("1 of 3", { exact: false, selector: "dd" })).toBeTruthy();
+    expect(overruns.textContent).toMatch(/Unclassified overrun\s*1 of 3/);
     expect(within(overruns).getAllByText(/not evaluable/i).length).toBeGreaterThan(0);
-    expect(screen.getByText(/1 task excluded as not evaluable/)).toBeInTheDocument();
+    expect(screen.getAllByText(/1 task excluded as not evaluable/)).toHaveLength(2);
   });
 
   it("a zero denominator reads as no evaluable tasks, never 0%", async () => {

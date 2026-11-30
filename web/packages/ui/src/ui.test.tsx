@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { axe } from "vitest-axe";
-import * as matchers from "vitest-axe/matchers";
+import "vitest-axe/extend-expect";
 import { describe, expect, it } from "vitest";
 import {
   BasisBadge,
@@ -21,8 +21,6 @@ import {
   guaranteeSlugFromStatus,
   type GuaranteeSlug,
 } from "./index";
-
-expect.extend(matchers);
 
 describe("Money", () => {
   it("renders list-price-equivalent USD with its basis and never calls it a bill", () => {

@@ -43,12 +43,12 @@ test("honesty: never says bill, shows unknown not zero, qualified wording, uncla
   await expect(page.getByText("Unclassified overrun")).toBeVisible();
 });
 
-test("responsive: task table becomes cards on a phone", async ({ page, isMobile }, info) => {
+test("responsive: on a phone the task table collapses to labelled cards", async ({ page }, info) => {
   test.skip(info.project.name !== "phone", "phone only");
-  void isMobile;
   await mockApi(page);
   await page.goto(`/#t=${SYNTHETIC_TOKEN}`);
   await page.evaluate(() => (window.location.hash = "#/tasks"));
-  const cell = page.getByRole("cell", { name: /Started/ }).first();
+  const cell = page.locator('td[data-label="Started"]').first();
   await expect(cell).toBeVisible();
+  expect(await page.evaluate(() => getComputedStyle(document.querySelector("td")!).display)).toBe("flex");
 });

@@ -32,7 +32,8 @@ export async function apiGet<T>(
   for (const [k, v] of Object.entries(options.params ?? {})) {
     if (v !== undefined && v !== "") query.set(k, String(v));
   }
-  const url = query.size > 0 ? `${path}?${query.toString()}` : path;
+  const qs = query.toString();
+  const url = qs ? `${path}?${qs}` : path;
 
   let response: Response;
   try {
