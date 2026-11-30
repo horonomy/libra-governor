@@ -50,6 +50,7 @@ export const GUARANTEE_TABLE: Readonly<Record<GuaranteeSlug, GuaranteeInfo>> = {
 
 const STATUS_STRING_TO_SLUG: Readonly<Record<string, GuaranteeSlug>> = {
   "admission-bounded-cooperative": "admission_bounded_cooperative",
+  // The real hooks-mode status string: `GUARANTEE_LABEL` in crates/cli/src/shared_budget_view.rs, emitted by render_json.
   "admission-bounded (cooperative)": "admission_bounded_cooperative",
   "gateway-reserved-modelled-worst-case": "gateway_reserved_modelled_worst_case",
   "admission-bounded-cooperative-authority-reserved": "admission_bounded_cooperative_authority_reserved",

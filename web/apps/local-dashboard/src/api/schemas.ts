@@ -15,6 +15,9 @@ import { z } from "zod";
 
 export const ViewState = z.enum(["ok", "empty", "stale", "unavailable"]);
 
+/** JSON numbers above 2**53-1 are not exact; they fail the parse instead of being shown. */
+const safeInt = z.number().int().min(-Number.MAX_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER);
+
 const viewShape = {
   view_state: ViewState,
   reason: z.string().max(300).nullish(),
@@ -37,7 +40,7 @@ function view<T extends z.ZodRawShape>(shape: T) {
  * and a response carrying it fails the parse instead of being displayed.
  */
 export const Amount = z.strictObject({
-  value: z.number().int().nullable(),
+  value: safeInt.nullable(),
   unit: z.enum(["usd_cents", "tokens"]),
   basis: z.enum([
     "list_price_equivalent_usd",
@@ -51,7 +54,7 @@ export const Amount = z.strictObject({
   source: z.enum(["hooks_transcript", "gateway", "codex", "ledger", "estimator", "quota_source", "unknown"]),
 });
 
-const AgeSecs = z.strictObject({ age_secs: z.number().int().min(0) });
+const AgeSecs = z.strictObject({ age_secs: safeInt.min(0) });
 export const LedgerFreshness = z.union([
   z.strictObject({ fresh: AgeSecs }),
   z.strictObject({ stale: AgeSecs }),
@@ -94,7 +97,7 @@ export const MetaResponse = view({
   contract: z.literal("libra.local-dashboard.v1"),
   product_version: z.string(),
   read_only: z.literal(true),
-  idle_exit_secs: z.number().int().optional(),
+  idle_exit_secs: safeInt.optional(),
   features: z.strictObject({
     budget: z.boolean(),
     tasks: z.boolean(),
@@ -107,7 +110,7 @@ export const BudgetResponse = view({
   status: SharedBudgetStatus.nullable(),
   guarantee: Guarantee.nullable(),
   ledger_freshness: LedgerFreshness.nullable(),
-  live_cache_age_ms: z.number().int().min(0),
+  live_cache_age_ms: safeInt.min(0),
   amounts: z
     .strictObject({
       monthly_cap: Amount.optional(),
@@ -130,7 +133,7 @@ export const Task = z.strictObject({
   state: z.enum(["open", "closed"]),
   started_at: z.string(),
   closed_at: z.string().nullish(),
-  duration_ms: z.number().int().min(0).nullish(),
+  duration_ms: safeInt.min(0).nullish(),
   outcome_class: OutcomeClass,
   settled: Amount,
   held: Amount,
@@ -150,16 +153,16 @@ export const TaskListResponse = view({
 export const TaskResponse = view({ task: Task });
 
 const Ratio = z.strictObject({
-  met: z.number().int().min(0),
-  not_met: z.number().int().min(0),
-  not_evaluable: z.number().int().min(0),
+  met: safeInt.min(0),
+  not_met: safeInt.min(0),
+  not_evaluable: safeInt.min(0),
 });
 const CoverageCounts = z.strictObject({
-  covered: z.number().int().min(0),
-  not_covered: z.number().int().min(0),
-  unknown: z.number().int().min(0),
+  covered: safeInt.min(0),
+  not_covered: safeInt.min(0),
+  unknown: safeInt.min(0),
 });
-const count = z.number().int().min(0);
+const count = safeInt.min(0);
 
 export const MetricsResponse = view({
   definitions_version: z.literal("gj3-v1"),

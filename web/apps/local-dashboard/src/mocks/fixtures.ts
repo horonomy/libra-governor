@@ -32,7 +32,7 @@ const NOT_COVERED = [
   "provider-side usage outside this machine",
 ];
 
-function status(state: "reported" | "not_configured" | "daemon_unreachable", guarantee = "admission-bounded-cooperative") {
+function status(state: "reported" | "not_configured" | "daemon_unreachable", guarantee = "admission-bounded (cooperative)") {
   const base = {
     schema: "libra.shared-budget-status.v1" as const,
     state,
@@ -61,7 +61,7 @@ const budgetOk: BudgetResponseT = {
   ...view("ok"),
   status: status("reported"),
   guarantee: {
-    label: "admission-bounded-cooperative",
+    label: "admission-bounded (cooperative)",
     usd_meaning: "Libra-accounted, list-price-equivalent USD at the pinned pricing version.",
     pricing_version: "2026-11-synthetic",
     not_covered: NOT_COVERED,
