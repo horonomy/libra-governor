@@ -28,8 +28,8 @@ function MetricsContent({ m }: { m: MetricsResponseT }): ReactNode {
   return (
     <>
       <p className="muted">
-        Definitions {m.definitions_version}: wording is unconfirmed until founder review. {m.tasks_counted} task
-        {m.tasks_counted === 1 ? "" : "s"} counted.
+        These measures are provisional (version {m.definitions_version}); their definitions may still change. {m.tasks_counted} task
+        {m.tasks_counted === 1 ? "" : "s"} counted. An overrun is a task that settled above its admission P90 estimate; the overrun class says why.
       </p>
       <RatioCard title="On budget" id="on-budget" r={m.on_budget} />
       <RatioCard title="On time" id="on-time" r={m.on_time} />
@@ -52,8 +52,8 @@ function MetricsContent({ m }: { m: MetricsResponseT }): ReactNode {
           </Fact>
         </FactList>
         <p className="muted">
-          Outcome-dependent classes are sparse because outcome authority needs a separate principal (ADR-0017). A large unclassified share
-          is the honest result, not a fault.
+          Outcomes only count when something other than the agent itself confirms them, so on a single-user install most overruns stay
+          unclassified. A large unclassified share is the honest result, not a fault.
         </p>
       </Card>
       <Card title="Outcomes" id="outcomes">
@@ -89,7 +89,7 @@ function MetricsContent({ m }: { m: MetricsResponseT }): ReactNode {
       <Card title="Delivery gaps" id="gap">
         {m.sync_gap_count > 0 ? (
           <p>
-            <Pill tone="warn">unknown coverage</Pill> {m.sync_gap_count} record{m.sync_gap_count === 1 ? "" : "s"} never reached the team
+            <Pill tone="warn">unknown coverage</Pill> {m.sync_gap_count} record{m.sync_gap_count === 1 ? " was" : "s were"} dropped before delivery to the team
             endpoint. Those tasks are unknown upstream, not zero.
           </p>
         ) : (

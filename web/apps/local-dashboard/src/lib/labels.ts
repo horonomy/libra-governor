@@ -1,17 +1,22 @@
-export const OUTCOME_LABEL: Record<string, string> = {
+import type { components } from "../api/generated/schema";
+
+type S = components["schemas"];
+
+/** Records keyed by the generated enums, so a missing or extra key fails typecheck. */
+export const OUTCOME_LABEL: Record<S["OutcomeClass"], string> = {
   succeeded: "Succeeded",
   failed: "Failed",
   abandoned: "Abandoned",
   unattested: "Outcome not attested",
 };
 
-export const OVERRUN_LABEL: Record<string, { name: string; explain: string }> = {
+export const OVERRUN_LABEL: Record<S["TaskGj3"]["overrun_class"], { name: string; explain: string }> = {
   none: { name: "No overrun", explain: "Settled at or under the admission P90." },
   rational: { name: "Rational overrun", explain: "Over the P90 on a successful outcome with no unauthorised boundary crossing." },
   avoidable: { name: "Avoidable overrun", explain: "Over the P90 on failure or abandonment, with loop detection, or with post-hoc regret." },
   unclassified: {
     name: "Unclassified overrun",
-    explain: "Over the P90, but the outcome is not attested or fits no class. Most overruns land here on a single-user install.",
+    explain: "Over the P90, but the outcome is not confirmed or fits no class. Most overruns land here on a single-user install.",
   },
   not_evaluable: {
     name: "Not evaluable",

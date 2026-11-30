@@ -38,20 +38,24 @@ function SyncContent({ s }: { s: SyncResponseT }): ReactNode {
         ) : null}
         <FactList>
           <Fact label="Records waiting to send">{s.outbox_pending}</Fact>
-          <Fact label="Records lost before delivery">
+          <Fact label="Records dropped before delivery">
             {s.sync_gap_count}
             {s.sync_gap_count > 0 ? <span className="muted"> (coverage unknown for these tasks)</span> : null}
           </Fact>
-          <Fact label="Consecutive failures">{s.consecutive_failures ?? "unknown"}</Fact>
+          <Fact label="Consecutive failures">{s.consecutive_failures ?? "not reported"}</Fact>
           <Fact label="Last acknowledged">{s.last_ack_at ? formatTime(s.last_ack_at) : "never"}</Fact>
           <Fact label="Next retry">{s.next_retry_at ? formatTime(s.next_retry_at) : "none scheduled"}</Fact>
-          <Fact label="Batch conflicts">{s.batch_conflict ?? 0}</Fact>
+          <Fact label="Batch conflicts">{s.batch_conflict ?? "not reported"}</Fact>
+          <Fact label="Record conflicts">{s.record_conflict ?? "not reported"}</Fact>
         </FactList>
         {(s.record_conflict ?? 0) > 0 ? (
           <p role="alert">
             <Pill tone="danger">integrity warning</Pill> {s.record_conflict} record{s.record_conflict === 1 ? "" : "s"} conflicted with a
             different version already stored and were set aside, not retried.
           </p>
+        ) : null}
+        {s.dead_lettered === undefined ? (
+          <p className="muted">Dead-lettered record counts: not reported.</p>
         ) : null}
         {dead.length > 0 ? (
           <>

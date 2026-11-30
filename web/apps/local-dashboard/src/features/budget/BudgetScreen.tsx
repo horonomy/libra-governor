@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Card, EmptyState, Fact, FactList, GuaranteeLabel, Money, Pill, StackedBar, guaranteeSlugFromStatus, formatAmount } from "@libra/ui";
 import { useBudget } from "../../api/hooks";
 import type { AmountT, BudgetResponseT } from "../../api/schemas";
-import { describeFreshness, formatTime } from "../../lib/format";
+import { describeFreshness, formatDuration, formatTime } from "../../lib/format";
 import { ViewGate } from "../../layout/ViewGate";
 
 
@@ -114,7 +114,7 @@ function BudgetContent({ data }: { data: BudgetResponseT }): ReactNode {
         ) : (
           <p>The server did not list any uncovered spend. Coverage beyond what Libra routes or hooks is not established.</p>
         )}
-        <p className="muted">Live posture cached {data.live_cache_age_ms} ms ago.</p>
+        <p className="muted">Live posture updated {formatDuration(data.live_cache_age_ms)} ago.</p>
       </Card>
     </>
   );
