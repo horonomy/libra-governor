@@ -43,3 +43,17 @@ two; `unknown` basis has a null value and source `unknown`.
 `sync_gap.count` is a per-batch delta (records lost since the previous
 acknowledged batch), not a running total. `since` is non-null if and only if
 `count > 0`.
+
+Retries resend the same `records` under the same `batch_id`; `sync_gap` and
+`sent_at` may differ between retries because the control plane's replay digest
+covers only the `records` array. `batch_id` is unique per
+`(tenant, installation, batch_id)`. Rows dead-lettered for `rejected` or
+`record_conflict` count toward the next `sync_gap` delta.
+
+## synthetic
+
+`synthetic: true` is a fixture/test-mode marker on the batch and on each
+record. A real tenant rejects synthetic records per record and answers `422`
+to an envelope with `synthetic: true`; a synthetic (test-mode) tenant rejects
+non-synthetic records. A Governor in test mode must therefore send
+`synthetic: true` on both the batch and its records.
