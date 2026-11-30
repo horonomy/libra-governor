@@ -1,0 +1,446 @@
+openapi: 3.1.0
+info:
+  title: Libra Governor - Local Dashboard API (libra.local-dashboard.v1)
+  version: "1.0.0"
+  description: |
+    PLANNED CONTRACT, NOT IMPLEMENTED. Nothing serves this API yet. It is the
+    read-only HTTP surface of `libra-governor dashboard` described in
+    `docs/adr/0028-local-dashboard-and-metadata-sync.md`.
+
+    ## Trust boundary
+
+    - Served by a foreground process on the literal loopback address
+      `127.0.0.1` (optionally `[::1]`), ephemeral port, for one run only.
+    - Every request needs `Authorization: Bearer <per-run token>`. The token
+      is delivered to the browser only in the URL fragment (`#t=`) and kept in
+      `sessionStorage`; it is never a query parameter or cookie.
+    - `GET` and `HEAD` only. No CORS headers. A foreign `Origin` is `403`; a
+      `Host` outside the loopback allowlist is `421`.
+    - Responses carry `Cache-Control: no-store` and
+      `X-Content-Type-Options: nosniff`. HTML assets carry
+      `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`
+      and `Referrer-Policy: no-referrer`.
+    - The server never writes the ledger, never spawns the daemon, and holds
+      no HTTP client.
+
+    ## Honesty rules (apply to every operation)
+
+    - Every amount is `{value, unit, basis, source}`. `basis` says what the
+      number is; it is never dropped for display convenience.
+    - Cooperative admission limits are never described as hard caps. The
+      `guarantee` string is passed through verbatim from
+      `libra.shared-budget-status.v1` (ADR-0026) and is never upgraded.
+    - Freshness (ADR-0022 `LedgerFreshness`, ADR-0015 gauge freshness) is passed
+      through, not recomputed. Unknown is reported as unknown, never as zero.
+    - Every view carries a `view_state`: `ok`, `empty` (nothing recorded yet),
+      `stale` (data present but past its freshness limit) or `unavailable`
+      (source could not be read; `reason` says why). Clients render each
+      state distinctly.
+    - Metric definitions are `gj3-v1`: labelled v1, wording to be confirmed
+      before release (ADR-0028 D8). Numerators and denominators are always
+      returned.
+  license:
+    name: Apache-2.0
+    identifier: Apache-2.0
+servers:
+  - url: http://127.0.0.1:{port}
+    description: Loopback literal only; the port is chosen per run.
+    variables:
+      port:
+        default: "0"
+        description: Ephemeral port printed by `libra-governor dashboard`.
+security:
+  - runToken: []
+tags:
+  - name: dashboard
+paths:
+  /api/v1/meta:
+    get:
+      operationId: getMeta
+      tags: [dashboard]
+      summary: Server identity, contract version, and what this run can read.
+      responses:
+        "200":
+          description: Meta document.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MetaResponse" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "405": { $ref: "#/components/responses/Error" }
+        "421": { $ref: "#/components/responses/Error" }
+  /api/v1/budget:
+    get:
+      operationId: getBudget
+      tags: [dashboard]
+      summary: Local monthly shared-budget posture.
+      description: |
+        Embeds the `libra.shared-budget-status.v1` document UNCHANGED under
+        `status` (same bytes `shared-budget status --json` prints). The
+        dashboard adds only the envelope. When the daemon is unreachable the
+        embedded document has `state: daemon_unreachable` and `view_state` is
+        `unavailable`; the server does not start the daemon. Live posture is
+        cached for at least 2 seconds.
+      responses:
+        "200":
+          description: Budget view.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BudgetResponse" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "421": { $ref: "#/components/responses/Error" }
+  /api/v1/tasks:
+    get:
+      operationId: listTasks
+      tags: [dashboard]
+      summary: Closed and open tasks recorded in the local ledger, newest first.
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, description: Opaque cursor from `next_cursor`., schema: { type: string, maxLength: 256 } }
+        - { name: since, in: query, schema: { type: string, format: date-time } }
+        - { name: outcome_class, in: query, schema: { $ref: "#/components/schemas/OutcomeClass" } }
+      responses:
+        "200":
+          description: Page of tasks.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TaskListResponse" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "421": { $ref: "#/components/responses/Error" }
+  /api/v1/tasks/{id}:
+    get:
+      operationId: getTask
+      tags: [dashboard]
+      summary: One task.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, minLength: 1, maxLength: 128 } }
+      responses:
+        "200":
+          description: Task view.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TaskResponse" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "421": { $ref: "#/components/responses/Error" }
+  /api/v1/metrics:
+    get:
+      operationId: getMetrics
+      tags: [dashboard]
+      summary: GJ3 v1 aggregates over the latest revision of each task.
+      parameters:
+        - { name: since, in: query, schema: { type: string, format: date-time } }
+        - { name: until, in: query, schema: { type: string, format: date-time } }
+      responses:
+        "200":
+          description: Aggregates with denominators and coverage.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MetricsResponse" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "421": { $ref: "#/components/responses/Error" }
+  /api/v1/sync:
+    get:
+      operationId: getSync
+      tags: [dashboard]
+      summary: Metadata-sync state (read-only; the dashboard cannot enrol, pause or send).
+      description: |
+        Mirrors `sync status`. Reports `not_enrolled` by default; sync is off
+        unless an operator enrolled and approved it on the command line. No
+        endpoint, credential or record content is returned, only state and
+        counts.
+      responses:
+        "200":
+          description: Sync state.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SyncResponse" }
+        "401": { $ref: "#/components/responses/Error" }
+        "421": { $ref: "#/components/responses/Error" }
+components:
+  securitySchemes:
+    runToken:
+      type: http
+      scheme: bearer
+      description: 256-bit per-run random token, constant-time compared. Never persisted.
+  responses:
+    Error:
+      description: Error. The body never echoes request headers or the token.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Problem" }
+  schemas:
+    Problem:
+      type: object
+      additionalProperties: false
+      required: [error, message]
+      properties:
+        error:
+          type: string
+          enum: [unauthorized, forbidden_origin, host_not_allowed, method_not_allowed, not_found, bad_request, header_too_large, timeout, internal]
+        message: { type: string, maxLength: 300 }
+    ViewState:
+      type: string
+      enum: [ok, empty, stale, unavailable]
+      description: ok = data present and fresh; empty = nothing recorded; stale = present but past its freshness limit; unavailable = source unreadable (see `reason`).
+    View:
+      type: object
+      required: [view_state, generated_at]
+      properties:
+        view_state: { $ref: "#/components/schemas/ViewState" }
+        reason:
+          type: [string, "null"]
+          maxLength: 300
+          description: Required when view_state is `unavailable` or `stale`; single line, no paths or secrets.
+        generated_at: { type: string, format: date-time }
+      allOf:
+        - if:
+            properties: { view_state: { enum: [unavailable, stale] } }
+          then:
+            required: [reason]
+            properties: { reason: { type: string, minLength: 1 } }
+    Amount:
+      type: object
+      additionalProperties: false
+      required: [value, unit, basis, source]
+      properties:
+        value: { type: [integer, "null"], description: "Null only when basis is `unknown`; unknown is never rendered as 0." }
+        unit: { type: string, enum: [usd_cents, tokens] }
+        basis:
+          type: string
+          enum: [list_price_equivalent_usd, tokens, reservation_hold, estimate_p50, estimate_p90, provider_quota_observation, unknown]
+          description: |
+            What the number is. `provider_billed` is reserved by ADR-0028 and
+            deliberately absent: no component produces it, and consumers must
+            treat it as invalid until a future ADR defines a source.
+        source: { type: string, enum: [hooks_transcript, gateway, codex, ledger, estimator, quota_source, unknown] }
+    LedgerFreshness:
+      description: ADR-0022 `LedgerFreshness`, passed through.
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [fresh]
+          properties: { fresh: { type: object, required: [age_secs], properties: { age_secs: { type: integer, minimum: 0 } } } }
+        - type: object
+          additionalProperties: false
+          required: [stale]
+          properties: { stale: { type: object, required: [age_secs], properties: { age_secs: { type: integer, minimum: 0 } } } }
+        - type: object
+          additionalProperties: false
+          required: [unknown]
+          properties: { unknown: { type: object, required: [reason], properties: { reason: { type: string, enum: [no_timestamp, timestamp_in_future] } } } }
+    Guarantee:
+      type: object
+      additionalProperties: false
+      required: [label, usd_meaning, pricing_version]
+      description: Passed through verbatim from `libra.shared-budget-status.v1`; never strengthened.
+      properties:
+        label: { type: string, description: "The status document's `guarantee` string. Cooperative admission is never rendered as a hard cap." }
+        usd_meaning: { type: string }
+        pricing_version: { type: string }
+        not_covered: { type: array, items: { type: string } }
+    OutcomeClass:
+      type: string
+      enum: [succeeded, failed, abandoned, unattested]
+    CoverageFlag:
+      type: string
+      enum: [covered, not_covered, unknown]
+    Coverage:
+      type: object
+      additionalProperties: false
+      required: [hooks, gateway, codex]
+      properties:
+        hooks: { $ref: "#/components/schemas/CoverageFlag" }
+        gateway: { $ref: "#/components/schemas/CoverageFlag" }
+        codex: { $ref: "#/components/schemas/CoverageFlag" }
+    SharedBudgetStatusV1:
+      type: object
+      description: |
+        The `libra.shared-budget-status.v1` document exactly as produced by
+        `shared_budget_view::render_json` (`crates/cli/src/shared_budget_view.rs`,
+        `STATUS_SCHEMA`). Its own fields are owned by ADR-0026 and are not
+        redefined here; only the discriminators are pinned so clients can
+        route on them. Additional fields are permitted and preserved.
+      required: [schema, state, guarantee]
+      properties:
+        schema: { const: libra.shared-budget-status.v1 }
+        state: { type: string, enum: [not_configured, daemon_unreachable, reported] }
+        guarantee: { type: string }
+        usd_meaning: { type: string }
+        pricing_version: { type: string }
+        not_covered: { type: array, items: { type: string } }
+      additionalProperties: true
+    MetaResponse:
+      allOf:
+        - $ref: "#/components/schemas/View"
+        - type: object
+          required: [contract, product_version, read_only, features]
+          properties:
+            contract: { const: libra.local-dashboard.v1 }
+            product_version: { type: string }
+            read_only: { const: true }
+            idle_exit_secs: { type: integer, description: "Idle timeout; 1800 by default." }
+            features:
+              type: object
+              additionalProperties: false
+              required: [budget, tasks, metrics, sync_status]
+              properties:
+                budget: { type: boolean }
+                tasks: { type: boolean }
+                metrics: { type: boolean }
+                sync_status: { type: boolean }
+    BudgetResponse:
+      allOf:
+        - $ref: "#/components/schemas/View"
+        - type: object
+          required: [status, guarantee, ledger_freshness, live_cache_age_ms]
+          properties:
+            status:
+              description: Null only when the status could not be produced at all (view_state unavailable).
+              oneOf:
+                - $ref: "#/components/schemas/SharedBudgetStatusV1"
+                - type: "null"
+            guarantee:
+              oneOf:
+                - $ref: "#/components/schemas/Guarantee"
+                - type: "null"
+            ledger_freshness:
+              oneOf:
+                - $ref: "#/components/schemas/LedgerFreshness"
+                - type: "null"
+            live_cache_age_ms: { type: integer, minimum: 0, description: "Age of the cached live posture; the cache floor is 2000 ms." }
+            amounts:
+              type: object
+              additionalProperties: false
+              description: Derived 1:1 from `status.amounts_usd_cents`; absent when status has no period.
+              properties:
+                monthly_cap: { $ref: "#/components/schemas/Amount" }
+                settled: { $ref: "#/components/schemas/Amount" }
+                held: { $ref: "#/components/schemas/Amount" }
+                remaining: { $ref: "#/components/schemas/Amount" }
+    Task:
+      type: object
+      additionalProperties: false
+      required: [task_id, state, started_at, outcome_class, settled, held, admission_p90, guarantee, coverage]
+      properties:
+        task_id: { type: string, description: Local ledger task id; shown only on this loopback API and never synced in this form. }
+        state: { type: string, enum: [open, closed] }
+        started_at: { type: string, format: date-time }
+        closed_at: { type: [string, "null"], format: date-time }
+        duration_ms: { type: [integer, "null"], minimum: 0 }
+        outcome_class: { $ref: "#/components/schemas/OutcomeClass" }
+        settled: { $ref: "#/components/schemas/Amount" }
+        held: { $ref: "#/components/schemas/Amount" }
+        admission_p50: { $ref: "#/components/schemas/Amount" }
+        admission_p90: { $ref: "#/components/schemas/Amount" }
+        guarantee: { type: string, description: Pass-through guarantee label in force for this task. }
+        coverage: { $ref: "#/components/schemas/Coverage" }
+        ledger_freshness:
+          oneOf:
+            - $ref: "#/components/schemas/LedgerFreshness"
+            - type: "null"
+        gj3:
+          oneOf:
+            - $ref: "#/components/schemas/TaskGj3"
+            - type: "null"
+    TaskGj3:
+      type: object
+      additionalProperties: false
+      required: [definitions_version, on_budget, on_time, overrun_class]
+      properties:
+        definitions_version: { const: gj3-v1 }
+        on_budget: { type: [boolean, "null"] }
+        on_time: { type: [boolean, "null"] }
+        overrun_class: { type: string, enum: [none, rational, avoidable, unclassified, not_evaluable] }
+    TaskListResponse:
+      allOf:
+        - $ref: "#/components/schemas/View"
+        - type: object
+          required: [tasks, next_cursor]
+          properties:
+            tasks: { type: array, items: { $ref: "#/components/schemas/Task" }, maxItems: 200 }
+            next_cursor: { type: [string, "null"] }
+    TaskResponse:
+      allOf:
+        - $ref: "#/components/schemas/View"
+        - type: object
+          required: [task]
+          properties:
+            task: { $ref: "#/components/schemas/Task" }
+    Ratio:
+      type: object
+      additionalProperties: false
+      required: [met, not_met, not_evaluable]
+      description: Denominator is met + not_met; not_evaluable tasks are reported, never folded into either side.
+      properties:
+        met: { type: integer, minimum: 0 }
+        not_met: { type: integer, minimum: 0 }
+        not_evaluable: { type: integer, minimum: 0 }
+    MetricsResponse:
+      allOf:
+        - $ref: "#/components/schemas/View"
+        - type: object
+          required: [definitions_version, definitions_status, tasks_counted, on_budget, on_time, overruns, outcomes, coverage, sync_gap_count]
+          properties:
+            definitions_version: { const: gj3-v1 }
+            definitions_status: { const: "v1_wording_unconfirmed" }
+            tasks_counted: { type: integer, minimum: 0 }
+            on_budget: { $ref: "#/components/schemas/Ratio" }
+            on_time: { $ref: "#/components/schemas/Ratio" }
+            overruns:
+              type: object
+              additionalProperties: false
+              required: [total, rational, avoidable, unclassified, not_evaluable]
+              description: Most outcome-dependent classification will be sparse because outcome authority needs a separate principal (ADR-0017).
+              properties:
+                total: { type: integer, minimum: 0 }
+                rational: { type: integer, minimum: 0 }
+                avoidable: { type: integer, minimum: 0 }
+                unclassified: { type: integer, minimum: 0 }
+                not_evaluable: { type: integer, minimum: 0 }
+            outcomes:
+              type: object
+              additionalProperties: false
+              required: [succeeded, failed, abandoned, unattested]
+              properties:
+                succeeded: { type: integer, minimum: 0 }
+                failed: { type: integer, minimum: 0 }
+                abandoned: { type: integer, minimum: 0 }
+                unattested: { type: integer, minimum: 0 }
+            coverage:
+              type: object
+              additionalProperties: false
+              required: [hooks, gateway, codex]
+              properties:
+                hooks: { $ref: "#/components/schemas/CoverageCounts" }
+                gateway: { $ref: "#/components/schemas/CoverageCounts" }
+                codex: { $ref: "#/components/schemas/CoverageCounts" }
+            sync_gap_count: { type: integer, minimum: 0, description: Records dropped before delivery; unknown coverage, not zero. }
+    CoverageCounts:
+      type: object
+      additionalProperties: false
+      required: [covered, not_covered, unknown]
+      properties:
+        covered: { type: integer, minimum: 0 }
+        not_covered: { type: integer, minimum: 0 }
+        unknown: { type: integer, minimum: 0 }
+    SyncResponse:
+      allOf:
+        - $ref: "#/components/schemas/View"
+        - type: object
+          required: [sync_state, schema_version, outbox_pending, sync_gap_count]
+          properties:
+            sync_state:
+              type: string
+              enum: [not_enrolled, enrolled_unapproved, active, paused_by_operator, paused_schema_change, disabled]
+              description: "`not_enrolled` is the default; sync is off."
+            schema_version: { const: libra.sync.task-record/0.1 }
+            field_set_digest: { type: [string, "null"], pattern: "^[0-9a-f]{64}$" }
+            approved_field_set_digest: { type: [string, "null"], pattern: "^[0-9a-f]{64}$" }
+            outbox_pending: { type: integer, minimum: 0 }
+            sync_gap_count: { type: integer, minimum: 0 }
+            last_ack_at: { type: [string, "null"], format: date-time }
+            next_retry_at: { type: [string, "null"], format: date-time }
