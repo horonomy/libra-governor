@@ -161,6 +161,15 @@ const ENTRY_POINTS: &[&str] = &[
     "post_signed",
     "libra_governor_extension::client",
     "libra_governor_gateway::server",
+    // The loopback dashboard listener (ADR-0028 D1/D4). The allowlist below
+    // deliberately has no row for it yet: the dashboard subcommand
+    // (`crates/cli/src/dashboard_cmd.rs`, HORO-2822 lane A3) adds
+    // `("crates/cli/src/dashboard_cmd.rs", "libra_governor_local_ui::serve")`
+    // in the same PR that creates the file, because
+    // `entry_point_allowlist_is_not_stale` requires an allowlisted file to
+    // exist. Until then no file may name it. local-ui itself refers to its own
+    // module as `crate::serve`/`super::`, never by this external path.
+    "libra_governor_local_ui::serve",
 ];
 const ENTRY_POINT_ALLOWLIST: &[(&str, &str)] = &[
     // The daemon is the one host process that wires the opt-in extension
@@ -228,6 +237,14 @@ const DEP_ALLOWLIST: &[DepAllow] = &[
     ("daemon", "hyper", "dev"),
     ("daemon", "hyper-util", "dev"),
     ("daemon", "tokio", "dev"),
+    // local-ui: the loopback dashboard listener (ADR-0028 D4). Inbound only:
+    // hyper/hyper-util are server-side, and `local_ui_client_features` below
+    // fails if either ever enables a `client` feature. Listed per dependency
+    // (no `*`) so a new network crate here is a reviewed change. The crate is
+    // NOT in SOURCE_ALLOWLIST: its source stays under the textual scan.
+    ("local-ui", "hyper", "normal"),
+    ("local-ui", "hyper-util", "normal"),
+    ("local-ui", "tokio", "normal"),
 ];
 
 /// `(file relative to workspace root, pattern)` pairs that are known false
@@ -254,6 +271,10 @@ const SOURCE_ALLOWLIST: &[&str] = &["gateway", "extension"];
 /// Workspace crates allowed to depend on gateway/extension (the host
 /// process that wires them in, and its CLI front end).
 const GATEWAY_EXTENSION_DEPENDENTS: &[&str] = &["daemon", "cli"];
+
+/// Server-only network crates whose `client` features must stay off in
+/// `local-ui` (ADR-0028 D4.2). `full` enables the client in `hyper`.
+const LOCAL_UI_SERVER_ONLY: &[&str] = &["hyper", "hyper-util"];
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Violation {
@@ -383,6 +404,27 @@ fn is_network_dep(dep: &DepEntry) -> bool {
         || NETWORK_PREFIXES.iter().any(|p| dep.name.starts_with(p))
         || (dep.name == "tokio" && (has("net") || has("full")))
         || (dep.name == "nix" && (has("socket") || has("net")))
+}
+
+/// `(crate, dependency, feature)` triples where `local-ui` declares a feature
+/// that would give `hyper`/`hyper-util` a client. Manifest-level (declared
+/// features), because `cargo metadata --no-deps` does not resolve; the source
+/// scan of `local-ui` is the second line of defence.
+fn local_ui_client_features(members: &[Member]) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for m in members.iter().filter(|m| m.krate == "local-ui") {
+        for d in &m.deps {
+            if !LOCAL_UI_SERVER_ONLY.contains(&d.name.as_str()) {
+                continue;
+            }
+            for f in &d.features {
+                if f.contains("client") || f == "full" {
+                    out.push((d.name.clone(), f.clone()));
+                }
+            }
+        }
+    }
+    out
 }
 
 fn dep_allowed(krate: &str, dep: &str, kind: &str) -> bool {
@@ -608,10 +650,39 @@ fn only_gateway_and_extension_hold_network_capability() {
     let mut violations = scan_workspace(&root, &members, Some(&this_file()));
     violations.extend(unlisted_members(&root, &members));
     assert!(
+        local_ui_client_features(&members).is_empty(),
+        "local-ui must not enable a hyper/hyper-util client feature: {:?}",
+        local_ui_client_features(&members)
+    );
+    assert!(
         violations.is_empty(),
         "egress guard violations (see docs/egress-inventory.md before touching the \
          allowlists in crates/cli/tests/egress_static_guard.rs): {violations:#?}"
     );
+}
+
+#[test]
+fn local_ui_is_scanned_and_holds_only_server_side_network_dependencies() {
+    assert!(!SOURCE_ALLOWLIST.contains(&"local-ui"));
+    assert!(DEP_ALLOWLIST.iter().any(|(c, _, _)| *c == "local-ui"));
+    assert!(DEP_ALLOWLIST
+        .iter()
+        .all(|(c, d, _)| *c != "local-ui" || *d != "*"));
+    let members = load_members(&workspace_root());
+    let ui = members
+        .iter()
+        .find(|m| m.krate == "local-ui")
+        .expect("crates/local-ui is a workspace member");
+    // Anti-vacuity: the assertion below must have a hyper to look at.
+    for name in LOCAL_UI_SERVER_ONLY {
+        let dep = ui
+            .deps
+            .iter()
+            .find(|d| d.name == *name && d.kind == "normal")
+            .unwrap_or_else(|| panic!("local-ui has no {name} dependency"));
+        assert!(dep.features.iter().any(|f| f == "server"), "{name} server");
+    }
+    assert_eq!(local_ui_client_features(&members), Vec::new());
 }
 
 #[test]
@@ -997,4 +1068,67 @@ fn allowlisted_crates_are_exempt_only_for_their_listed_dependencies() {
     assert!(!dep_allowed("daemon", "reqwest", "dev"));
     assert!(!dep_allowed("cli", "hyper", "dev"));
     assert!(!dep_allowed("evidence-adapter", "tokio", "normal"));
+}
+
+#[test]
+fn negative_control_flags_a_local_ui_hyper_client_feature() {
+    for features in [
+        "[\"http1\", \"client\"]",
+        "[\"client-legacy\"]",
+        "[\"full\"]",
+    ] {
+        let manifest = format!(
+            "[dependencies]\nhyper = {{ version = \"1\", features = {features} }}\n"
+        );
+        let (dir, members) = workspace(&[("local-ui", &manifest, &[])]);
+        assert!(!local_ui_client_features(&members).is_empty(), "{features}");
+        // `local-ui` is allowlisted for hyper, so only the feature check
+        // (not the dependency scan) catches this.
+        assert!(scan_workspace(dir.path(), &members, None)
+            .iter()
+            .all(|v| !matches!(v, Violation::Dependency { dep, .. } if dep == "hyper")));
+    }
+    let ok = "[dependencies]\nhyper = { version = \"1\", features = [\"http1\", \"server\"] }\nhyper-util = { version = \"0.1\", features = [\"server\", \"http1\", \"tokio\"] }\n";
+    let (_dir, members) = workspace(&[("local-ui", ok, &[])]);
+    assert!(local_ui_client_features(&members).is_empty());
+}
+
+#[test]
+fn negative_control_flags_hyper_client_source_in_local_ui() {
+    let src = "use hyper::client::conn::http1;\nuse hyper_util::client::legacy::Client;\n";
+    let (dir, members) = workspace(&[("local-ui", "", &[("src/extra.rs", src)])]);
+    let v = scan_workspace(dir.path(), &members, None);
+    for p in ["hyper::client", "hyper_util::client"] {
+        assert!(
+            v.iter().any(|x| matches!(
+                x,
+                Violation::Source { file, pattern } if pattern == p && file.contains("local-ui")
+            )),
+            "{p} not flagged in local-ui: {v:?}"
+        );
+    }
+}
+
+#[test]
+fn negative_control_flags_the_local_ui_entry_point_everywhere_until_allowlisted() {
+    let uses = "pub fn f() { let _ = libra_governor_local_ui::serve::bind; }\n";
+    let (dir, members) = workspace(&[
+        ("cli", "", &[("src/dashboard_cmd.rs", uses)]),
+        ("evil", "", &[("src/extra.rs", uses)]),
+    ]);
+    let v = scan_workspace(dir.path(), &members, None);
+    for f in ["crates/evil/src/extra.rs"] {
+        assert!(
+            v.iter().any(|x| matches!(
+                x,
+                Violation::EntryPoint { file, entry }
+                    if file.ends_with(f) && entry == "libra_governor_local_ui::serve"
+            )),
+            "{f}: {v:?}"
+        );
+    }
+    // The real allowlist has no row yet (lane A3 adds the dashboard_cmd.rs row).
+    assert!(!ENTRY_POINT_ALLOWLIST
+        .iter()
+        .any(|(_, e)| *e == "libra_governor_local_ui::serve"));
 }
