@@ -1,0 +1,29 @@
+{
+  "name": "libra-web",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "packageManager": "pnpm@11.13.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "typecheck": "pnpm -r --workspace-concurrency=1 run typecheck",
+    "lint": "eslint .",
+    "test": "pnpm -r --workspace-concurrency=1 run test",
+    "e2e": "pnpm --filter @libra/local-dashboard run e2e",
+    "build": "pnpm --filter @libra/local-dashboard run build",
+    "bundle:size": "pnpm --filter @libra/local-dashboard run bundle:size",
+    "openapi:check": "pnpm --filter @libra/local-dashboard run openapi:check",
+    "openapi:generate": "pnpm --filter @libra/local-dashboard run openapi:generate"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.16.0",
+    "eslint-plugin-jsx-a11y": "6.10.2",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "globals": "17.14.0",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0"
+  }
+}
