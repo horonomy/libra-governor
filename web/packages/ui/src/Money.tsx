@@ -14,9 +14,9 @@ export function BasisBadge({ basis }: BasisBadgeProps): ReactNode {
     <Tooltip.Provider delayDuration={200}>
       <Tooltip.Root>
         <Tooltip.Trigger asChild>
-          <span className="lb-badge" data-basis={known ? basis : "unknown"} tabIndex={0}>
+          <button type="button" className="lb-badge" data-basis={known ? basis : "unknown"}>
             {info.short}
-          </span>
+          </button>
         </Tooltip.Trigger>
         <Tooltip.Portal>
           <Tooltip.Content className="lb-tooltip" sideOffset={4}>

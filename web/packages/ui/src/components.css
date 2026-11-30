@@ -3,7 +3,7 @@
 .lb-money[data-unknown] .lb-money-value { font-style: italic; color: var(--lb-text-muted); }
 .lb-money-source { color: var(--lb-text-muted); font-size: 0.8125rem; }
 
-.lb-badge { display: inline-block; padding: 0.0625rem 0.5rem; border: 1px solid var(--lb-border); border-radius: 999px;
+.lb-badge { font-family: inherit; cursor: help; display: inline-block; padding: 0.0625rem 0.5rem; border: 1px solid var(--lb-border); border-radius: 999px;
   font-size: 0.75rem; color: var(--lb-text-muted); background: var(--lb-surface); white-space: nowrap; }
 .lb-tooltip { max-width: 18rem; padding: var(--lb-space-2) var(--lb-space-3); border-radius: var(--lb-radius);
   background: var(--lb-text); color: var(--lb-surface); font-size: 0.8125rem; z-index: 10; }

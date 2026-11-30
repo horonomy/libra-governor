@@ -11,10 +11,11 @@ import {
 
 const REFRESH_MS = 10_000;
 
-/** Do not retry an unauthorized or contract-violating response; neither fixes itself. */
+/** Retry once, and only when the failure can fix itself: a network error or a 5xx. 401, 404 and contract violations never do. */
 function retry(failureCount: number, error: unknown): boolean {
-  if (error instanceof ApiError && (error.kind === "unauthorized" || error.kind === "parse")) return false;
-  return failureCount < 1;
+  if (!(error instanceof ApiError)) return false;
+  const transient = error.kind === "network" || (error.kind === "http" && (error.status ?? 0) >= 500);
+  return transient && failureCount < 1;
 }
 
 export const useMeta = () =>
