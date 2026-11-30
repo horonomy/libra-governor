@@ -55,8 +55,16 @@ Facts this ADR builds on (checked against the tree at `origin/main` 323e395):
 - ADR-0003 title ("The Provider Gateway Is the Hard Enforcement Point") is
   superseded for the local budget by ADR-0026's cooperative admission. This
   ADR keeps ADR-0026's wording: **cooperative admission limits are never
-  labelled hard caps**; only the opt-in gateway in `governor_held` mode may
-  claim a per-request hard cap, and only as ADR-0026 states.
+  labelled hard caps** (`SHARED_BUDGET_GUARANTEE = "admission-bounded-cooperative"`,
+  `crates/protocol/src/shared_budget.rs`). Only the opt-in gateway in
+  `governor_held` mode, label `SHARED_BUDGET_GUARANTEE_GATEWAY =
+  "gateway-reserved-modelled-worst-case"`, may speak of a hard cap, and only
+  with both qualifiers ADR-0026 requires (its "Gateway mode (governor_held)"
+  label block and the sentence "Do not say \"hard cap\" without both
+  qualifiers", around line 1099): "modelled worst case" and "gateway-routed".
+  ADR-0026 also records that this wording is proposed, not approved for README
+  or release notes, so the dashboard shows the status document's string
+  verbatim and adds no hard-cap prose of its own.
 
 ## Decision
 
@@ -82,8 +90,9 @@ Facts this ADR builds on (checked against the tree at `origin/main` 323e395):
 | Threat | Defence |
 |---|---|
 | Remote reachability | Bind the literal `127.0.0.1` (optionally `[::1]`); ephemeral port; never a hostname, never `0.0.0.0` |
-| Other local users / browser tabs | 256-bit per-run random token; printed once as a URL with the token in the **fragment** (`#t=...`, never sent to the server or logged); the page moves it to `sessionStorage`; every API call sends `Authorization: Bearer`; constant-time comparison; no token in query strings or cookies |
-| DNS rebinding | `Host` header allowlist (`127.0.0.1:<port>`, `[::1]:<port>`, and `localhost:<port>` only if the listener also bound loopback); anything else is `421` |
+| Other local users / browser tabs | 256-bit per-run random token; printed once as a URL with the token in the **fragment** (`#t=...`, never sent to the server or logged); on load the page moves it to `sessionStorage` and strips it from the address bar with `history.replaceState`; every `/api/*` call sends `Authorization: Bearer`; constant-time comparison; the token never appears in a path, query string or cookie |
+| Static assets | `index.html` and `/assets/*` are served **without** the token (`security: []` in the OpenAPI): the browser must load the page before script can read the fragment. They contain no data; every data route is under `/api/*` and requires the token |
+| DNS rebinding | `Host` header allowlist (`127.0.0.1:<port>`, `[::1]:<port>`, and `localhost:<port>` only if the listener also bound loopback); anything else, **including a missing `Host` header**, fails closed with `421` |
 | Cross-site requests | `GET` and `HEAD` only; every other method `405`; no CORS headers; a foreign `Origin` is rejected `403` |
 | Content injection | `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`; `X-Content-Type-Options: nosniff`; `Referrer-Policy: no-referrer`; API responses `Cache-Control: no-store` |
 | Resource exhaustion | caps on header size, header count, request-line length, concurrent connections, and read/idle timeouts |
@@ -143,7 +152,32 @@ The guarantee label is passed through verbatim from
 `pricing_version`, `not_covered`). The dashboard never upgrades it. In
 hooks mode the label stays "admission-bounded (cooperative)"; the words
 "hard cap" appear only where the status document itself carries the gateway
-`governor_held` label. Freshness (ADR-0022 `LedgerFreshness`) and the
+`governor_held` label, and then only with ADR-0026's two qualifiers
+("modelled worst case", "gateway-routed").
+
+The sync record and the task API carry the label as a slug, mapped 1:1 from
+the constants in `crates/protocol/src/shared_budget.rs` (and from the status
+document's display label). The same enum is used by
+`task-record.schema.json` `guarantee` and OpenAPI `Task.guarantee`:
+
+| Status `guarantee` string (source) | Record / API slug |
+|---|---|
+| `admission-bounded-cooperative` (`SHARED_BUDGET_GUARANTEE`) or its display label `admission-bounded (cooperative)` | `admission_bounded_cooperative` |
+| `gateway-reserved-modelled-worst-case` (`SHARED_BUDGET_GUARANTEE_GATEWAY`) | `gateway_reserved_modelled_worst_case` |
+| `admission-bounded-cooperative-authority-reserved` (`SHARED_BUDGET_GUARANTEE_ENTERPRISE`, ADR-0027) | `admission_bounded_cooperative_authority_reserved` |
+| no shared budget configured | `none` |
+| not established | `unknown` |
+
+An unrecognised string maps to `unknown`, never to a stronger slug. No slug
+means "hard cap"; the enterprise slug is explicitly cooperative.
+
+**Local-only fields.** `GET /api/v1/budget` embeds the status document
+unchanged, and `render_json` includes `state_dir`, `config.path`, and per
+executor `session_id` and `agent_id`. The dashboard is a loopback, per-run
+token-protected, local view, so those are returned as-is and the OpenAPI says
+so. They are **never synced**: the sync record is a separate closed type
+(`task-record.schema.json`) with no path, session or agent identifier, and
+`sync preview --json` prints exactly what would leave the machine. Freshness (ADR-0022 `LedgerFreshness`) and the
 status `state` (`not_configured`, `daemon_unreachable`, `reported`) are
 shown as-is, with explicit empty/stale/unavailable states in the API.
 
@@ -152,9 +186,21 @@ shown as-is, with explicit empty/stale/unavailable states in the API.
 - A new in-tree crate `crates/sync-client`, off by default, reusing the
   gateway's reviewed `hyper-rustls`/`webpki-roots` stack (no new TLS or HTTP
   client family).
-- **Outbox.** While (and only while) enrolled, the ledger writes a sync
-  outbox row **in the same transaction** that closes or settles a task. Not
-  enrolled means no row is written. The record is a closed Rust type
+- **Outbox.** The ledger writes a sync outbox row **in the same transaction**
+  that closes or settles a task, **only in state `active`** (enrolled **and**
+  operator-approved). In `not_enrolled`, `enrolled_unapproved`, `disabled`
+  and both paused states no row is written, so nothing accumulates before
+  approval and approval never uploads history (no backfill: only tasks
+  closed after approval are sent).
+  - *Pause* (`paused_by_operator`, `paused_schema_change`): stop enqueuing;
+    each task closed while paused increments the `sync_gap` loss counter (a
+    count and a first-loss time, no record content). Rows already queued are
+    kept, subject to the row cap, and resume on `sync resume` (operator
+    pause).
+  - *Schema change*: the new digest differs from the approved one, so the
+    state becomes `paused_schema_change`. Rows serialized under the old
+    digest are never sent under a different digest; at re-approval they are
+    dead-lettered with reason `schema_changed` and counted in `sync_gap`. The record is a closed Rust type
   `SyncTaskRecordV1` validated against
   `schemas/sync/0.1/task-record.schema.json` (`additionalProperties: false`
   at every level); a field not in the type cannot be serialized.
@@ -165,18 +211,47 @@ shown as-is, with explicit empty/stale/unavailable states in the API.
   ADR-0022). Retries use capped exponential backoff, ceiling 15 minutes.
   Sync failure never blocks, delays or changes admission.
 - **Backpressure.** The outbox has a row cap. On overflow the oldest rows are
-  dropped and a counted `sync_gap` is recorded; the dashboard shows it as
-  unknown coverage, never as zero.
+  dropped and counted. Each batch carries `sync_gap` as a **per-batch delta**
+  (records lost since the previous acknowledged batch: overflow, rows not
+  queued while paused, dead-lettered rows); `since` is non-null if and only
+  if `count > 0`. The dashboard sums deltas over distinct `batch_id`s and
+  shows the total as unknown coverage, never as zero.
 - **Enrolment.** `sync enroll --endpoint <https-url> --installation-id <uuid> --credential-stdin [--ca-file <path>]`.
   The credential is read from stdin only (never an argument) and stored in a
   `0600` file. The operator approves the exact field-set digest with
   `sync approve --expect <digest>` (same shape as `corporate-budget approve`).
-  Any schema change alters the digest and **pauses sync** until re-approved.
-- **Transport rules.** HTTPS only (loopback plaintext only behind an explicit
-  test-only flag); the endpoint host is pinned at enrolment; redirects are
-  never followed; no proxy-supplied destination.
+  The digest is the SHA-256 of the canonical JSON of the whole task-record
+  schema (`schemas/sync/0.1/README.md`), so any change to a field, enum,
+  pattern, length, type or const alters it and **pauses sync** until
+  re-approved; only `$id`, `title`, `description`, `$comment` and the
+  `synthetic` fixture marker are excluded. The record's `policy_fingerprint`
+  is an HMAC-SHA256 keyed with an installation-local random salt (a bare hash
+  of a low-entropy policy would be guessable), so it identifies a policy
+  within one installation only.
+- **Transport rules.**
+  - HTTPS only (plaintext only to loopback and only behind an explicit
+    test-only flag); the endpoint host is pinned at enrolment; redirects are
+    never followed (any 3xx is a failed delivery); `HTTP_PROXY`, `HTTPS_PROXY`,
+    `ALL_PROXY` and `NO_PROXY` (either case) are ignored, and the client is
+    built with proxying disabled.
+  - **Destination deny-list on the RESOLVED address, at every connect**, not
+    just at enrolment: resolve the host, then refuse to connect (and report
+    `destination_refused`) if any resolved IP is loopback (unless the
+    test-only flag), unspecified, link-local (`169.254.0.0/16`, `fe80::/10`,
+    which includes the cloud metadata address `169.254.169.254`), private
+    (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`), CGNAT
+    (`100.64.0.0/10`), multicast, broadcast or reserved, or an IPv4-mapped
+    form of any of these. The client then connects to the **checked address
+    itself** (the resolved socket address is pinned for that connection; TLS
+    still verifies the pinned hostname), so a second DNS answer cannot swap in
+    a denied address. The check repeats on every reconnect, including after a
+    DNS change.
+  - An operator who needs a private-range endpoint (a corporate network) must
+    say so at enrolment with an explicit `--allow-private-network` flag that
+    is recorded in the approval and shown by `sync status`; link-local and
+    metadata ranges are never allowable.
 - **Operator surface.** `sync status`, `sync preview --json` (prints exactly
-  the batch that would be sent, from the same serializer), `sync pause`,
+  the batch that would be sent, from the same serializer), `sync pause`, `sync resume`,
   `sync disable` (disable also clears the outbox).
 
 ### D7. Public egress claim
@@ -205,11 +280,40 @@ shown**, with the count of tasks excluded for missing coverage.
     or with post-hoc regret (ADR-0012);
   - `unclassified`: everything else, including every case where the outcome
     is not attested.
+  - `not_evaluable`: the settled amount or the admission P90 is unknown, so
+    "overrun" itself cannot be decided. It is reported separately and is
+    never folded into `none`, an overrun class or either side of a ratio.
 - Outcome-dependent classes will be sparse: outcome authority needs a
   separate principal (ADR-0017), so most installs report `unclassified` for
   most overruns. That is the correct, honest result, not a defect.
 
 The golden fixtures in `schemas/sync/0.1/fixtures/` pin these definitions.
+
+### D9. Sync client response handling
+
+The control plane's ingest contract (record_id is a UUID v5 dedup key;
+per-record `accepted | duplicate | rejected` inside a `200` batch response;
+batch-level `409`, `422`, `401`, `403`) maps to client actions as below. The
+whole path runs in the daemon's `sync_tick`, off the admission path:
+**no response, error or outage ever blocks, delays or changes admission.**
+
+| Control-plane response | Outbox action | `sync status` shows |
+|---|---|---|
+| `200`, record `accepted` | ack: delete the row | `last_ack_at` advances; `outbox_pending` falls |
+| `200`, record `duplicate` | ack: delete the row (already stored; redelivery is idempotent) | counted as `duplicate_acked` |
+| `200`, record `rejected` | dead-letter: row moved to the dead-letter set with the server's reason code only; counted, added to the next `sync_gap` delta; never retried | `dead_lettered` by reason, `last_rejection` |
+| `409` (same `batch_id`, different body) | keep rows; rebuild the batch under a **new** `batch_id` (record_id dedup makes the resend safe); a third consecutive `409` pauses sync | `batch_conflict` count; on pause, reason `batch_conflict_repeated` |
+| `422` unknown `schema_version` or `field_set_digest` | keep rows, **pause**; never resend under a digest the server rejected | `paused`, reason `schema_version_unsupported` or `field_set_digest_rejected`, shown to the operator |
+| `401` | keep rows, **pause** | `paused`, reason `credential_rejected` (re-run `sync enroll` with a new credential) |
+| `403` (`installation_id` mismatch) | keep rows, **pause** | `paused`, reason `installation_mismatch` |
+| `429`, `5xx`, timeout | keep rows; capped exponential backoff with jitter (honour `Retry-After`; ceiling 15 minutes) | `next_retry_at`, `consecutive_failures` |
+| network down, DNS or TLS failure | keep rows; same backoff | same, reason `network_unreachable` |
+| destination refused by the resolved-address deny-list, or any `3xx` | keep rows, **pause** | `paused`, reason `destination_refused` or `redirect_refused` |
+| any other `4xx` | keep rows, **pause** (a client bug; do not guess) | `paused`, reason `unexpected_response` |
+
+While paused no new row is written; each task closed meanwhile is counted in
+`sync_gap` (see D6). The outbox row cap still applies to kept rows. Dead-letter
+rows hold the record's metadata only and are deleted by `sync disable`.
 
 ## Consequences
 
