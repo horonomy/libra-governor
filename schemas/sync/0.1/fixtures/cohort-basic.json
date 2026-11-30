@@ -1,0 +1,706 @@
+{
+  "synthetic": true,
+  "description": "GJ3 v1 golden cohort. Expected aggregates are in cohort-basic.expected.json and were derived by hand from ADR-0028 D8, not by running validate.py.",
+  "batches": [
+    {
+      "schema_version": "libra.sync.batch/0.1",
+      "synthetic": true,
+      "installation_id": "5b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8",
+      "batch_id": "c0ffee00-0000-4000-8000-000000000001",
+      "sent_at": "2026-11-10T10:00:00Z",
+      "field_set_digest": "1f09acc54ac24f25ccd22408bbd1183243b567297c3801dd7bc1e50f3b104933",
+      "records": [
+        {
+          "schema_version": "libra.sync.task-record/0.1",
+          "synthetic": true,
+          "installation_id": "5b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8",
+          "record_id": "8f6bbd02-80ba-5bde-981d-0a787922aac5",
+          "revision": 1,
+          "task_id": "c33b04a4f900acd483ceab4c3d51a33e",
+          "pool_id": "38f3cdf7a1193fb5250677d8e9702413",
+          "started_at": "2026-11-10T09:00:00Z",
+          "closed_at": "2026-11-10T09:10:00Z",
+          "duration_ms": 60000,
+          "outcome_class": "succeeded",
+          "settled": {
+            "value": 800,
+            "unit": "usd_cents",
+            "basis": "list_price_equivalent_usd",
+            "source": "hooks_transcript"
+          },
+          "held": {
+            "value": 1000,
+            "unit": "usd_cents",
+            "basis": "reservation_hold",
+            "source": "ledger"
+          },
+          "admission_p50": {
+            "value": 500,
+            "unit": "usd_cents",
+            "basis": "estimate_p50",
+            "source": "estimator"
+          },
+          "admission_p90": {
+            "value": 1000,
+            "unit": "usd_cents",
+            "basis": "estimate_p90",
+            "source": "estimator"
+          },
+          "duration_p90_ms": 120000,
+          "gj3": {
+            "definitions_version": "gj3-v1",
+            "on_budget": true,
+            "on_time": true,
+            "overrun_class": "none",
+            "loop_detected": false,
+            "post_hoc_regret": null,
+            "unauthorized_boundary_crossing": false
+          },
+          "guarantee": "admission_bounded_cooperative",
+          "coverage": {
+            "hooks": "covered",
+            "gateway": "not_covered",
+            "codex": "not_covered"
+          },
+          "pricing_version": "synthetic-pricing-1",
+          "policy_fingerprint": "f0b955da26c93d508fe17ceea491db7a5384dc7ae0b9639633866ea0d00d1169",
+          "member_alias": "synthetic-member-1"
+        },
+        {
+          "schema_version": "libra.sync.task-record/0.1",
+          "synthetic": true,
+          "installation_id": "5b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8",
+          "record_id": "727ffc20-3f8c-50b6-8897-c8b371328f89",
+          "revision": 1,
+          "task_id": "2d0f5c9a276cf7fb7848a9503dfa52ae",
+          "pool_id": "38f3cdf7a1193fb5250677d8e9702413",
+          "started_at": "2026-11-10T09:00:00Z",
+          "closed_at": "2026-11-10T09:10:00Z",
+          "duration_ms": 100000,
+          "outcome_class": "succeeded",
+          "settled": {
+            "value": 1500,
+            "unit": "usd_cents",
+            "basis": "list_price_equivalent_usd",
+            "source": "hooks_transcript"
+          },
+          "held": {
+            "value": 1000,
+            "unit": "usd_cents",
+            "basis": "reservation_hold",
+            "source": "ledger"
+          },
+          "admission_p50": {
+            "value": 500,
+            "unit": "usd_cents",
+            "basis": "estimate_p50",
+            "source": "estimator"
+          },
+          "admission_p90": {
+            "value": 1000,
+            "unit": "usd_cents",
+            "basis": "estimate_p90",
+            "source": "estimator"
+          },
+          "duration_p90_ms": 120000,
+          "gj3": {
+            "definitions_version": "gj3-v1",
+            "on_budget": false,
+            "on_time": true,
+            "overrun_class": "rational",
+            "loop_detected": false,
+            "post_hoc_regret": null,
+            "unauthorized_boundary_crossing": false
+          },
+          "guarantee": "admission_bounded_cooperative",
+          "coverage": {
+            "hooks": "covered",
+            "gateway": "not_covered",
+            "codex": "not_covered"
+          },
+          "pricing_version": "synthetic-pricing-1",
+          "policy_fingerprint": "f0b955da26c93d508fe17ceea491db7a5384dc7ae0b9639633866ea0d00d1169",
+          "member_alias": "synthetic-member-1"
+        },
+        {
+          "schema_version": "libra.sync.task-record/0.1",
+          "synthetic": true,
+          "installation_id": "5b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8",
+          "record_id": "aa3ffca0-5e11-50f2-af0a-eb43e73a5275",
+          "revision": 1,
+          "task_id": "ff5e9584712659b284ff06feb467c5b9",
+          "pool_id": "38f3cdf7a1193fb5250677d8e9702413",
+          "started_at": "2026-11-10T09:00:00Z",
+          "closed_at": "2026-11-10T09:10:00Z",
+          "duration_ms": 300000,
+          "outcome_class": "failed",
+          "settled": {
+            "value": 2000,
+            "unit": "usd_cents",
+            "basis": "list_price_equivalent_usd",
+            "source": "hooks_transcript"
+          },
+          "held": {
+            "value": 1000,
+            "unit": "usd_cents",
+            "basis": "reservation_hold",
+            "source": "ledger"
+          },
+          "admission_p50": {
+            "value": 500,
+            "unit": "usd_cents",
+            "basis": "estimate_p50",
+            "source": "estimator"
+          },
+          "admission_p90": {
+            "value": 1000,
+            "unit": "usd_cents",
+            "basis": "estimate_p90",
+            "source": "estimator"
+          },
+          "duration_p90_ms": 120000,
+          "gj3": {
+            "definitions_version": "gj3-v1",
+            "on_budget": false,
+            "on_time": false,
+            "overrun_class": "avoidable",
+            "loop_detected": false,
+            "post_hoc_regret": null,
+            "unauthorized_boundary_crossing": false
+          },
+          "guarantee": "admission_bounded_cooperative",
+          "coverage": {
+            "hooks": "covered",
+            "gateway": "not_covered",
+            "codex": "not_covered"
+          },
+          "pricing_version": "synthetic-pricing-1",
+          "policy_fingerprint": "f0b955da26c93d508fe17ceea491db7a5384dc7ae0b9639633866ea0d00d1169",
+          "member_alias": "synthetic-member-1"
+        },
+        {
+          "schema_version": "libra.sync.task-record/0.1",
+          "synthetic": true,
+          "installation_id": "5b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8",
+          "record_id": "e7b46547-e046-5629-9b3e-d138f16ef470",
+          "revision": 1,
+          "task_id": "268e4f8bf55416451de4fa2ebf8e41df",
+          "pool_id": "38f3cdf7a1193fb5250677d8e9702413",
+          "started_at": "2026-11-10T09:00:00Z",
+          "closed_at": "2026-11-10T09:10:00Z",
+          "duration_ms": 90000,
+          "outcome_class": "abandoned",
+          "settled": {
+            "value": 1200,
+            "unit": "usd_cents",
+            "basis": "list_price_equivalent_usd",
+            "source": "hooks_transcript"
+          },
+          "held": {
+            "value": 1000,
+            "unit": "usd_cents",
+            "basis": "reservation_hold",
+            "source": "ledger"
+          },
+          "admission_p50": {
+            "value": 500,
+            "unit": "usd_cents",
+            "basis": "estimate_p50",
+            "source": "estimator"
+          },
+          "admission_p90": {
+            "value": 1000,
+            "unit": "usd_cents",
+            "basis": "estimate_p90",
+            "source": "estimator"
+          },
+          "duration_p90_ms": 120000,
+          "gj3": {
+            "definitions_version": "gj3-v1",
+            "on_budget": false,
+            "on_time": true,
+            "overrun_class": "avoidable",
+            "loop_detected": false,
+            "post_hoc_regret": null,
+            "unauthorized_boundary_crossing": false
+          },
+          "guarantee": "admission_bounded_cooperative",
+          "coverage": {
+            "hooks": "covered",
+            "gateway": "not_covered",
+            "codex": "not_covered"
+          },
+          "pricing_version": "synthetic-pricing-1",
+          "policy_fingerprint": "f0b955da26c93d508fe17ceea491db7a5384dc7ae0b9639633866ea0d00d1169",
+          "member_alias": "synthetic-member-1"
+        },
+        {
+          "schema_version": "libra.sync.task-record/0.1",
+          "synthetic": true,
+          "installation_id": "5b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8",
+          "record_id": "087c900d-a1de-50ac-a077-e61f0e16a6c1",
+          "revision": 1,
+          "task_id": "e31dc2f26d4d62b3f6f7bde3b297678b",
+          "pool_id": "38f3cdf7a1193fb5250677d8e9702413",
+          "started_at": "2026-11-10T09:00:00Z",
+          "closed_at": "2026-11-10T09:10:00Z",
+          "duration_ms": 110000,
+          "outcome_class": "succeeded",
+          "settled": {
+            "value": 1100,
+            "unit": "usd_cents",
+            "basis": "list_price_equivalent_usd",
+            "source": "hooks_transcript"
+          },
+          "held": {
+            "value": 1000,
+            "unit": "usd_cents",
+            "basis": "reservation_hold",
+            "source": "ledger"
+          },
+          "admission_p50": {
+            "value": 500,
+            "unit": "usd_cents",
+            "basis": "estimate_p50",
+            "source": "estimator"
+          },
+          "admission_p90": {
+            "value": 1000,
+            "unit": "usd_cents",
+            "basis": "estimate_p90",
+            "source": "estimator"
+          },
+          "duration_p90_ms": 120000,
+          "gj3": {
+            "definitions_version": "gj3-v1",
+            "on_budget": false,
+            "on_time": true,
+            "overrun_class": "avoidable",
+            "loop_detected": true,
+            "post_hoc_regret": null,
+            "unauthorized_boundary_crossing": false
+          },
+          "guarantee": "admission_bounded_cooperative",
+          "coverage": {
+            "hooks": "covered",
+            "gateway": "not_covered",
+            "codex": "not_covered"
+          },
+          "pricing_version": "synthetic-pricing-1",
+          "policy_fingerprint": "f0b955da26c93d508fe17ceea491db7a5384dc7ae0b9639633866ea0d00d1169",
+          "member_alias": "synthetic-member-1"
+        },
+        {
+          "schema_version": "libra.sync.task-record/0.1",
+          "synthetic": true,
+          "installation_id": "5b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8",
+          "record_id": "9f92bdbf-5c52-5ff4-a0a2-4b93dd18b408",
+          "revision": 1,
+          "task_id": "9adf1cccff86f701bd3a2990e20f46ed",
+          "pool_id": "38f3cdf7a1193fb5250677d8e9702413",
+          "started_at": "2026-11-10T09:00:00Z",
+          "closed_at": "2026-11-10T09:10:00Z",
+          "duration_ms": 100000,
+          "outcome_class": "unattested",
+          "settled": {
+            "value": 1300,
+            "unit": "usd_cents",
+            "basis": "list_price_equivalent_usd",
+            "source": "hooks_transcript"
+          },
+          "held": {
+            "value": 1000,
+            "unit": "usd_cents",
+            "basis": "reservation_hold",
+            "source": "ledger"
+          },
+          "admission_p50": {
+            "value": 500,
+            "unit": "usd_cents",
+            "basis": "estimate_p50",
+            "source": "estimator"
+          },
+          "admission_p90": {
+            "value": 1000,
+            "unit": "usd_cents",
+            "basis": "estimate_p90",
+            "source": "estimator"
+          },
+          "duration_p90_ms": 120000,
+          "gj3": {
+            "definitions_version": "gj3-v1",
+            "on_budget": false,
+            "on_time": true,
+            "overrun_class": "unclassified",
+            "loop_detected": false,
+            "post_hoc_regret": null,
+            "unauthorized_boundary_crossing": null
+          },
+          "guarantee": "admission_bounded_cooperative",
+          "coverage": {
+            "hooks": "covered",
+            "gateway": "not_covered",
+            "codex": "not_covered"
+          },
+          "pricing_version": "synthetic-pricing-1",
+          "policy_fingerprint": "f0b955da26c93d508fe17ceea491db7a5384dc7ae0b9639633866ea0d00d1169",
+          "member_alias": "synthetic-member-1"
+        },
+        {
+          "schema_version": "libra.sync.task-record/0.1",
+          "synthetic": true,
+          "installation_id": "5b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8",
+          "record_id": "d52fc872-4388-5308-9b14-02134583ba34",
+          "revision": 1,
+          "task_id": "9be423be1de153843bc95204e5cb016f",
+          "pool_id": "38f3cdf7a1193fb5250677d8e9702413",
+          "started_at": "2026-11-10T09:00:00Z",
+          "closed_at": "2026-11-10T09:10:00Z",
+          "duration_ms": 50000,
+          "outcome_class": "succeeded",
+          "settled": {
+            "value": 500,
+            "unit": "usd_cents",
+            "basis": "list_price_equivalent_usd",
+            "source": "hooks_transcript"
+          },
+          "held": {
+            "value": 1000,
+            "unit": "usd_cents",
+            "basis": "reservation_hold",
+            "source": "ledger"
+          },
+          "admission_p50": {
+            "value": null,
+            "unit": "usd_cents",
+            "basis": "unknown",
+            "source": "unknown"
+          },
+          "admission_p90": {
+            "value": null,
+            "unit": "usd_cents",
+            "basis": "unknown",
+            "source": "unknown"
+          },
+          "duration_p90_ms": null,
+          "gj3": {
+            "definitions_version": "gj3-v1",
+            "on_budget": null,
+            "on_time": null,
+            "overrun_class": "not_evaluable",
+            "loop_detected": false,
+            "post_hoc_regret": null,
+            "unauthorized_boundary_crossing": false
+          },
+          "guarantee": "admission_bounded_cooperative",
+          "coverage": {
+            "hooks": "covered",
+            "gateway": "not_covered",
+            "codex": "not_covered"
+          },
+          "pricing_version": "synthetic-pricing-1",
+          "policy_fingerprint": "f0b955da26c93d508fe17ceea491db7a5384dc7ae0b9639633866ea0d00d1169",
+          "member_alias": "synthetic-member-1"
+        },
+        {
+          "schema_version": "libra.sync.task-record/0.1",
+          "synthetic": true,
+          "installation_id": "5b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8",
+          "record_id": "c869c9fd-d98b-58db-b521-e10c7f6b168d",
+          "revision": 1,
+          "task_id": "3f1bdaab8df6fdeef7d119d49a92e720",
+          "pool_id": "38f3cdf7a1193fb5250677d8e9702413",
+          "started_at": "2026-11-10T09:00:00Z",
+          "closed_at": "2026-11-10T09:10:00Z",
+          "duration_ms": 200000,
+          "outcome_class": "failed",
+          "settled": {
+            "value": 2500,
+            "unit": "usd_cents",
+            "basis": "list_price_equivalent_usd",
+            "source": "hooks_transcript"
+          },
+          "held": {
+            "value": 1000,
+            "unit": "usd_cents",
+            "basis": "reservation_hold",
+            "source": "ledger"
+          },
+          "admission_p50": {
+            "value": 500,
+            "unit": "usd_cents",
+            "basis": "estimate_p50",
+            "source": "estimator"
+          },
+          "admission_p90": {
+            "value": 1000,
+            "unit": "usd_cents",
+            "basis": "estimate_p90",
+            "source": "estimator"
+          },
+          "duration_p90_ms": 120000,
+          "gj3": {
+            "definitions_version": "gj3-v1",
+            "on_budget": false,
+            "on_time": false,
+            "overrun_class": "avoidable",
+            "loop_detected": false,
+            "post_hoc_regret": null,
+            "unauthorized_boundary_crossing": false
+          },
+          "guarantee": "admission_bounded_cooperative",
+          "coverage": {
+            "hooks": "covered",
+            "gateway": "not_covered",
+            "codex": "not_covered"
+          },
+          "pricing_version": "synthetic-pricing-1",
+          "policy_fingerprint": "f0b955da26c93d508fe17ceea491db7a5384dc7ae0b9639633866ea0d00d1169",
+          "member_alias": "synthetic-member-1"
+        },
+        {
+          "schema_version": "libra.sync.task-record/0.1",
+          "synthetic": true,
+          "installation_id": "5b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8",
+          "record_id": "a17c35a8-f3b3-5dc8-bd00-0d26fb962b9f",
+          "revision": 2,
+          "task_id": "3f1bdaab8df6fdeef7d119d49a92e720",
+          "pool_id": "38f3cdf7a1193fb5250677d8e9702413",
+          "started_at": "2026-11-10T09:00:00Z",
+          "closed_at": "2026-11-10T09:10:00Z",
+          "duration_ms": 100000,
+          "outcome_class": "succeeded",
+          "settled": {
+            "value": 900,
+            "unit": "usd_cents",
+            "basis": "list_price_equivalent_usd",
+            "source": "hooks_transcript"
+          },
+          "held": {
+            "value": 1000,
+            "unit": "usd_cents",
+            "basis": "reservation_hold",
+            "source": "ledger"
+          },
+          "admission_p50": {
+            "value": 500,
+            "unit": "usd_cents",
+            "basis": "estimate_p50",
+            "source": "estimator"
+          },
+          "admission_p90": {
+            "value": 1000,
+            "unit": "usd_cents",
+            "basis": "estimate_p90",
+            "source": "estimator"
+          },
+          "duration_p90_ms": 120000,
+          "gj3": {
+            "definitions_version": "gj3-v1",
+            "on_budget": true,
+            "on_time": true,
+            "overrun_class": "none",
+            "loop_detected": false,
+            "post_hoc_regret": null,
+            "unauthorized_boundary_crossing": false
+          },
+          "guarantee": "admission_bounded_cooperative",
+          "coverage": {
+            "hooks": "covered",
+            "gateway": "not_covered",
+            "codex": "not_covered"
+          },
+          "pricing_version": "synthetic-pricing-1",
+          "policy_fingerprint": "f0b955da26c93d508fe17ceea491db7a5384dc7ae0b9639633866ea0d00d1169",
+          "member_alias": "synthetic-member-1"
+        }
+      ],
+      "sync_gap": {
+        "count": 0,
+        "since": null
+      }
+    },
+    {
+      "schema_version": "libra.sync.batch/0.1",
+      "synthetic": true,
+      "installation_id": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+      "batch_id": "c0ffee00-0000-4000-8000-000000000002",
+      "sent_at": "2026-11-10T10:00:00Z",
+      "field_set_digest": "1f09acc54ac24f25ccd22408bbd1183243b567297c3801dd7bc1e50f3b104933",
+      "records": [
+        {
+          "schema_version": "libra.sync.task-record/0.1",
+          "synthetic": true,
+          "installation_id": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+          "record_id": "a78b8877-3be2-58b7-b13e-6b68470c4a7e",
+          "revision": 1,
+          "task_id": "fe2ae29308845fdd5615a300dacb638d",
+          "pool_id": "5625a73e08addc2f7df43b6aaab384a3",
+          "started_at": "2026-11-10T09:00:00Z",
+          "closed_at": "2026-11-10T09:10:00Z",
+          "duration_ms": 150000,
+          "outcome_class": "succeeded",
+          "settled": {
+            "value": 700,
+            "unit": "usd_cents",
+            "basis": "list_price_equivalent_usd",
+            "source": "hooks_transcript"
+          },
+          "held": {
+            "value": 1000,
+            "unit": "usd_cents",
+            "basis": "reservation_hold",
+            "source": "ledger"
+          },
+          "admission_p50": {
+            "value": 500,
+            "unit": "usd_cents",
+            "basis": "estimate_p50",
+            "source": "estimator"
+          },
+          "admission_p90": {
+            "value": 1000,
+            "unit": "usd_cents",
+            "basis": "estimate_p90",
+            "source": "estimator"
+          },
+          "duration_p90_ms": null,
+          "gj3": {
+            "definitions_version": "gj3-v1",
+            "on_budget": true,
+            "on_time": null,
+            "overrun_class": "none",
+            "loop_detected": false,
+            "post_hoc_regret": null,
+            "unauthorized_boundary_crossing": false
+          },
+          "guarantee": "admission_bounded_cooperative",
+          "coverage": {
+            "hooks": "covered",
+            "gateway": "covered",
+            "codex": "not_covered"
+          },
+          "pricing_version": "synthetic-pricing-1",
+          "policy_fingerprint": "f0b955da26c93d508fe17ceea491db7a5384dc7ae0b9639633866ea0d00d1169",
+          "member_alias": "synthetic-member-2"
+        },
+        {
+          "schema_version": "libra.sync.task-record/0.1",
+          "synthetic": true,
+          "installation_id": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+          "record_id": "38a2b4e8-676d-5c3f-a0ad-5e37d2e5c676",
+          "revision": 1,
+          "task_id": "6f4e4315c35138c83f92683ddf940b3a",
+          "pool_id": "5625a73e08addc2f7df43b6aaab384a3",
+          "started_at": "2026-11-10T09:00:00Z",
+          "closed_at": "2026-11-10T09:10:00Z",
+          "duration_ms": 100000,
+          "outcome_class": "succeeded",
+          "settled": {
+            "value": 1400,
+            "unit": "usd_cents",
+            "basis": "list_price_equivalent_usd",
+            "source": "hooks_transcript"
+          },
+          "held": {
+            "value": 1000,
+            "unit": "usd_cents",
+            "basis": "reservation_hold",
+            "source": "ledger"
+          },
+          "admission_p50": {
+            "value": 500,
+            "unit": "usd_cents",
+            "basis": "estimate_p50",
+            "source": "estimator"
+          },
+          "admission_p90": {
+            "value": 1000,
+            "unit": "usd_cents",
+            "basis": "estimate_p90",
+            "source": "estimator"
+          },
+          "duration_p90_ms": 120000,
+          "gj3": {
+            "definitions_version": "gj3-v1",
+            "on_budget": false,
+            "on_time": true,
+            "overrun_class": "unclassified",
+            "loop_detected": false,
+            "post_hoc_regret": null,
+            "unauthorized_boundary_crossing": true
+          },
+          "guarantee": "admission_bounded_cooperative",
+          "coverage": {
+            "hooks": "covered",
+            "gateway": "covered",
+            "codex": "unknown"
+          },
+          "pricing_version": "synthetic-pricing-1",
+          "policy_fingerprint": "f0b955da26c93d508fe17ceea491db7a5384dc7ae0b9639633866ea0d00d1169",
+          "member_alias": "synthetic-member-2"
+        },
+        {
+          "schema_version": "libra.sync.task-record/0.1",
+          "synthetic": true,
+          "installation_id": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+          "record_id": "9a0df581-bb22-5ecb-ad37-72310bacae49",
+          "revision": 1,
+          "task_id": "a03a17c1e9ada237ba61d7115fbd4359",
+          "pool_id": "5625a73e08addc2f7df43b6aaab384a3",
+          "started_at": "2026-11-10T09:00:00Z",
+          "closed_at": "2026-11-10T09:10:00Z",
+          "duration_ms": 120000,
+          "outcome_class": "succeeded",
+          "settled": {
+            "value": 1000,
+            "unit": "usd_cents",
+            "basis": "list_price_equivalent_usd",
+            "source": "hooks_transcript"
+          },
+          "held": {
+            "value": 1000,
+            "unit": "usd_cents",
+            "basis": "reservation_hold",
+            "source": "ledger"
+          },
+          "admission_p50": {
+            "value": 500,
+            "unit": "usd_cents",
+            "basis": "estimate_p50",
+            "source": "estimator"
+          },
+          "admission_p90": {
+            "value": 1000,
+            "unit": "usd_cents",
+            "basis": "estimate_p90",
+            "source": "estimator"
+          },
+          "duration_p90_ms": 120000,
+          "gj3": {
+            "definitions_version": "gj3-v1",
+            "on_budget": true,
+            "on_time": true,
+            "overrun_class": "none",
+            "loop_detected": false,
+            "post_hoc_regret": null,
+            "unauthorized_boundary_crossing": false
+          },
+          "guarantee": "admission_bounded_cooperative",
+          "coverage": {
+            "hooks": "unknown",
+            "gateway": "unknown",
+            "codex": "unknown"
+          },
+          "pricing_version": "synthetic-pricing-1",
+          "policy_fingerprint": "f0b955da26c93d508fe17ceea491db7a5384dc7ae0b9639633866ea0d00d1169",
+          "member_alias": null
+        }
+      ],
+      "sync_gap": {
+        "count": 3,
+        "since": "2026-11-10T09:30:00Z"
+      }
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "synthetic": true,
+  "definitions_version": "gj3-v1",
+  "tasks_counted": 11,
+  "superseded_revisions_ignored": 1,
+  "on_budget": { "met": 4, "not_met": 6, "not_evaluable": 1 },
+  "on_time": { "met": 8, "not_met": 1, "not_evaluable": 2 },
+  "overruns": { "total": 6, "rational": 1, "avoidable": 3, "unclassified": 2, "not_evaluable": 1 },
+  "outcomes": { "succeeded": 8, "failed": 1, "abandoned": 1, "unattested": 1 },
+  "coverage": {
+    "hooks": { "covered": 10, "not_covered": 0, "unknown": 1 },
+    "gateway": { "covered": 2, "not_covered": 8, "unknown": 1 },
+    "codex": { "covered": 0, "not_covered": 9, "unknown": 2 }
+  },
+  "sync_gap_count": 3
+}

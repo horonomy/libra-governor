@@ -1,0 +1,70 @@
+{
+  "schema_version": "libra.sync.batch/0.1",
+  "synthetic": true,
+  "installation_id": "5b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8",
+  "batch_id": "c0ffee00-0000-4000-8000-0000000000aa",
+  "sent_at": "2026-11-10T10:00:00Z",
+  "field_set_digest": "1f09acc54ac24f25ccd22408bbd1183243b567297c3801dd7bc1e50f3b104933",
+  "records": [
+    {
+      "schema_version": "libra.sync.task-record/0.1",
+      "synthetic": true,
+      "installation_id": "5b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8",
+      "record_id": "8f6bbd02-80ba-5bde-981d-0a787922aac5",
+      "revision": 1,
+      "task_id": "c33b04a4f900acd483ceab4c3d51a33e",
+      "pool_id": "38f3cdf7a1193fb5250677d8e9702413",
+      "started_at": "2026-11-10T09:00:00Z",
+      "closed_at": "2026-11-10T09:10:00Z",
+      "duration_ms": 60000,
+      "outcome_class": "succeeded",
+      "settled": {
+        "value": 800,
+        "unit": "usd_cents",
+        "basis": "list_price_equivalent_usd",
+        "source": "hooks_transcript"
+      },
+      "held": {
+        "value": 1000,
+        "unit": "usd_cents",
+        "basis": "reservation_hold",
+        "source": "ledger"
+      },
+      "admission_p50": {
+        "value": 500,
+        "unit": "usd_cents",
+        "basis": "estimate_p50",
+        "source": "estimator"
+      },
+      "admission_p90": {
+        "value": 1000,
+        "unit": "usd_cents",
+        "basis": "estimate_p90",
+        "source": "estimator"
+      },
+      "duration_p90_ms": 120000,
+      "gj3": {
+        "definitions_version": "gj3-v1",
+        "on_budget": true,
+        "on_time": true,
+        "overrun_class": "none",
+        "loop_detected": false,
+        "post_hoc_regret": null,
+        "unauthorized_boundary_crossing": false
+      },
+      "guarantee": "admission_bounded_cooperative",
+      "coverage": {
+        "hooks": "covered",
+        "gateway": "not_covered",
+        "codex": "not_covered"
+      },
+      "pricing_version": "synthetic-pricing-1",
+      "policy_fingerprint": "f0b955da26c93d508fe17ceea491db7a5384dc7ae0b9639633866ea0d00d1169",
+      "member_alias": "synthetic-member-1"
+    }
+  ],
+  "sync_gap": {
+    "count": 0,
+    "since": null
+  }
+}
