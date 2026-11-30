@@ -27,7 +27,11 @@ any enum, `pattern`, `maxLength`, `type`, `const`, `required` or `format`
 changes the digest (for example widening the `member_alias` pattern), not only
 adding or removing a field. Excluded, and only these: the cosmetic keywords
 `$id`, `title`, `description`, `$comment`, and the `synthetic` fixture marker
-property. `validate.py` pins this with negative checks. Print it with
+property. The canonical form is sorted keys, no whitespace, arrays in schema
+order (so `enum` order matters); exclusion applies to the listed keywords at
+schema level only, so a property literally named `description` or `title`
+inside `properties` is NOT stripped. `canonical_schema` in `validate.py` is the
+reference implementation. `validate.py` pins this with negative checks. Print it with
 `python3 -I schemas/sync/0.1/validate.py --print-digest`.
 
 ## Amount combinations
@@ -44,10 +48,14 @@ two; `unknown` basis has a null value and source `unknown`.
 acknowledged batch), not a running total. `since` is non-null if and only if
 `count > 0`.
 
-Retries resend the same `records` under the same `batch_id`; `sync_gap` and
-`sent_at` may differ between retries because the control plane's replay digest
-covers only the `records` array. `batch_id` is unique per
-`(tenant, installation, batch_id)`. Rows dead-lettered for `rejected` or
+`sync_gap` and `sent_at` may differ between retries of the SAME `batch_id`
+because the control plane's replay digest covers only the `records` array.
+`batch_id` is unique per exactly `(tenant, installation, batch_id)`. A `409`
+means the stored digest for that triple differs from the records sent; the
+client re-batches the same records under a FRESH `batch_id` after the first
+`409` (safe: `record_id` dedup), counts `batch_conflict`, and pauses after 3
+consecutive `409`s. A batch has 1..100 records; the client never sends an
+empty batch. Rows dead-lettered for `rejected` or
 `record_conflict` count toward the next `sync_gap` delta.
 
 ## synthetic
