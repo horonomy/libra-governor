@@ -1,0 +1,20 @@
+export const OUTCOME_LABEL: Record<string, string> = {
+  succeeded: "Succeeded",
+  failed: "Failed",
+  abandoned: "Abandoned",
+  unattested: "Outcome not attested",
+};
+
+export const OVERRUN_LABEL: Record<string, { name: string; explain: string }> = {
+  none: { name: "No overrun", explain: "Settled at or under the admission P90." },
+  rational: { name: "Rational overrun", explain: "Over the P90 on a successful outcome with no unauthorised boundary crossing." },
+  avoidable: { name: "Avoidable overrun", explain: "Over the P90 on failure or abandonment, with loop detection, or with post-hoc regret." },
+  unclassified: {
+    name: "Unclassified overrun",
+    explain: "Over the P90, but the outcome is not attested or fits no class. Most overruns land here on a single-user install.",
+  },
+  not_evaluable: {
+    name: "Not evaluable",
+    explain: "The settled amount or the admission P90 is unknown, so an overrun cannot be decided.",
+  },
+};
