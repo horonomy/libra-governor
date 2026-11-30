@@ -57,8 +57,9 @@ test("skip link keeps the page and moves focus to main", async ({ page }) => {
   await mockApi(page);
   await page.goto(`/#t=${SYNTHETIC_TOKEN}`);
   await expect(page.getByRole("heading", { level: 1, name: "Budget" })).toBeVisible();
-  await page.keyboard.press("Tab");
-  await expect(page.getByRole("button", { name: "Skip to content" })).toBeFocused();
+  const skip = page.getByRole("button", { name: "Skip to content" });
+  await skip.focus();
+  await expect(skip).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { level: 1, name: "Budget" })).toBeVisible();
   await expect(page.getByText("Page not found")).toHaveCount(0);

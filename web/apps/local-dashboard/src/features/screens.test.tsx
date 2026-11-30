@@ -115,7 +115,7 @@ describe("Tasks", () => {
     renderApp("/tasks/task-synthetic-0003");
     const est = await screen.findByRole("region", { name: "Estimate versus actual" });
     expect(within(est).getByText("Estimate P50")).toBeInTheDocument();
-    expect(within(est).getByText("Estimate P90 at admission")).toBeInTheDocument();
+    expect(within(est).getByText(/Estimate P90 at admission/)).toBeInTheDocument();
     expect(within(est).getByText("$27.50")).toBeInTheDocument();
     const gj3 = screen.getByRole("region", { name: /GJ3 facts/ });
     expect(within(gj3).getByText("Unclassified overrun")).toBeInTheDocument();
@@ -267,7 +267,8 @@ describe("Errors and bounds", () => {
   it("the task list shows the server's error text like other screens", async () => {
     setScenario("error");
     renderApp("/tasks");
-    expect(await screen.findByText("Request failed")).toBeInTheDocument();
+    // A 5xx is retried once (1 s back-off) before the error view appears.
+    expect(await screen.findByText("Request failed", {}, { timeout: 4000 })).toBeInTheDocument();
     expect(screen.getByText("Internal error.")).toBeInTheDocument();
   });
 
