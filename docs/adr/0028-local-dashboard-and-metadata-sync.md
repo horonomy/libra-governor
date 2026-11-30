@@ -213,7 +213,7 @@ shown as-is, with explicit empty/stale/unavailable states in the API.
 - **Backpressure.** The outbox has a row cap. On overflow the oldest rows are
   dropped and counted. Each batch carries `sync_gap` as a **per-batch delta**
   (records lost since the previous acknowledged batch: overflow, rows not
-  queued while paused, dead-lettered rows); `since` is non-null if and only
+  queued while paused, dead-lettered rows, including `record_conflict` rows); `since` is non-null if and only
   if `count > 0`. The dashboard sums deltas over distinct `batch_id`s and
   shows the total as unknown coverage, never as zero.
 - **Enrolment.** `sync enroll --endpoint <https-url> --installation-id <uuid> --credential-stdin [--ca-file <path>]`.
@@ -292,8 +292,12 @@ The golden fixtures in `schemas/sync/0.1/fixtures/` pin these definitions.
 ### D9. Sync client response handling
 
 The control plane's ingest contract (record_id is a UUID v5 dedup key;
-per-record `accepted | duplicate | rejected` inside a `200` batch response;
-batch-level `409`, `422`, `401`, `403`) maps to client actions as below. The
+per-record `accepted | duplicate | rejected | conflict` inside a `200` batch
+response; batch-level `409`, `422`, `401`, `403`) maps to client actions as
+below. `batch_id` is unique per `(tenant, installation, batch_id)` on the
+control plane; a `409` means the same `batch_id` arrived with a different
+canonical digest of the `records` array (the replay digest covers only that
+array). The
 whole path runs in the daemon's `sync_tick`, off the admission path:
 **no response, error or outage ever blocks, delays or changes admission.**
 
@@ -301,15 +305,25 @@ whole path runs in the daemon's `sync_tick`, off the admission path:
 |---|---|---|
 | `200`, record `accepted` | ack: delete the row | `last_ack_at` advances; `outbox_pending` falls |
 | `200`, record `duplicate` | ack: delete the row (already stored; redelivery is idempotent) | counted as `duplicate_acked` |
-| `200`, record `rejected` | dead-letter: row moved to the dead-letter set with the server's reason code only; counted, added to the next `sync_gap` delta; never retried | `dead_lettered` by reason, `last_rejection` |
-| `409` (same `batch_id`, different body) | keep rows; rebuild the batch under a **new** `batch_id` (record_id dedup makes the resend safe); a third consecutive `409` pauses sync | `batch_conflict` count; on pause, reason `batch_conflict_repeated` |
+| `200`, record `rejected` | dead-letter: row moved to the dead-letter set with the server's reason code only; counted, added to the next `sync_gap` delta; never retried. Reason `installation_mismatch` is handled the same way | `dead_lettered` by reason, `last_rejection` |
+| `200`, record `conflict` (same `record_id`, different digest already stored) | dead-letter the row with reason `record_conflict`; never retried unchanged, never silently dropped; an operator-visible integrity warning | `record_conflict` counter, `dead_lettered` reason `record_conflict` |
+| `409` (same `batch_id`, different canonical `records` digest; a client bug) | keep rows; resend the **identical** records under the **same** `batch_id`. The outbox persists `batch_id` and the records digest so a retry is byte-identical for `records`. After 3 consecutive `409`s, pause | `batch_conflict` count; on pause, reason `batch_conflict` |
 | `422` unknown `schema_version` or `field_set_digest` | keep rows, **pause**; never resend under a digest the server rejected | `paused`, reason `schema_version_unsupported` or `field_set_digest_rejected`, shown to the operator |
 | `401` | keep rows, **pause** | `paused`, reason `credential_rejected` (re-run `sync enroll` with a new credential) |
-| `403` (`installation_id` mismatch) | keep rows, **pause** | `paused`, reason `installation_mismatch` |
+| `403` (batch-envelope `installation_id` differs from the credential's installation) | keep rows, **pause** | `paused`, reason `installation_mismatch` (credential/installation error) |
 | `429`, `5xx`, timeout | keep rows; capped exponential backoff with jitter (honour `Retry-After`; ceiling 15 minutes) | `next_retry_at`, `consecutive_failures` |
 | network down, DNS or TLS failure | keep rows; same backoff | same, reason `network_unreachable` |
 | destination refused by the resolved-address deny-list, or any `3xx` | keep rows, **pause** | `paused`, reason `destination_refused` or `redirect_refused` |
 | any other `4xx` | keep rows, **pause** (a client bug; do not guess) | `paused`, reason `unexpected_response` |
+
+Retries resend the same `records`; `sync_gap` and `sent_at` may change between
+retries because the replay digest excludes the envelope. Synthetic handling: a
+real tenant rejects synthetic records per record and answers `422` to an
+envelope `synthetic: true`; a synthetic (test-mode) tenant rejects
+non-synthetic records. A Governor in test mode therefore sends
+`synthetic: true` on both the batch and each of its records. A per-record
+`rejected` with reason `installation_mismatch` is dead-lettered and counted;
+only the batch-envelope `403` pauses.
 
 While paused no new row is written; each task closed meanwhile is counted in
 `sync_gap` (see D6). The outbox row cap still applies to kept rows. Dead-letter
