@@ -7,8 +7,9 @@ a { color: var(--lb-accent); }
 :focus-visible { outline: 3px solid var(--lb-focus); outline-offset: 2px; }
 code { font-family: var(--lb-font-mono); font-size: 0.8125rem; overflow-wrap: anywhere; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.skip { position: absolute; left: -999px; }
+.skip { position: absolute; left: -999px; font: inherit; color: var(--lb-text); border: 1px solid var(--lb-border); border-radius: var(--lb-radius); }
 .skip:focus { left: var(--lb-space-2); top: var(--lb-space-2); background: var(--lb-surface-raised); padding: var(--lb-space-2); z-index: 20; }
+main:focus, h1:focus { outline: none; }
 .app-header { display: flex; flex-wrap: wrap; align-items: center; gap: var(--lb-space-2) var(--lb-space-6); padding: var(--lb-space-3) var(--lb-space-4);
   background: var(--lb-surface-raised); border-bottom: 1px solid var(--lb-border-subtle); }
 .brand { font-weight: 700; }

@@ -14,7 +14,7 @@ export interface ViewGateProps<T extends ViewLike> {
   children: (data: T) => ReactNode;
 }
 
-function errorText(error: unknown): { title: string; body: string } {
+export function errorText(error: unknown): { title: string; body: string } {
   if (error instanceof ApiError) {
     if (error.kind === "unauthorized")
       return {
