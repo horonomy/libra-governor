@@ -52,3 +52,24 @@ test("responsive: on a phone the task table collapses to labelled cards", async 
   await expect(cell).toBeVisible();
   expect(await page.evaluate(() => getComputedStyle(document.querySelector("td")!).display)).toBe("flex");
 });
+
+test("skip link keeps the page and moves focus to main", async ({ page }) => {
+  await mockApi(page);
+  await page.goto(`/#t=${SYNTHETIC_TOKEN}`);
+  await expect(page.getByRole("heading", { level: 1, name: "Budget" })).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Skip to content" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { level: 1, name: "Budget" })).toBeVisible();
+  await expect(page.getByText("Page not found")).toHaveCount(0);
+  expect(await page.evaluate(() => document.activeElement?.id)).toBe("main");
+});
+
+test("route change moves focus to the heading and sets the title", async ({ page }) => {
+  await mockApi(page);
+  await page.goto(`/#t=${SYNTHETIC_TOKEN}`);
+  await expect(page.getByRole("heading", { level: 1, name: "Budget" })).toBeVisible();
+  await page.getByRole("link", { name: "Metrics" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Metrics" })).toBeFocused();
+  await expect(page).toHaveTitle("Metrics · Libra Governor");
+});

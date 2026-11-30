@@ -95,6 +95,31 @@ describe("guarantee table", () => {
   });
 });
 
+describe("RangeBar", () => {
+  const marks = [
+    { key: "p50", name: "P50", kind: "estimate_p50" as const, value: 900, text: "$9.00" },
+    { key: "p90", name: "P90", kind: "estimate_p90" as const, value: 1500, text: "$15.00" },
+    { key: "s", name: "Settled", kind: "actual" as const, value: null, text: "unknown" },
+  ];
+
+  it("keeps P50 and P90 visible when settled is unknown, and says unknown", () => {
+    const { container } = render(<RangeBar title="r" axis marks={marks} />);
+    expect(container).toHaveTextContent("P50: $9.00");
+    expect(container).toHaveTextContent("P90: $15.00");
+    expect(container).toHaveTextContent("Settled: unknown");
+    expect(container.querySelectorAll(".lb-range-mark")).toHaveLength(2);
+  });
+
+  it("draws no axis when the units differ and lists each value in its own format", () => {
+    const { container } = render(
+      <RangeBar title="r" axis={false} marks={[marks[0], { key: "s", name: "Settled", kind: "actual", value: 4000, text: "4,000 tokens" }]} />,
+    );
+    expect(container.querySelector(".lb-range")).toBeNull();
+    expect(container).toHaveTextContent("Settled: 4,000 tokens");
+    expect(container).toHaveTextContent("different units");
+  });
+});
+
 describe("accessibility (axe)", () => {
   it("has no violations across the primitives", async () => {
     const { container } = render(
@@ -112,7 +137,15 @@ describe("accessibility (axe)", () => {
             { key: "b", label: "Held", value: null, series: "unknown", display: "unknown" },
           ]}
         />
-        <RangeBar title="Range" p50={100} p90={200} actual={null} format={(n) => `$${n / 100}`} />
+        <RangeBar
+          title="Range"
+          axis
+          marks={[
+            { key: "p50", name: "P50", kind: "estimate_p50", value: 100, text: "$1.00" },
+            { key: "p90", name: "P90", kind: "estimate_p90", value: 200, text: "$2.00" },
+            { key: "s", name: "Settled", kind: "actual", value: null, text: "unknown" },
+          ]}
+        />
         <EmptyState title="Nothing yet">Body</EmptyState>
         <ErrorState title="Failed">Body</ErrorState>
         <UnavailableState title="Unavailable">Why</UnavailableState>

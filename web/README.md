@@ -18,7 +18,7 @@ Built bundles are not committed here; integrating them into `crates/local-ui` is
 | `pnpm build` | Typecheck then `vite build` |
 | `pnpm bundle:size` | Gzip size of `dist/`, fails over 250 KB (ADR-0028 D3) |
 | `pnpm openapi:generate` / `pnpm openapi:check` | Regenerate / drift-check `src/api/generated/schema.d.ts` from the OpenAPI file |
-| `pnpm e2e` | Playwright against `vite preview`; baselines in `apps/local-dashboard/e2e/screenshots` |
+| `pnpm e2e` | Playwright against `vite preview` at phone, tablet and desktop (light), plus phone and desktop in the dark colour scheme for Budget and Metrics; baselines in `apps/local-dashboard/e2e/screenshots`. Update intended changes with `pnpm e2e --update-snapshots` |
 | `pnpm --filter @libra/local-dashboard dev:mock` | Dev server with MSW; all data is labelled SYNTHETIC |
 
 Playwright serves SYNTHETIC fixtures through route interception, so the production bundle is tested unchanged.

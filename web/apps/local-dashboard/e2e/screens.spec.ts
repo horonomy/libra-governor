@@ -23,7 +23,9 @@ const SHOTS: Shot[] = [
 ];
 
 for (const s of SHOTS) {
-  test(`${s.name}: renders, labelled SYNTHETIC, accessible, matches baseline`, async ({ page }) => {
+  test(`${s.name}: renders, labelled SYNTHETIC, accessible, matches baseline`, async ({ page }, info) => {
+    // Dark scheme is covered for the budget and metrics screens only.
+    test.skip(info.project.name.endsWith("-dark") && !["budget", "metrics"].includes(s.name), "dark: budget and metrics only");
     await mockApi(page, s.scenario);
     await page.goto(`/#t=${SYNTHETIC_TOKEN}`);
     await page.evaluate((r) => (window.location.hash = `#${r}`), s.route);

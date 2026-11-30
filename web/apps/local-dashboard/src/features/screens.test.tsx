@@ -1,9 +1,12 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
 import { axe } from "vitest-axe";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { setScenario } from "../mocks/handlers";
+import { responseFor, TASKS } from "../mocks/fixtures";
+import { server } from "../test/setup";
 import { renderApp } from "../test/render";
 import { SYNC_RECORD_FIELDS } from "./sync/syncFields";
 
@@ -150,7 +153,7 @@ describe("Metrics", () => {
 
   it("labels the definitions as v1 with unconfirmed wording", async () => {
     renderApp("/metrics");
-    expect(await screen.findByText(/Definitions gj3-v1: wording is unconfirmed/)).toBeInTheDocument();
+    expect(await screen.findByText(/provisional \(version gj3-v1\)/)).toBeInTheDocument();
   });
 });
 
@@ -181,5 +184,113 @@ describe("Sync", () => {
     const path = resolve(import.meta.dirname, "../../../../../schemas/sync/0.1/task-record.schema.json");
     const schema = JSON.parse(readFileSync(path, "utf8")) as { properties: Record<string, unknown> };
     expect([...SYNC_RECORD_FIELDS].sort()).toEqual(Object.keys(schema.properties).sort());
+  });
+});
+
+describe("Layout and navigation", () => {
+  it("skip link moves focus to main and does not change the route", async () => {
+    renderApp("/budget");
+    await screen.findByRole("heading", { level: 1, name: "Budget" });
+    fireEvent.click(screen.getByRole("button", { name: "Skip to content" }));
+    expect(document.activeElement).toBe(document.getElementById("main"));
+    expect(screen.getByRole("heading", { level: 1, name: "Budget" })).toBeInTheDocument();
+    expect(screen.queryByText("Page not found")).toBeNull();
+  });
+
+  it("moves focus to the page heading and sets the document title on route change", async () => {
+    renderApp("/budget");
+    await screen.findByRole("heading", { level: 1, name: "Budget" });
+    expect(document.title).toBe("Budget · Libra Governor");
+    fireEvent.click(screen.getByRole("link", { name: "Tasks" }));
+    const h1 = await screen.findByRole("heading", { level: 1, name: "Tasks" });
+    await waitFor(() => expect(document.activeElement).toBe(h1));
+    expect(document.title).toBe("Tasks · Libra Governor");
+  });
+
+  it("does not show SYNTHETIC DATA unless the mock layer announced it", async () => {
+    delete window.__LIBRA_SYNTHETIC__;
+    const { unmount } = renderApp("/budget");
+    await screen.findByRole("heading", { level: 1, name: "Budget" });
+    expect(screen.queryByText(/SYNTHETIC DATA/)).toBeNull();
+    unmount();
+    window.__LIBRA_SYNTHETIC__ = true;
+    try {
+      renderApp("/budget");
+      expect(await screen.findByText(/SYNTHETIC DATA/)).toBeInTheDocument();
+    } finally {
+      delete window.__LIBRA_SYNTHETIC__;
+    }
+  });
+});
+
+describe("Task detail range", () => {
+  it("shows P50 and P90 when settled is unknown", async () => {
+    renderApp("/tasks/task-synthetic-0002");
+    const est = await screen.findByRole("region", { name: "Estimate versus actual" });
+    expect(est.textContent).toContain("P50: $5.00");
+    expect(est.textContent).toContain("P90: $8.00");
+    expect(est.textContent).toContain("Settled: unknown");
+  });
+
+  it("lists values separately instead of one axis when units differ", async () => {
+    const task = { ...TASKS[1], settled: { value: 4000, unit: "tokens", basis: "tokens", source: "hooks_transcript" } };
+    server.use(
+      http.get("*/api/v1/tasks/:id", () =>
+        HttpResponse.json({ view_state: "ok", reason: null, generated_at: "2026-11-30T09:00:00Z", task }),
+      ),
+    );
+    renderApp("/tasks/task-synthetic-0004");
+    const est = await screen.findByRole("region", { name: "Estimate versus actual" });
+    expect(est.textContent).toContain("different units");
+    expect(est.textContent).toContain("Settled: 4,000 tokens");
+    expect(est.textContent).toContain("P90: $19.00");
+  });
+});
+
+describe("Sync optional counters", () => {
+  it("renders absent counters as not reported, never 0", async () => {
+    const full = responseFor("ok", "/api/v1/sync").body as Record<string, unknown>;
+    const { batch_conflict: _b, record_conflict: _r, consecutive_failures: _c, dead_lettered: _d, ...rest } = full;
+    void [_b, _r, _c, _d];
+    server.use(http.get("*/api/v1/sync", () => HttpResponse.json(rest)));
+    renderApp("/sync");
+    await screen.findByText("Not enrolled");
+    for (const label of ["Batch conflicts", "Record conflicts", "Consecutive failures"]) {
+      const dd = screen.getByText(label).nextElementSibling;
+      expect(dd).toHaveTextContent("not reported");
+    }
+    expect(screen.getByText(/Dead-lettered record counts: not reported/)).toBeInTheDocument();
+  });
+});
+
+describe("Errors and bounds", () => {
+  it("the task list shows the server's error text like other screens", async () => {
+    setScenario("error");
+    renderApp("/tasks");
+    expect(await screen.findByText("Request failed")).toBeInTheDocument();
+    expect(screen.getByText("Internal error.")).toBeInTheDocument();
+  });
+
+  it("an integer above 2**53-1 becomes the unexpected-response view, not a number", async () => {
+    const ok = responseFor("ok", "/api/v1/budget").body as { amounts: Record<string, unknown> };
+    const bad = { ...ok, amounts: { ...ok.amounts, settled: { value: 2 ** 53, unit: "usd_cents", basis: "list_price_equivalent_usd", source: "ledger" } } };
+    server.use(http.get("*/api/v1/budget", () => HttpResponse.json(bad)));
+    renderApp("/budget");
+    expect(await screen.findByText("Unexpected response")).toBeInTheDocument();
+  });
+
+  it("budget shows a plain-language update age", async () => {
+    renderApp("/budget");
+    expect(await screen.findByText("Live posture updated 2 s ago.")).toBeInTheDocument();
+  });
+
+  it("keeps internal jargon out of the page body", async () => {
+    for (const route of ["/budget", "/tasks", "/tasks/task-synthetic-0004", "/metrics", "/sync"]) {
+      const { container, unmount } = renderApp(route);
+      await waitFor(() => expect(container.querySelector('[data-kind="loading"]')).toBeNull());
+      await screen.findByRole("heading", { level: 1 });
+      expect(ownText(container), route).not.toMatch(/founder|ADR-\d|\bD8\b/i);
+      unmount();
+    }
   });
 });
