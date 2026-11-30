@@ -135,6 +135,7 @@
     },
     "coverage_flag": { "enum": ["covered", "not_covered", "unknown"] },
     "gj3": {
+      "description": "Per-record GJ3 facts. The receiver recomputes these facts from the rest of the record and rejects a mismatch per record with reason `gj3_mismatch` (dead-lettered, non-retryable).",
       "type": "object",
       "additionalProperties": false,
       "required": ["definitions_version", "on_budget", "on_time", "overrun_class", "loop_detected", "post_hoc_regret", "unauthorized_boundary_crossing"],
