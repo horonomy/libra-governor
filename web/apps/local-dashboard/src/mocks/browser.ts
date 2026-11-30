@@ -13,7 +13,7 @@ export async function startMocks(): Promise<void> {
   } catch {
     // storage unavailable: defaults apply
   }
-  await worker.start({ onUnhandledRequest: "bypass", serviceWorker: { url: "/mockServiceWorker.js" } });
+  await worker.start({ onUnhandledFrame: "bypass", serviceWorker: { url: "/mockServiceWorker.js" } });
 }
 
 const worker = setupWorker(...handlers);

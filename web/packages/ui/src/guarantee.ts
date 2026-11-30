@@ -33,7 +33,7 @@ export const GUARANTEE_TABLE: Readonly<Record<GuaranteeSlug, GuaranteeInfo>> = {
   },
   admission_bounded_cooperative_authority_reserved: {
     label: "Admission-bounded (cooperative), authority-reserved",
-    detail: "Cooperative admission with an operator-registered budget authority. It is not a hard cap.",
+    detail: "Cooperative admission with an operator-registered budget authority. The limit is checked when work is admitted, not enforced on spend.",
     hardCapWording: false,
   },
   none: {

@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-const css = readFileSync(fileURLToPath(new URL("./tokens.css", import.meta.url)), "utf8");
+const css = readFileSync(resolve(import.meta.dirname, "tokens.css"), "utf8");
 
 function vars(block: string): Record<string, string> {
   const out: Record<string, string> = {};

@@ -1,8 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { axe } from "vitest-axe";
-import "vitest-axe/extend-expect";
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { setScenario } from "../mocks/handlers";
 import { renderApp } from "../test/render";
@@ -29,7 +28,7 @@ describe("ADR-0028 honesty rules, every screen", () => {
     const { container } = renderApp(route);
     await waitFor(() => expect(container.querySelector('[data-kind="loading"]')).toBeNull());
     await screen.findByRole("heading", { level: 1 });
-    expect(await axe(container)).toHaveNoViolations();
+    expect((await axe(container)).violations).toEqual([]);
   });
 });
 
@@ -179,7 +178,7 @@ describe("Sync", () => {
   });
 
   it("the field list matches schemas/sync/0.1/task-record.schema.json", () => {
-    const path = fileURLToPath(new URL("../../../../../schemas/sync/0.1/task-record.schema.json", import.meta.url));
+    const path = resolve(import.meta.dirname, "../../../../../schemas/sync/0.1/task-record.schema.json");
     const schema = JSON.parse(readFileSync(path, "utf8")) as { properties: Record<string, unknown> };
     expect([...SYNC_RECORD_FIELDS].sort()).toEqual(Object.keys(schema.properties).sort());
   });

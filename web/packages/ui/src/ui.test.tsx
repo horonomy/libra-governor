@@ -1,6 +1,5 @@
 import { render, screen } from "@testing-library/react";
 import { axe } from "vitest-axe";
-import "vitest-axe/extend-expect";
 import { describe, expect, it } from "vitest";
 import {
   BasisBadge,
@@ -121,6 +120,6 @@ describe("accessibility (axe)", () => {
         <StaleBanner reason="old" />
       </main>,
     );
-    expect(await axe(container)).toHaveNoViolations();
+    expect((await axe(container)).violations).toEqual([]);
   });
 });

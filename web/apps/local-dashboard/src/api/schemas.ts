@@ -22,7 +22,7 @@ const viewShape = {
 };
 
 /** `stale` and `unavailable` views must say why (contract: `reason` required). */
-function requireReason(v: { view_state: string; reason?: string | null }, ctx: z.RefinementCtx): void {
+function requireReason(v: { view_state?: unknown; reason?: unknown }, ctx: z.RefinementCtx): void {
   if ((v.view_state === "stale" || v.view_state === "unavailable") && !v.reason) {
     ctx.addIssue({ code: "custom", path: ["reason"], message: "reason is required when view_state is stale or unavailable" });
   }
