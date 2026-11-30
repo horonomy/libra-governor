@@ -50,8 +50,8 @@
     "duration_p90_ms": { "type": ["integer", "null"], "minimum": 0, "description": "Null when no duration estimate existed at admission." },
     "gj3": { "$ref": "#/$defs/gj3" },
     "guarantee": {
-      "enum": ["admission_bounded_cooperative", "gateway_governor_held", "none", "unknown"],
-      "description": "Slug of the guarantee label in force. Cooperative admission is never labelled a hard cap."
+      "enum": ["admission_bounded_cooperative", "gateway_reserved_modelled_worst_case", "admission_bounded_cooperative_authority_reserved", "none", "unknown"],
+      "description": "Slug of the guarantee label in force, mapped 1:1 from the status document's `guarantee` string (ADR-0028 D5 table): the underscore form of SHARED_BUDGET_GUARANTEE, SHARED_BUDGET_GUARANTEE_GATEWAY or SHARED_BUDGET_GUARANTEE_ENTERPRISE (crates/protocol/src/shared_budget.rs). `none` = no shared budget configured; `unknown` = not established. Cooperative admission is never labelled a hard cap."
     },
     "coverage": {
       "type": "object",
@@ -64,7 +64,7 @@
       }
     },
     "pricing_version": { "type": "string", "minLength": 1, "maxLength": 64 },
-    "policy_fingerprint": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 of the local policy as the operator approved it. Not reversible to the policy." },
+    "policy_fingerprint": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "HMAC-SHA256, keyed with the per-installation random salt, over the canonical bytes of the local policy as the operator approved it. A bare SHA-256 of a low-entropy policy would be guessable; the salt never leaves the installation, so the value is stable within an installation and not testable against guessed policies elsewhere." },
     "member_alias": {
       "type": ["string", "null"],
       "pattern": "^[A-Za-z0-9 ._-]{1,64}$",
@@ -103,6 +103,33 @@
           "if": { "properties": { "basis": { "const": "unknown" } }, "required": ["basis"] },
           "then": { "properties": { "value": { "type": "null" } } },
           "else": { "properties": { "value": { "type": "integer" } } }
+        },
+        {
+          "description": "basis `tokens` is a token count; basis `list_price_equivalent_usd` is USD cents.",
+          "if": { "properties": { "basis": { "const": "tokens" } }, "required": ["basis"] },
+          "then": { "properties": { "unit": { "const": "tokens" } } }
+        },
+        {
+          "if": { "properties": { "basis": { "const": "list_price_equivalent_usd" } }, "required": ["basis"] },
+          "then": { "properties": { "unit": { "const": "usd_cents" } } }
+        },
+        {
+          "description": "Estimator quantiles come only from the estimator; quota readings only from a quota source.",
+          "if": { "properties": { "basis": { "enum": ["estimate_p50", "estimate_p90"] } }, "required": ["basis"] },
+          "then": { "properties": { "source": { "const": "estimator" } } }
+        },
+        {
+          "if": { "properties": { "basis": { "const": "provider_quota_observation" } }, "required": ["basis"] },
+          "then": { "properties": { "source": { "const": "quota_source" } } }
+        },
+        {
+          "description": "A basis that is not an estimate or a quota reading never has the estimator or quota source; `unknown` basis has `unknown` source.",
+          "if": { "properties": { "basis": { "enum": ["tokens", "list_price_equivalent_usd", "reservation_hold"] } }, "required": ["basis"] },
+          "then": { "properties": { "source": { "not": { "enum": ["estimator", "quota_source"] } } } }
+        },
+        {
+          "if": { "properties": { "basis": { "const": "unknown" } }, "required": ["basis"] },
+          "then": { "properties": { "source": { "const": "unknown" } } }
         }
       ]
     },

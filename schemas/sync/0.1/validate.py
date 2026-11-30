@@ -4,18 +4,22 @@
 Checks: schemas are valid 2020-12; examples and fixtures validate; every
 example/fixture is marked synthetic; no excluded key appears anywhere;
 record_id is the documented UUID v5; GJ3 facts recompute from the amounts;
-the batch field_set_digest matches the schema; golden aggregates match.
+the batch field_set_digest matches the schema; golden aggregates match;
+formats (uuid, date-time) are checked; negative cases (digest sensitivity to
+enum/pattern/maxLength/type/const, amount combinations, sync_gap) are rejected.
 
 Usage: python3 -I schemas/sync/0.1/validate.py [--print-digest]
 Exit 0 on success, 1 on any failure. Requires the `jsonschema` package.
 """
 import hashlib
 import json
+import re
 import sys
+from datetime import datetime
 import uuid
 from pathlib import Path
 
-from jsonschema import Draft202012Validator
+from jsonschema import Draft202012Validator, FormatChecker
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
 
@@ -27,27 +31,58 @@ FORBIDDEN_KEYS = {
 }
 
 
+RFC3339 = re.compile(r"^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})$")
+FORMATS = FormatChecker()
+
+
+@FORMATS.checks("date-time")
+def _is_date_time(value):
+    # jsonschema's own date-time check needs an optional package; this one is
+    # dependency-free and strict enough for contract examples.
+    if not isinstance(value, str):
+        return True  # formats constrain strings only; `type` handles the rest
+    if not RFC3339.match(value):
+        return False
+    try:
+        datetime.fromisoformat(value.replace("Z", "+00:00").replace("z", "+00:00"))
+    except ValueError:
+        return False
+    return True
+
+
 def load(name):
     return json.loads((HERE / name).read_text())
 
 
-def field_paths(schema, node=None, prefix=""):
-    """Sorted dotted property paths of the record schema, `synthetic` excluded."""
-    node = schema if node is None else node
-    if "$ref" in node:
-        node = schema["$defs"][node["$ref"].rsplit("/", 1)[1]]
-    out = []
-    for key, sub in node.get("properties", {}).items():
-        if not prefix and key == "synthetic":
-            continue
-        path = f"{prefix}{key}"
-        out.append(path)
-        out.extend(field_paths(schema, sub, path + "."))
-    return out
+# Keywords that are cosmetic for the digest. Everything else (type, enum, const,
+# pattern, maxLength, required, format, allOf, ...) is contract and is hashed.
+COSMETIC_KEYWORDS = {"$id", "title", "description", "$comment"}
+SCHEMA_MAP_KEYWORDS = {"properties", "$defs", "patternProperties", "dependentSchemas"}
+
+
+def canonical_schema(node, names_are_keys=False):
+    """Schema with cosmetic keywords and the top-level `synthetic` property removed.
+
+    Inside a `properties`-style map the keys are names, not keywords, so a
+    property that happens to be called `description` is never stripped.
+    """
+    if isinstance(node, dict):
+        out = {}
+        for k, v in node.items():
+            if not names_are_keys and k in COSMETIC_KEYWORDS:
+                continue
+            out[k] = canonical_schema(v, names_are_keys=(not names_are_keys and k in SCHEMA_MAP_KEYWORDS))
+        return out
+    if isinstance(node, list):
+        return [canonical_schema(v) for v in node]
+    return node
 
 
 def field_set_digest(record_schema):
-    return hashlib.sha256("\n".join(sorted(field_paths(record_schema))).encode()).hexdigest()
+    doc = canonical_schema(record_schema)
+    doc.get("properties", {}).pop("synthetic", None)
+    blob = json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
 def gj3_facts(rec):
@@ -117,6 +152,62 @@ def walk_keys(node):
             yield from walk_keys(v)
 
 
+def negative_checks(record_schema, vrec, vbatch, rec, batch, errors):
+    """Documented negative cases: each must be rejected / must change the digest."""
+    import copy
+
+    base = field_set_digest(record_schema)
+
+    widened = copy.deepcopy(record_schema)
+    widened["properties"]["member_alias"]["pattern"] = "^[A-Za-z0-9 ._@/-]{1,64}$"
+    if field_set_digest(widened) == base:
+        errors.append("negative: widening member_alias pattern did not change field_set_digest")
+    for label, mutate in {
+        "enum member": lambda d: d["properties"]["outcome_class"]["enum"].append("other"),
+        "maxLength": lambda d: d["properties"]["pricing_version"].__setitem__("maxLength", 65),
+        "type": lambda d: d["properties"]["revision"].__setitem__("type", "number"),
+        "const": lambda d: d["properties"]["schema_version"].__setitem__("const", "x"),
+    }.items():
+        d = copy.deepcopy(record_schema)
+        mutate(d)
+        if field_set_digest(d) == base:
+            errors.append(f"negative: {label} change did not change field_set_digest")
+    cosmetic = copy.deepcopy(record_schema)
+    cosmetic["description"] = "reworded"
+    cosmetic["properties"]["synthetic"]["description"] = "reworded"
+    if field_set_digest(cosmetic) != base:
+        errors.append("negative: a description-only change altered field_set_digest")
+
+    def rec_with(path, value):
+        r = copy.deepcopy(rec)
+        node = r
+        for k in path[:-1]:
+            node = node[k]
+        node[path[-1]] = value
+        return r
+
+    for label, bad in {
+        "tokens basis with usd_cents unit": rec_with(["settled", "basis"], "tokens"),
+        "usd basis with tokens unit": rec_with(["settled", "unit"], "tokens"),
+        "estimate basis from hooks source": rec_with(["admission_p90", "source"], "hooks_transcript"),
+        "settled basis from estimator source": rec_with(["settled", "source"], "estimator"),
+        "unknown basis with known source": rec_with(["settled", "basis"], "unknown"),
+        "unknown guarantee slug": rec_with(["guarantee"], "hard_cap"),
+        "bad uuid format": rec_with(["installation_id"], "not-a-uuid"),
+        "bad date-time format": rec_with(["closed_at"], "yesterday"),
+    }.items():
+        if not list(vrec.iter_errors(bad)):
+            errors.append(f"negative: record accepted: {label}")
+    for label, gap in {
+        "count>0 with null since": {"count": 2, "since": None},
+        "count 0 with since": {"count": 0, "since": "2026-11-10T09:30:00Z"},
+    }.items():
+        bad = copy.deepcopy(batch)
+        bad["sync_gap"] = gap
+        if not list(vbatch.iter_errors(bad)):
+            errors.append(f"negative: batch accepted: {label}")
+
+
 def main():
     record_schema, batch_schema = load("task-record.schema.json"), load("batch.schema.json")
     digest = field_set_digest(record_schema)
@@ -130,8 +221,8 @@ def main():
         (record_schema["$id"], Resource.from_contents(record_schema, DRAFT202012)),
         ("task-record.schema.json", Resource.from_contents(record_schema, DRAFT202012)),
     ])
-    vrec = Draft202012Validator(record_schema, registry=reg)
-    vbatch = Draft202012Validator(batch_schema, registry=reg)
+    vrec = Draft202012Validator(record_schema, registry=reg, format_checker=FORMATS)
+    vbatch = Draft202012Validator(batch_schema, registry=reg, format_checker=FORMATS)
 
     def check_record(rec, where):
         for e in vrec.iter_errors(rec):
@@ -171,6 +262,7 @@ def main():
     if got != want:
         errors.append("golden aggregate mismatch:\n  got  " + json.dumps(got, sort_keys=True)
                       + "\n  want " + json.dumps(want, sort_keys=True))
+    negative_checks(record_schema, vrec, vbatch, rec, load("examples/batch.json"), errors)
     for e in errors:
         print("FAIL", e, file=sys.stderr)
     print(f"field_set_digest {digest}")

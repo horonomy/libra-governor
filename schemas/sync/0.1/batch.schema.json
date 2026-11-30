@@ -14,7 +14,7 @@
     "field_set_digest": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$",
-      "description": "SHA-256 over the sorted, newline-joined property paths of task-record.schema.json (see validate.py `field_set_digest`). The operator approves this value; any schema change changes it and pauses sync."
+      "description": "SHA-256 over the canonical JSON (sorted keys, no whitespace, UTF-8) of the whole task-record schema, so enum, pattern, maxLength, type and const changes all change it. Excluded, and only these: the `$id`, `title`, `description` and `$comment` keywords, and the `synthetic` fixture marker property (see validate.py `field_set_digest`). The operator approves this value; any change to it pauses sync."
     },
     "records": {
       "type": "array",
@@ -26,11 +26,18 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["count", "since"],
-      "description": "Outbox overflow: records dropped before delivery. Consumers show it as unknown coverage, never as zero.",
+      "description": "Outbox loss since the previous acknowledged batch: a per-batch DELTA, not a running total (a consumer sums deltas over distinct batch_ids). Counts records dropped on overflow, rows discarded while paused, and records dead-lettered as rejected. Consumers show it as unknown coverage, never as zero.",
       "properties": {
-        "count": { "type": "integer", "minimum": 0 },
-        "since": { "type": ["string", "null"], "format": "date-time" }
-      }
+        "count": { "type": "integer", "minimum": 0, "description": "Records lost since the previous acknowledged batch. 0 when none." },
+        "since": { "type": ["string", "null"], "format": "date-time", "description": "Time of the earliest loss counted here. Non-null if and only if count > 0." }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "count": { "exclusiveMinimum": 0 } }, "required": ["count"] },
+          "then": { "properties": { "since": { "type": "string" } } },
+          "else": { "properties": { "since": { "type": "null" } } }
+        }
+      ]
     }
   }
 }

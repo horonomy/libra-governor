@@ -8,7 +8,7 @@
       "installation_id": "5b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8",
       "batch_id": "c0ffee00-0000-4000-8000-000000000001",
       "sent_at": "2026-11-10T10:00:00Z",
-      "field_set_digest": "1f09acc54ac24f25ccd22408bbd1183243b567297c3801dd7bc1e50f3b104933",
+      "field_set_digest": "c2a9d3932b8904cfdc778e4b50341dd88bac231aba41bfc5739bb3d3912c3c40",
       "records": [
         {
           "schema_version": "libra.sync.task-record/0.1",
@@ -526,7 +526,7 @@
       "installation_id": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
       "batch_id": "c0ffee00-0000-4000-8000-000000000002",
       "sent_at": "2026-11-10T10:00:00Z",
-      "field_set_digest": "1f09acc54ac24f25ccd22408bbd1183243b567297c3801dd7bc1e50f3b104933",
+      "field_set_digest": "c2a9d3932b8904cfdc778e4b50341dd88bac231aba41bfc5739bb3d3912c3c40",
       "records": [
         {
           "schema_version": "libra.sync.task-record/0.1",
