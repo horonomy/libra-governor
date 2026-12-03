@@ -857,6 +857,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "libra-governor-local-ui"
+version = "0.0.5"
+dependencies = [
+ "bytes",
+ "getrandom 0.4.3",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "serde_json",
+ "sha2",
+ "subtle",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "libra-governor-pacing-gate"
 version = "0.0.5"
 dependencies = [
