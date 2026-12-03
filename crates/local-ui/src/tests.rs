@@ -661,7 +661,9 @@ async fn error_bodies_never_echo_request_headers_or_token() {
 async fn oversized_headers_are_refused_with_431() {
     let s = shared();
     let big = format!("X-Pad: {}", "a".repeat(40 * 1024));
-    let r = wire(&s, &with_host("GET", "/", &[&big])).await.expect("reply");
+    let r = wire(&s, &with_host("GET", "/", &[&big]))
+        .await
+        .expect("reply");
     assert_eq!(r.status, 431);
     let long_line = format!("/{}", "a".repeat(40 * 1024));
     let r = wire(&s, &with_host("GET", &long_line, &[]))
@@ -675,7 +677,9 @@ async fn too_many_headers_are_refused_with_431() {
     let s = shared_with(Arc::new(Fake::default()), |c| c.max_header_count = 8);
     let extra: Vec<String> = (0..40).map(|i| format!("X-H{i}: v")).collect();
     let refs: Vec<&str> = extra.iter().map(String::as_str).collect();
-    let r = wire(&s, &with_host("GET", "/", &refs)).await.expect("reply");
+    let r = wire(&s, &with_host("GET", "/", &refs))
+        .await
+        .expect("reply");
     assert_eq!(r.status, 431);
 }
 
@@ -724,11 +728,17 @@ async fn bytes_pipelined_after_a_rejected_body_are_not_served() {
             smuggled.len()
         );
         let raw = raw_exchange(&s, first.as_bytes()).await;
-        assert_eq!(count_responses(&raw), 1, "{method}: only the first request is answered");
+        assert_eq!(
+            count_responses(&raw),
+            1,
+            "{method}: only the first request is answered"
+        );
         let r = parse(&raw).unwrap();
         assert!(matches!(r.status, 400 | 405), "{method}");
         assert_eq!(
-            r.header("connection").map(str::to_ascii_lowercase).as_deref(),
+            r.header("connection")
+                .map(str::to_ascii_lowercase)
+                .as_deref(),
             Some("close"),
             "{method}"
         );
@@ -746,7 +756,9 @@ async fn only_authenticated_api_calls_and_the_index_keep_the_process_alive() {
     let t0 = s.idle_deadline();
     tokio::time::sleep(Duration::from_millis(30)).await;
     // 401, asset, 404 and 405 are not activity.
-    wire(&s, &with_host("GET", "/api/v1/meta", &[])).await.unwrap();
+    wire(&s, &with_host("GET", "/api/v1/meta", &[]))
+        .await
+        .unwrap();
     wire(&s, &with_host("GET", "/assets/placeholder.css", &[]))
         .await
         .unwrap();
@@ -777,8 +789,16 @@ async fn reads_beyond_the_cap_get_503_busy() {
         get_api(&s, "/api/v1/budget"),
     );
     let statuses: Vec<u16> = [a, b, c, d].iter().map(|r| r.status).collect();
-    assert_eq!(statuses.iter().filter(|s| **s == 200).count(), 2, "{statuses:?}");
-    assert_eq!(statuses.iter().filter(|s| **s == 503).count(), 2, "{statuses:?}");
+    assert_eq!(
+        statuses.iter().filter(|s| **s == 200).count(),
+        2,
+        "{statuses:?}"
+    );
+    assert_eq!(
+        statuses.iter().filter(|s| **s == 503).count(),
+        2,
+        "{statuses:?}"
+    );
 }
 
 #[tokio::test]

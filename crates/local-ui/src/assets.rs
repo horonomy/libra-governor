@@ -64,7 +64,11 @@ mod tests {
         assert!(!index.contains("://"), "index.html names a remote URL");
         for a in ASSETS.iter().filter(|a| a.path.ends_with(".css")) {
             let css = std::str::from_utf8(a.bytes).unwrap();
-            assert!(!css.contains("@import") && !css.contains("url(http"), "{}", a.path);
+            assert!(
+                !css.contains("@import") && !css.contains("url(http"),
+                "{}",
+                a.path
+            );
         }
         // Every referenced file is in the table (nothing 404s on load).
         for part in index.split(['"', '\'']) {

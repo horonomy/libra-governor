@@ -739,8 +739,7 @@ mod tests {
         let mut ids = Vec::new();
         for (secs, closed) in [(0, true), (100, false)] {
             let task = TaskIdentity::new(None);
-            let contract =
-                CompletionContract::first(vec![CompletionCriterion::required("done")]);
+            let contract = CompletionContract::first(vec![CompletionCriterion::required("done")]);
             let plan = ExecutionPlan::new(task.id, contract.revision, None, at(secs));
             store.insert_task(&task, at(secs)).unwrap();
             store.insert_contract(task.id, &contract, at(secs)).unwrap();
@@ -782,7 +781,10 @@ mod tests {
         assert_eq!(b["view_state"], "ok");
         assert_eq!(b["status"]["guarantee"], "admission-bounded (cooperative)");
         assert_eq!(b["guarantee"]["label"], "admission-bounded (cooperative)");
-        assert_eq!(b["amounts"]["settled"]["basis"], "list_price_equivalent_usd");
+        assert_eq!(
+            b["amounts"]["settled"]["basis"],
+            "list_price_equivalent_usd"
+        );
         assert_eq!(b["amounts"]["held"]["basis"], "reservation_hold");
         assert_eq!(b["amounts"]["held"]["value"], 40);
         assert!(b["ledger_freshness"].is_null());
@@ -934,7 +936,10 @@ mod tests {
             })
             .unwrap();
         assert_eq!(page["view_state"], "empty");
-        assert_eq!(m.metrics(&MetricsQuery::default()).unwrap()["view_state"], "empty");
+        assert_eq!(
+            m.metrics(&MetricsQuery::default()).unwrap()["view_state"],
+            "empty"
+        );
         assert!(m.task("x").unwrap().is_none());
         let s = m.sync_status().unwrap();
         assert_eq!(s["sync_state"], "not_enrolled");
@@ -944,9 +949,11 @@ mod tests {
     #[test]
     fn estimate_fig_never_invents_a_value() {
         assert!(estimate_fig(None, "estimate_p90").value.is_none());
-        assert!(estimate_fig(Some(&ResourceAmount::QuotaPercent(5.0)), "estimate_p90")
-            .value
-            .is_none());
+        assert!(
+            estimate_fig(Some(&ResourceAmount::QuotaPercent(5.0)), "estimate_p90")
+                .value
+                .is_none()
+        );
         let f = estimate_fig(Some(&ResourceAmount::Tokens(7)), "estimate_p90").json();
         assert_eq!(f["basis"], "estimate_p90");
         assert_eq!(f["source"], "estimator");

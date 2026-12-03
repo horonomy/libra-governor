@@ -73,13 +73,18 @@ pub fn run(args: &[String]) -> i32 {
         config.idle_timeout = idle;
     }
     let model = Arc::new(LedgerReadModel::live());
-    let outcome = serve::launch(config, model, libra_governor_local_ui::assets::ASSETS, |url| {
-        // The token is a per-run capability: shown once here, never logged.
-        println!("Libra dashboard (read-only, this machine only):");
-        println!("{url}");
-        println!("Press Ctrl-C to stop. It also stops after the idle timeout.");
-        let _ = std::io::stdout().flush();
-    });
+    let outcome = serve::launch(
+        config,
+        model,
+        libra_governor_local_ui::assets::ASSETS,
+        |url| {
+            // The token is a per-run capability: shown once here, never logged.
+            println!("Libra dashboard (read-only, this machine only):");
+            println!("{url}");
+            println!("Press Ctrl-C to stop. It also stops after the idle timeout.");
+            let _ = std::io::stdout().flush();
+        },
+    );
     match outcome {
         Ok(serve::ExitReason::Shutdown) => {
             eprintln!("libra-governor dashboard: stopped");
@@ -114,7 +119,9 @@ mod tests {
     #[test]
     fn parses_flags_and_rejects_the_rest() {
         assert!(parse(&a(&[])).unwrap().is_some());
-        let o = parse(&a(&["--ipv6", "--idle-minutes", "5"])).unwrap().unwrap();
+        let o = parse(&a(&["--ipv6", "--idle-minutes", "5"]))
+            .unwrap()
+            .unwrap();
         assert!(o.ipv6);
         assert_eq!(o.idle, Some(Duration::from_secs(300)));
         assert!(parse(&a(&["--help"])).unwrap().is_none());
