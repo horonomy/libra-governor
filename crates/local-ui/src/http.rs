@@ -61,7 +61,10 @@ impl Shared {
             IpAddr::V4(ip) => format!("{ip}:{port}"),
             IpAddr::V6(ip) => format!("[{ip}]:{port}"),
         });
-        let allowed_origins = allowed_hosts.iter().map(|h| format!("http://{h}")).collect();
+        let allowed_origins = allowed_hosts
+            .iter()
+            .map(|h| format!("http://{h}"))
+            .collect();
         Self {
             model,
             assets,
@@ -134,7 +137,9 @@ impl Shared {
         };
         let bytes = v.as_bytes();
         match bytes.split_at_checked(7) {
-            Some((scheme, rest)) if scheme[..6].eq_ignore_ascii_case(b"bearer") && scheme[6] == b' ' => {
+            Some((scheme, rest))
+                if scheme[..6].eq_ignore_ascii_case(b"bearer") && scheme[6] == b' ' =>
+            {
                 self.token.matches(rest)
             }
             _ => false,
@@ -155,7 +160,11 @@ impl Shared {
             );
         }
         if !self.origin_allowed(parts) {
-            return problem(StatusCode::FORBIDDEN, "forbidden_origin", "origin not allowed");
+            return problem(
+                StatusCode::FORBIDDEN,
+                "forbidden_origin",
+                "origin not allowed",
+            );
         }
         // Past the network-identity gates: this is the local browser talking.
         self.touch();
@@ -171,7 +180,11 @@ impl Shared {
             return r;
         }
         if has_body(parts) {
-            return problem(StatusCode::BAD_REQUEST, "bad_request", "request body not allowed");
+            return problem(
+                StatusCode::BAD_REQUEST,
+                "bad_request",
+                "request body not allowed",
+            );
         }
 
         let path = parts.uri.path();
@@ -219,7 +232,7 @@ impl Shared {
                         json_reply(&Value::Object(o))
                     }
                     Ok(_) => internal(),
-                    Err(r) => r,
+                    Err(r) => *r,
                 }
             }
             "budget" => self.json(|m| m.budget()).await,
@@ -234,13 +247,12 @@ impl Shared {
             },
             _ => match rest.strip_prefix("tasks/") {
                 Some(raw) => {
-                    let id = query::percent_decode(raw)
-                        .filter(|id| valid_task_id(id));
+                    let id = query::percent_decode(raw).filter(|id| valid_task_id(id));
                     match id {
                         Some(id) => match self.read(move |m| m.task(&id)).await {
                             Ok(Some(v)) => json_reply(&v),
                             Ok(None) => not_found(),
-                            Err(r) => r,
+                            Err(r) => *r,
                         },
                         None => not_found(),
                     }
@@ -256,12 +268,12 @@ impl Shared {
     {
         match self.read(f).await {
             Ok(v) => json_reply(&v),
-            Err(r) => r,
+            Err(r) => *r,
         }
     }
 
     /// Run one read on a blocking thread under the request timeout.
-    async fn read<T, F>(&self, f: F) -> Result<T, Reply>
+    async fn read<T, F>(&self, f: F) -> Result<T, Box<Reply>>
     where
         T: Send + 'static,
         F: FnOnce(&dyn DashboardReadModel) -> Result<T, ReadError> + Send + 'static,
@@ -269,14 +281,14 @@ impl Shared {
         let model = Arc::clone(&self.model);
         let job = tokio::task::spawn_blocking(move || f(model.as_ref()));
         match tokio::time::timeout(self.config.request_timeout, job).await {
-            Err(_) => Err(problem(
+            Err(_) => Err(Box::new(problem(
                 StatusCode::GATEWAY_TIMEOUT,
                 "timeout",
                 "the read timed out",
-            )),
-            Ok(Err(_)) => Err(internal()),
-            Ok(Ok(Err(ReadError::BadRequest(m)))) => Err(bad_request(&m)),
-            Ok(Ok(Err(ReadError::Internal(_)))) => Err(internal()),
+            ))),
+            Ok(Err(_)) => Err(Box::new(internal())),
+            Ok(Ok(Err(ReadError::BadRequest(m)))) => Err(Box::new(bad_request(&m))),
+            Ok(Ok(Err(ReadError::Internal(_)))) => Err(Box::new(internal())),
             Ok(Ok(Ok(v))) => Ok(v),
         }
     }
@@ -286,7 +298,11 @@ fn has_body(parts: &Parts) -> bool {
     if parts.headers.contains_key(TRANSFER_ENCODING) {
         return true;
     }
-    parts.headers.get_all(CONTENT_LENGTH).iter().any(|v| v.as_bytes() != b"0")
+    parts
+        .headers
+        .get_all(CONTENT_LENGTH)
+        .iter()
+        .any(|v| v.as_bytes() != b"0")
 }
 
 fn valid_file_name(f: &str) -> bool {
@@ -297,14 +313,24 @@ fn valid_file_name(f: &str) -> bool {
 }
 
 fn valid_task_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= MAX_TASK_ID && !id.contains('/') && !id.chars().any(char::is_control)
+    !id.is_empty()
+        && id.len() <= MAX_TASK_ID
+        && !id.contains('/')
+        && !id.chars().any(char::is_control)
 }
 
 fn get<'a>(pairs: &'a [(String, String)], key: &str) -> Option<&'a str> {
-    pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+    pairs
+        .iter()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v.as_str())
 }
 
-fn bounded(v: Option<&str>, max: usize, what: &'static str) -> Result<Option<String>, &'static str> {
+fn bounded(
+    v: Option<&str>,
+    max: usize,
+    what: &'static str,
+) -> Result<Option<String>, &'static str> {
     match v {
         None => Ok(None),
         Some(s) if s.len() <= max => Ok(Some(s.to_string())),
@@ -367,7 +393,11 @@ fn not_found() -> Reply {
 }
 
 fn internal() -> Reply {
-    problem(StatusCode::INTERNAL_SERVER_ERROR, "internal", "internal error")
+    problem(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "internal",
+        "internal error",
+    )
 }
 
 /// Headers on every response. No CORS header is ever added.
