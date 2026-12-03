@@ -72,10 +72,8 @@ pub struct TaskFacts {
 /// Compute the GJ3 v1 facts for one task.
 pub fn task_facts(i: &TaskInputs) -> TaskFacts {
     // A unit mismatch cannot be compared, so it is not evaluable rather than
-    // guessed. The reference `schemas/sync/0.1/validate.py` and the control
-    // plane's `gj3_facts` do not check units yet: HORO-2830 must add the same
-    // rule to both, with a mixed-unit fixture, before the sync outbox ships so
-    // a producer can never emit a fact the ingest recomputation rejects.
+    // guessed. `schemas/sync/0.1/validate.py` and the control plane's
+    // `gj3_facts` apply the same rule (HORO-2830).
     let comparable = i.settled.unit == i.admission_p90.unit;
     let amounts = match (comparable, i.settled.value, i.admission_p90.value) {
         (true, Some(s), Some(p)) => Some((s, p)),
