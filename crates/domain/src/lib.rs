@@ -50,6 +50,7 @@ mod execution_outcome;
 mod execution_plan;
 mod execution_receipt;
 mod external_approval;
+pub mod gj3;
 mod outcome_attestation;
 pub mod pacing;
 mod policy;
