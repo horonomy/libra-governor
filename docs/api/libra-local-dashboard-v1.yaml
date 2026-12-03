@@ -3,8 +3,8 @@ info:
   title: Libra Governor - Local Dashboard API (libra.local-dashboard.v1)
   version: "1.0.0"
   description: |
-    PLANNED CONTRACT, NOT IMPLEMENTED. Nothing serves this API yet. It is the
-    read-only HTTP surface of `libra-governor dashboard` described in
+    Implemented by `libra-governor dashboard` (HORO-2822). This is the
+    read-only HTTP surface of that command described in
     `docs/adr/0028-local-dashboard-and-metadata-sync.md`.
 
     ## Trust boundary
@@ -24,6 +24,7 @@ info:
       foreign `Origin` is `403` (`forbidden_origin`). A
       `Host` outside the loopback allowlist, or a missing `Host`, is `421`
       (fail closed).
+    - At most 4 reads run at once; further API requests get `503` (`busy`).
     - Responses carry `Cache-Control: no-store` and
       `X-Content-Type-Options: nosniff`. HTML assets carry
       `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`
@@ -111,6 +112,7 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "405": { $ref: "#/components/responses/Error" }
         "421": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /api/v1/budget:
     get:
       operationId: getBudget
@@ -135,6 +137,7 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "405": { $ref: "#/components/responses/Error" }
         "421": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /api/v1/tasks:
     get:
       operationId: listTasks
@@ -156,6 +159,7 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "405": { $ref: "#/components/responses/Error" }
         "421": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /api/v1/tasks/{id}:
     get:
       operationId: getTask
@@ -174,6 +178,7 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "405": { $ref: "#/components/responses/Error" }
         "421": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /api/v1/metrics:
     get:
       operationId: getMetrics
@@ -193,6 +198,7 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "405": { $ref: "#/components/responses/Error" }
         "421": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /api/v1/sync:
     get:
       operationId: getSync
@@ -213,6 +219,7 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "405": { $ref: "#/components/responses/Error" }
         "421": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     runToken:
@@ -233,7 +240,7 @@ components:
       properties:
         error:
           type: string
-          enum: [unauthorized, forbidden_origin, host_not_allowed, method_not_allowed, not_found, bad_request, header_too_large, timeout, internal]
+          enum: [unauthorized, forbidden_origin, host_not_allowed, method_not_allowed, not_found, bad_request, header_too_large, timeout, busy, internal]
         message: { type: string, maxLength: 300 }
     ViewState:
       type: string
