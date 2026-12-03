@@ -67,18 +67,15 @@ pub struct TaskFacts {
     pub on_budget: Option<bool>,
     pub on_time: Option<bool>,
     pub overrun_class: OverrunClass,
-    /// `settled - admission_p90` when positive, `Some(0)` when within budget,
-    /// `None` when not evaluable. In the unit shared by both amounts (USD
-    /// cents on a priced task).
-    pub overrun_amount: Option<u64>,
-    /// `Some(true)` only when both budget and time P90 were met.
-    pub p90_hit: Option<bool>,
 }
 
 /// Compute the GJ3 v1 facts for one task.
 pub fn task_facts(i: &TaskInputs) -> TaskFacts {
     // A unit mismatch cannot be compared, so it is not evaluable rather than
-    // guessed (the reference recomputation never sees one).
+    // guessed. The reference `schemas/sync/0.1/validate.py` and the control
+    // plane's `gj3_facts` do not check units yet: HORO-2830 must add the same
+    // rule to both, with a mixed-unit fixture, before the sync outbox ships so
+    // a producer can never emit a fact the ingest recomputation rejects.
     let comparable = i.settled.unit == i.admission_p90.unit;
     let amounts = match (comparable, i.settled.value, i.admission_p90.value) {
         (true, Some(s), Some(p)) => Some((s, p)),
@@ -86,7 +83,6 @@ pub fn task_facts(i: &TaskInputs) -> TaskFacts {
     };
     let on_budget = amounts.map(|(s, p)| s <= p);
     let on_time = i.duration_p90_ms.map(|p| i.duration_ms <= p);
-    let overrun_amount = amounts.map(|(s, p)| s.saturating_sub(p));
 
     let overrun_class = match on_budget {
         None => OverrunClass::NotEvaluable,
@@ -111,20 +107,10 @@ pub fn task_facts(i: &TaskInputs) -> TaskFacts {
         }
     };
 
-    // D8 defines no combined "P90 hit"; the conservative reading is that
-    // both P90 bounds held, and a known miss on either side is a miss.
-    let p90_hit = match (on_budget, on_time) {
-        (Some(false), _) | (_, Some(false)) => Some(false),
-        (Some(true), Some(true)) => Some(true),
-        _ => None,
-    };
-
     TaskFacts {
         on_budget,
         on_time,
         overrun_class,
-        overrun_amount,
-        p90_hit,
     }
 }
 
