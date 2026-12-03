@@ -1077,9 +1077,8 @@ fn negative_control_flags_a_local_ui_hyper_client_feature() {
         "[\"client-legacy\"]",
         "[\"full\"]",
     ] {
-        let manifest = format!(
-            "[dependencies]\nhyper = {{ version = \"1\", features = {features} }}\n"
-        );
+        let manifest =
+            format!("[dependencies]\nhyper = {{ version = \"1\", features = {features} }}\n");
         let (dir, members) = workspace(&[("local-ui", &manifest, &[])]);
         assert!(!local_ui_client_features(&members).is_empty(), "{features}");
         // `local-ui` is allowlisted for hyper, so only the feature check

@@ -81,7 +81,9 @@ impl ServerConfig {
             return Err(ConfigError::InvalidLimit("max_connections must be >= 1"));
         }
         if self.max_header_bytes < MIN_HEADER_BYTES {
-            return Err(ConfigError::InvalidLimit("max_header_bytes must be >= 8192"));
+            return Err(ConfigError::InvalidLimit(
+                "max_header_bytes must be >= 8192",
+            ));
         }
         if self.max_header_count == 0 {
             return Err(ConfigError::InvalidLimit("max_header_count must be >= 1"));

@@ -230,7 +230,11 @@ async fn ipv6_listener_allows_bracketed_host() {
 #[tokio::test]
 async fn duplicate_host_or_conflicting_absolute_target_is_421() {
     let s = shared();
-    let two = req("GET", "/", &["Host: 127.0.0.1:4321", "Host: 127.0.0.1:4321"]);
+    let two = req(
+        "GET",
+        "/",
+        &["Host: 127.0.0.1:4321", "Host: 127.0.0.1:4321"],
+    );
     assert_eq!(wire(&s, &two).await.unwrap().status, 421);
     let abs = req("GET", "http://evil.example/", &["Host: 127.0.0.1:4321"]);
     assert_eq!(wire(&s, &abs).await.unwrap().status, 421);
@@ -378,7 +382,10 @@ async fn static_assets_need_no_token() {
     ] {
         let r = wire(&s, &with_host("GET", target, &[])).await.unwrap();
         assert_eq!(r.status, 200, "{target}");
-        assert!(r.header("content-type").unwrap().starts_with(ct), "{target}");
+        assert!(
+            r.header("content-type").unwrap().starts_with(ct),
+            "{target}"
+        );
         assert!(!r.body.is_empty());
     }
 }
@@ -421,7 +428,12 @@ async fn security_headers_on_every_response_and_no_cors() {
         wire(&s, &req("GET", "/", &[])).await.unwrap(),
     ];
     for r in responses {
-        assert_eq!(r.header("content-security-policy"), Some(CSP), "{}", r.status);
+        assert_eq!(
+            r.header("content-security-policy"),
+            Some(CSP),
+            "{}",
+            r.status
+        );
         assert_eq!(
             CSP,
             "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
@@ -445,7 +457,13 @@ async fn head_returns_headers_without_a_body() {
     let r = wire(&s, &with_host("HEAD", "/", &[])).await.unwrap();
     assert_eq!(r.status, 200);
     assert!(r.body.is_empty());
-    assert!(r.header("content-length").unwrap().parse::<usize>().unwrap() > 0);
+    assert!(
+        r.header("content-length")
+            .unwrap()
+            .parse::<usize>()
+            .unwrap()
+            > 0
+    );
     assert_eq!(r.header("cache-control"), Some("no-store"));
 }
 
