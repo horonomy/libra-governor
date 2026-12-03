@@ -541,7 +541,7 @@ mod tests {
     use super::*;
     use libra_governor_domain::{
         CompletionContract, CompletionCriterion, ExecutionOutcome, ExecutionPlan, ExecutionReceipt,
-        TaskIdentity,
+        ResourceAmount, TaskIdentity,
     };
 
     fn at(secs: i64) -> OffsetDateTime {
@@ -764,5 +764,19 @@ mod tests {
         let s = m.sync_status().unwrap();
         assert_eq!(s["sync_state"], "not_enrolled");
         assert_eq!(s["outbox_pending"], 0);
+    }
+
+    #[test]
+    fn negative_budget_amounts_render_unknown_never_a_negative_value() {
+        let status = json!({"amounts_usd_cents": {
+            "monthly_cap": 1000, "settled": -5, "held": 20, "remaining": -1}});
+        let a = budget_amounts(&status);
+        assert_eq!(a["monthly_cap"]["value"], 1000);
+        assert_eq!(a["held"]["basis"], "reservation_hold");
+        for k in ["settled", "remaining"] {
+            assert!(a[k]["value"].is_null(), "{k}");
+            assert_eq!(a[k]["basis"], "unknown");
+            assert_eq!(a[k]["source"], "unknown");
+        }
     }
 }
