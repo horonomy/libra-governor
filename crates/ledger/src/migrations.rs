@@ -119,6 +119,10 @@ const MIGRATIONS: &[Migration] = &[
         version: 25,
         sql: include_str!("../migrations/0025_enterprise_budget_ops.sql"),
     },
+    Migration {
+        version: 26,
+        sql: include_str!("../migrations/0026_sync_outbox.sql"),
+    },
 ];
 
 /// The highest migration version this build of the crate knows about
@@ -544,8 +548,7 @@ mod tests {
                 .unwrap();
             assert_eq!(rows, 0, "{table} starts empty");
         }
-        assert_eq!(applied_versions(&conn).last(), Some(&25));
-        assert_eq!(latest_known_version(), 25);
+        assert!(applied_versions(&conn).contains(&25));
         apply_all(&mut conn).unwrap();
 
         // The CHECK constraints reject unknown ops and states.
@@ -766,5 +769,45 @@ mod tests {
             })
             .unwrap();
         assert_eq!(version, latest_known_version());
+    }
+
+    #[test]
+    fn migration_26_adds_the_sync_outbox_default_off_and_leaves_existing_data_unchanged() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        apply_known_through(&mut conn, 25);
+        let before_schema = schema_snapshot(&conn);
+
+        apply_all(&mut conn).unwrap();
+
+        // Forward-only and additive: every earlier schema object is untouched.
+        let after_schema = schema_snapshot(&conn);
+        for object in &before_schema {
+            assert!(after_schema.contains(object), "changed: {object:?}");
+        }
+        assert_eq!(applied_versions(&conn).last(), Some(&26));
+        assert_eq!(latest_known_version(), 26);
+        // Opt-in: the default state is `not_enrolled` and nothing is queued.
+        let state: String = conn
+            .query_row("SELECT state FROM sync_state", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(state, "not_enrolled");
+        for table in ["sync_outbox", "sync_dead_letter", "sync_task_revisions"] {
+            let rows: i64 = conn
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(rows, 0, "{table} starts empty");
+        }
+        // Exactly one state row, and an unknown state is rejected.
+        assert!(conn
+            .execute(
+                "INSERT INTO sync_state (singleton, state, updated_at) VALUES (2, 'not_enrolled', 't')",
+                []
+            )
+            .is_err());
+        assert!(conn
+            .execute("UPDATE sync_state SET state = 'on'", [])
+            .is_err());
+        apply_all(&mut conn).unwrap();
     }
 }
