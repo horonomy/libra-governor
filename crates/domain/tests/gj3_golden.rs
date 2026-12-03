@@ -103,18 +103,24 @@ fn base() -> TaskInputs {
 }
 
 #[test]
-fn overrun_amount_and_p90_hit() {
+fn budget_boundary_and_classes() {
     let f = task_facts(&base());
-    assert_eq!(f.overrun_amount, Some(100));
-    assert_eq!(f.p90_hit, Some(false));
+    assert_eq!(f.on_budget, Some(false));
     assert_eq!(f.overrun_class, OverrunClass::Rational);
 
-    let mut within = base();
-    within.settled.value = Some(100);
-    let f = task_facts(&within);
-    assert_eq!(f.overrun_amount, Some(0));
-    assert_eq!(f.p90_hit, Some(true));
+    // settled == P90 is within budget (<=), and a within-budget task has no overrun.
+    let mut equal = base();
+    equal.settled.value = Some(100);
+    let f = task_facts(&equal);
+    assert_eq!(f.on_budget, Some(true));
     assert_eq!(f.overrun_class, OverrunClass::None);
+
+    // duration == duration P90 is on time (<=).
+    let mut on_edge = base();
+    on_edge.duration_ms = 20;
+    assert_eq!(task_facts(&on_edge).on_time, Some(true));
+    on_edge.duration_ms = 21;
+    assert_eq!(task_facts(&on_edge).on_time, Some(false));
 }
 
 #[test]
@@ -124,7 +130,6 @@ fn unknown_or_mismatched_amounts_are_not_evaluable() {
     let f = task_facts(&unknown);
     assert_eq!(f.overrun_class, OverrunClass::NotEvaluable);
     assert_eq!(f.on_budget, None);
-    assert_eq!(f.overrun_amount, None);
 
     let mut mismatch = base();
     mismatch.settled.unit = AmountUnit::Tokens;
@@ -167,5 +172,75 @@ fn missing_duration_p90_is_not_evaluable_for_time_only() {
     let f = task_facts(&t);
     assert_eq!(f.on_time, None);
     assert_eq!(f.overrun_class, OverrunClass::Rational);
-    assert_eq!(f.p90_hit, Some(false)); // budget known-missed
+}
+
+#[test]
+fn mismatched_unit_with_both_values_known_is_not_evaluable() {
+    let mut m = base();
+    m.admission_p90.unit = AmountUnit::Tokens;
+    let f = task_facts(&m);
+    assert_eq!(f.on_budget, None);
+    assert_eq!(f.overrun_class, OverrunClass::NotEvaluable);
+}
+
+#[test]
+fn abandoned_is_avoidable_and_regret_false_does_not_force_avoidable() {
+    let mut a = base();
+    a.outcome_class = OutcomeClass::Abandoned;
+    assert_eq!(task_facts(&a).overrun_class, OverrunClass::Avoidable);
+
+    let mut r = base();
+    r.post_hoc_regret = Some(false);
+    assert_eq!(task_facts(&r).overrun_class, OverrunClass::Rational);
+}
+
+fn cohort_task(id: &str, revision: u64, outcome: OutcomeClass) -> CohortTask {
+    CohortTask {
+        installation_id: "inst".to_owned(),
+        task_id: id.to_owned(),
+        revision,
+        outcome_class: outcome,
+        facts: task_facts(&base()),
+        coverage: Coverage {
+            hooks: CoverageFlag::Covered,
+            gateway: CoverageFlag::Unknown,
+            codex: CoverageFlag::NotCovered,
+        },
+    }
+}
+
+fn finish_json(tasks: Vec<CohortTask>) -> Value {
+    let mut agg = CohortAggregator::new();
+    for t in tasks {
+        agg.add_task(t);
+    }
+    serde_json::to_value(agg.finish()).expect("serialize")
+}
+
+#[test]
+fn highest_revision_wins_regardless_of_arrival_order() {
+    let ascending = finish_json(vec![
+        cohort_task("t", 1, OutcomeClass::Failed),
+        cohort_task("t", 2, OutcomeClass::Succeeded),
+    ]);
+    let descending = finish_json(vec![
+        cohort_task("t", 2, OutcomeClass::Succeeded),
+        cohort_task("t", 1, OutcomeClass::Failed),
+    ]);
+    assert_eq!(ascending, descending);
+    assert_eq!(ascending["tasks_counted"], 1);
+    assert_eq!(ascending["superseded_revisions_ignored"], 1);
+    assert_eq!(ascending["outcomes"]["succeeded"], 1);
+    assert_eq!(ascending["outcomes"]["failed"], 0);
+}
+
+#[test]
+fn equal_revision_keeps_the_first_seen() {
+    let j = finish_json(vec![
+        cohort_task("t", 3, OutcomeClass::Failed),
+        cohort_task("t", 3, OutcomeClass::Succeeded),
+    ]);
+    assert_eq!(j["tasks_counted"], 1);
+    assert_eq!(j["outcomes"]["failed"], 1);
+    assert_eq!(j["outcomes"]["succeeded"], 0);
 }
