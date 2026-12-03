@@ -4,6 +4,16 @@
 //! queued only in state `active` (enrolled and operator-approved), in the same
 //! transaction that records the task's receipt, and never back-filled.
 //!
+//! Known limitation (ADR-0028 D6 says "closes or settles" and names no later
+//! trigger): a record is queued when the receipt is recorded. An outcome
+//! attested after the receipt does not produce a new revision, so such a task
+//! stays `unattested` on the control plane until a later receipt changes its
+//! facts. The ledger's `receipts` insert is the only close event.
+//!
+//! Counting notes: `sync_gap` is incremented once per receipt while paused
+//! (a second receipt for the same task counts again), and the row cap drops
+//! only unleased rows, so leased rows can hold the outbox above the cap.
+//!
 //! Sync can never break the ledger write that triggers it: the enqueue runs in
 //! its own savepoint, and a failure there rolls back only the enqueue and is
 //! counted in the `sync_gap` loss counter.
@@ -184,10 +194,7 @@ fn facts_digest(record: &SyncTaskRecordV1) -> String {
         o.remove("record_id");
     }
     let bytes = sync_record::canonical_json(&v);
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    sync_record::hex(&Sha256::digest(bytes))
 }
 
 fn coverage(c: libra_governor_domain::gj3::Coverage) -> SyncCoverage {
@@ -285,6 +292,17 @@ impl LedgerStore {
         };
         if !is_hex(&approval.pool_opaque_id, 32) || !is_hex(&approval.policy_fingerprint, 64) {
             return Err(state_err("pool id and policy fingerprint are required"));
+        }
+        let alias_ok = approval.member_alias.as_deref().is_none_or(|a| {
+            (1..=64).contains(&a.len())
+                && a.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'.' | b'_' | b'-'))
+        });
+        if !alias_ok {
+            return Err(state_err("member alias does not match the contract"));
+        }
+        if approval.pricing_version.is_empty() || approval.pricing_version.len() > 64 {
+            return Err(state_err("pricing version must be 1..=64 characters"));
         }
         let now = now_text();
         let tx = crate::transaction::begin(
@@ -416,12 +434,20 @@ impl LedgerStore {
     /// Keep the pricing version on queued records current. A no-op unless sync
     /// is active and the value changed, so it costs nothing when sync is off.
     pub fn sync_note_pricing_version(&mut self, pricing_version: &str) -> Result<(), LedgerError> {
-        self.conn.execute(
-            "UPDATE sync_state SET pricing_version = ?1
-             WHERE singleton = 1 AND state = 'active'
-               AND (pricing_version IS NULL OR pricing_version != ?1)",
+        // Read first so a sync-off installation takes no write lock.
+        let stale: bool = self.conn.query_row(
+            "SELECT state = 'active' AND (pricing_version IS NULL OR pricing_version != ?1)
+             FROM sync_state WHERE singleton = 1",
             [pricing_version],
+            |r| r.get(0),
         )?;
+        if stale {
+            self.conn.execute(
+                "UPDATE sync_state SET pricing_version = ?1
+                 WHERE singleton = 1 AND state = 'active'",
+                [pricing_version],
+            )?;
+        }
         Ok(())
     }
 }
@@ -576,7 +602,11 @@ fn enqueue_active(conn: &Connection, task_id: &str, now: &str) -> Result<(), Led
     )?;
 
     // Backpressure: drop the oldest unleased rows over the cap and count them.
-    let over: i64 = conn.query_row("SELECT COUNT(*) - ?1 FROM sync_outbox", [SYNC_OUTBOX_ROW_CAP], |r| r.get(0))?;
+    let over: i64 = conn.query_row(
+        "SELECT COUNT(*) - ?1 FROM sync_outbox",
+        [SYNC_OUTBOX_ROW_CAP],
+        |r| r.get(0),
+    )?;
     if over > 0 {
         let dropped = conn.execute(
             "DELETE FROM sync_outbox WHERE seq IN (

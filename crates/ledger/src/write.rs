@@ -329,7 +329,10 @@ impl LedgerStore {
         // One transaction for the receipt and, when the opt-in metadata sync
         // is active, its outbox row (ADR-0028 D6). Joins an enclosing
         // transaction as a savepoint.
-        let tx = crate::transaction::begin(&mut self.conn, rusqlite::TransactionBehavior::Immediate)?;
+        let tx = crate::transaction::begin(
+            &mut self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
         tx.execute(
             "INSERT INTO receipts (task_id, plan_id, contract_revision, actual_duration_secs,
                                     actual_usage_json, outcome_json, recorded_at,
