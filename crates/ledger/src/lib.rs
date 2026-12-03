@@ -23,6 +23,7 @@
 //! `libra-governor-domain`'s crate-level docs for the structural
 //! guarantee this rests on.
 
+mod dashboard;
 mod economic_truth;
 mod enterprise_ops;
 mod execution_owner;
@@ -32,6 +33,7 @@ pub use enterprise_ops::{
     OpDetail, OrphanExpiries, RecoveredOp, ABANDONED_CLONE_CODE, BACKOFF_BASE_SECS,
     BACKOFF_CAP_SECS, EXPIRY_BASIS,
 };
+pub use dashboard::{DashboardReceipt, DashboardTaskFilter, DashboardTaskRow};
 pub use execution_owner::ExecutionLookup;
 mod extension;
 mod gateway;
