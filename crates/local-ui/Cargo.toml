@@ -1,0 +1,24 @@
+[package]
+name = "libra-governor-local-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Libra Governor: loopback-only, read-only HTTP layer for the local dashboard (ADR-0028 D1-D4). Routing, security middleware and embedded static assets only; no ledger, daemon or domain dependency."
+
+# Server side only. `hyper`/`hyper-util` must never enable a `client` feature:
+# crates/cli/tests/egress_static_guard.rs asserts it (ADR-0028 D4).
+[dependencies]
+bytes = "1"
+getrandom = "0.4"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["server", "http1", "tokio"] }
+serde_json.workspace = true
+subtle = "2"
+thiserror.workspace = true
+tokio = { version = "1", features = ["rt", "net", "io-util", "time", "macros", "sync"] }
+
+[dev-dependencies]
+sha2.workspace = true

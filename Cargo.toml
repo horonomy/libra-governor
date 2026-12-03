@@ -16,6 +16,7 @@ members = [
     "crates/quota-observation",
     "crates/two-principal-harness",
     "crates/pacing-gate",
+    "crates/local-ui",
 ]
 exclude = ["experiments/phase0", "experiments/mvp1_validation/fixtures/rust-crate"]
 

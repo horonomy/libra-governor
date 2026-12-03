@@ -9,7 +9,10 @@ Audited at `main` 7af0f89 across the Rust workspace, `providers/`, `scripts/`,
 - **Libra's own runtime has exactly two network-capable crates**:
   `crates/gateway` (opt-in, allowlisted LLM upstream) and `crates/extension`
   (loopback-literal webhooks). Every other workspace crate has no network
-  dependency and no client or socket-dial code. A static test enforces this.
+  dependency and no client or socket-dial code, with one inbound-only
+  exception: `crates/local-ui` (loopback dashboard listener, server-side
+  `hyper`/`tokio` only, no client; source still scanned). A static test
+  enforces this.
 - **No telemetry, update checker, or batch/monthly upload exists.** Monthly
   upload is a separate, unbuilt workstream (ADR-0026).
 - **Evidence export is local-only for every profile.** The adapter refuses
@@ -25,14 +28,15 @@ Audited at `main` 7af0f89 across the Rust workspace, `providers/`, `scripts/`,
   other variable. `doctor`'s `telemetry`
   finding separately states that Libra itself has no telemetry code path.
 
-> **Planned, not implemented (ADR-0028, HORO-2821).** v0.0.6 plans a local
+> **Partly implemented (ADR-0028, HORO-2821/HORO-2822).** v0.0.6 adds a local
 > dashboard listener and a second opt-in network client (metadata sync). The
-> rows marked *planned* below, and the "two opt-in clients" claim in the next
-> section, describe that design only. **Until the implementing lanes land,
-> every statement above and every non-planned row is the current truth: one
-> opt-in network client (the gateway), no sync, no dashboard.** Sync is
-> **off by default** when it exists: nothing is sent unless an operator enrols
-> and approves the exact field set.
+> listener's HTTP layer (`crates/local-ui`) exists as a library with its guard
+> rules; no CLI subcommand starts it yet (lane A3), so **no shipped binary
+> opens it**. The metadata sync client is still *planned* only, as is the
+> "two opt-in clients" claim in the next section. **Until the sync lane lands,
+> the current truth is: one opt-in network client (the gateway), no sync.**
+> Sync is **off by default** when it exists: nothing is sent unless an
+> operator enrols and approves the exact field set.
 
 ## Authorized vs unauthorized
 
@@ -44,7 +48,7 @@ Audited at `main` 7af0f89 across the Rust workspace, `providers/`, `scripts/`,
 | Telemetry, crash reports, update checks | **None exist** | n/a |
 | Ledger/evidence batch upload (manual or monthly) | **Does not exist**; refused at config load by the adapter | n/a |
 | *Planned:* privacy-filtered task-metadata sync (`crates/sync-client`) | **Planned, not implemented.** Off by default; HTTPS only; no prompts, source, tool output, secrets, paths, repo, branch, hostname or OS user | Operator enrols and approves the field-set digest; founder mandate in HORO-2820 (ADR-0028) |
-| *Planned:* local dashboard listener (`crates/local-ui`) | **Planned, not implemented.** Foreground, read-only, loopback literal, per-run token; inbound only | Operator runs `libra-governor dashboard` |
+| Local dashboard listener (`crates/local-ui`) | **HTTP layer implemented; not yet reachable from any binary** (the `dashboard` subcommand is lane A3). Foreground, read-only, loopback literal, per-run token; inbound only | Operator runs `libra-governor dashboard` (once wired) |
 
 ## Pathways
 
@@ -68,7 +72,7 @@ Audited at `main` 7af0f89 across the Rust workspace, `providers/`, `scripts/`,
 | 14 | `harness/two-principal/Dockerfile` | `apt-get update`/`install` at line 67 | Image build for the dev harness | Developer | Not shipped | n/a |
 | 15 | `experiments/phase0` (Python) | `experiments/phase0/src/phase0/sources/swebench.py`, `s3_trajs.py` (dataset sources) | Workspace-excluded research code | Researcher | Not shipped | n/a |
 | 16 | CI/release workflows | `.github/workflows/*` | GitHub-hosted | Maintainers | Not part of the shipped runtime | n/a |
-| 17 | *Planned, not implemented:* dashboard listener | `crates/local-ui` served from `crates/cli/src/dashboard_cmd.rs` | Literal `127.0.0.1` (optionally `[::1]`), ephemeral port, Host allowlist, bearer token, GET/HEAD only, no CORS (ADR-0028 D2) | Operator runs the subcommand; exits on Ctrl-C or 30 min idle | Inbound only; serves read-only ledger-derived metadata to the local browser; no client | planned: `local-ui` tests; guard asserts `hyper`/`hyper-util` features exclude `client` |
+| 17 | Dashboard listener (implemented in `crates/local-ui`; CLI wiring planned) | `crates/local-ui` served from `crates/cli/src/dashboard_cmd.rs` | Literal `127.0.0.1` (optionally `[::1]`), ephemeral port, Host allowlist, bearer token, GET/HEAD only, no CORS (ADR-0028 D2) | Operator runs the subcommand; exits on Ctrl-C or 30 min idle | Inbound only; serves read-only ledger-derived metadata to the local browser; no client | `crates/local-ui` unit tests (loopback-only bind, Host/Origin/method gates, token, caps, idle exit); guard asserts `hyper`/`hyper-util` features exclude `client` and scans `local-ui` source |
 | 18 | *Planned, not implemented:* metadata sync client | `crates/sync-client`, driven from `crates/daemon/src/sync_tick.rs` (`SyncLease`/`SyncAck` over the daemon socket) | HTTPS only (loopback plaintext only behind an explicit test flag), host pinned at enrolment, no redirects, optional `--ca-file`; capped exponential backoff (15 min) | Operator `sync enroll` + approval of the field-set digest; **off by default** | Yes, by design: closed `SyncTaskRecordV1` metadata only (`schemas/sync/0.1`, `additionalProperties: false`). Never prompts, source, tool output, secrets, paths, repo, branch, hostname, OS user | planned: schema fixtures (`schemas/sync/0.1/validate.py`), destination-rule tests, guard allowlist entries |
 
 Checked and absent: `reqwest`, `ureq`, `curl`, `isahc`, `surf`, `attohttpc`,
@@ -108,15 +112,21 @@ Checked and absent: `reqwest`, `ureq`, `curl`, `isahc`, `surf`, `attohttpc`,
 - Gateway and extension destination rules and the evidence transport policy,
   as pinned by the tests in the table.
 
-## Planned guard changes (ADR-0028 D4; not made)
+## Guard changes (ADR-0028 D4)
 
-When the dashboard and sync lanes land, the guard changes in the same PRs and
-this document is updated from *planned* to *delivered*:
+Delivered with the `local-ui` crate (HORO-2822):
 
-- `local-ui`: **not** in `SOURCE_ALLOWLIST` (its source stays scanned); added
-  to `DEP_ALLOWLIST` only; new assertion that its `hyper`/`hyper-util`
-  features exclude `client`; its entry point appears in `ENTRY_POINTS` and is
-  allowlisted only in `crates/cli/src/dashboard_cmd.rs`.
+- `local-ui`: **not** in `SOURCE_ALLOWLIST` (its source stays scanned); in
+  `DEP_ALLOWLIST` for `hyper`, `hyper-util` and `tokio` (normal) only; an
+  assertion fails if its `hyper`/`hyper-util` declare a `client`-bearing
+  feature (or `full`); negative fixtures prove the guard fails for a hyper
+  `client` feature and for `hyper::client` / `hyper_util::client` source.
+- `libra_governor_local_ui::serve` is in `ENTRY_POINTS`. The allowlist has no
+  row for it yet, so no file may name it; the dashboard subcommand lane adds
+  `crates/cli/src/dashboard_cmd.rs` when it creates that file.
+
+Still planned (sync lane; not made):
+
 - `sync-client`: holds a real client, so it joins `DEP_ALLOWLIST` and
   `SOURCE_ALLOWLIST` like `gateway`, with destination-rule tests as its pinning
   tests; its entry point is allowlisted only in the daemon's `sync_tick.rs`.
