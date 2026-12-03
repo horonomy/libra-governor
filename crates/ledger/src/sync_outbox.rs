@@ -886,4 +886,159 @@ mod tests {
             other => panic!("unexpected: {:?}", other.map(|_| ())),
         }
     }
+
+    fn enrolled_store() -> LedgerStore {
+        let mut s = LedgerStore::open_in_memory().unwrap();
+        s.sync_enroll(Uuid::new_v4(), SALT, "https://sync.example.test", false)
+            .unwrap();
+        s
+    }
+
+    #[test]
+    fn approval_rejects_a_bad_alias_pricing_version_pool_or_fingerprint() {
+        let digest = sync_record::field_set_digest();
+        let cases: Vec<(&str, Box<dyn Fn(&mut SyncApproval)>)> = vec![
+            ("alias with a slash", Box::new(|a| a.member_alias = Some("a/b".into()))),
+            ("empty alias", Box::new(|a| a.member_alias = Some(String::new()))),
+            ("65-char alias", Box::new(|a| a.member_alias = Some("a".repeat(65)))),
+            ("empty pricing", Box::new(|a| a.pricing_version = String::new())),
+            ("65-char pricing", Box::new(|a| a.pricing_version = "p".repeat(65))),
+            ("short pool", Box::new(|a| a.pool_opaque_id = "abc".into())),
+            ("upper-case pool", Box::new(|a| a.pool_opaque_id = "A".repeat(32))),
+            ("short fingerprint", Box::new(|a| a.policy_fingerprint = "ab".into())),
+        ];
+        for (name, mutate) in cases {
+            let mut s = enrolled_store();
+            let mut a = approval();
+            mutate(&mut a);
+            assert!(s.sync_approve(&digest, &a).is_err(), "{name}");
+            assert_eq!(
+                s.sync_state().unwrap().state,
+                SyncLifecycle::EnrolledUnapproved,
+                "{name}: a refused approval changes nothing"
+            );
+        }
+    }
+
+    #[test]
+    fn approval_accepts_boundary_values() {
+        let mut s = enrolled_store();
+        let mut a = approval();
+        a.member_alias = Some("A".repeat(64));
+        a.pricing_version = "p".repeat(64);
+        s.sync_approve(&sync_record::field_set_digest(), &a).unwrap();
+        let st = s.sync_state().unwrap();
+        assert_eq!(st.state, SyncLifecycle::Active);
+        assert_eq!(st.member_alias.as_deref(), Some(&*"A".repeat(64)));
+    }
+
+    #[test]
+    fn approval_needs_an_enrolled_sync() {
+        let mut s = LedgerStore::open_in_memory().unwrap();
+        assert!(s
+            .sync_approve(&sync_record::field_set_digest(), &approval())
+            .is_err());
+        let mut active = active_store();
+        assert!(active
+            .sync_approve(&sync_record::field_set_digest(), &approval())
+            .is_err());
+    }
+
+    #[test]
+    fn pricing_note_is_inert_when_sync_is_off_and_applies_only_when_active_and_changed() {
+        let mut s = LedgerStore::open_in_memory().unwrap();
+        s.sync_note_pricing_version("p-1").unwrap();
+        assert_eq!(s.sync_state().unwrap().state, SyncLifecycle::NotEnrolled);
+        let pricing = |s: &LedgerStore| -> Option<String> {
+            s.conn
+                .query_row("SELECT pricing_version FROM sync_state", [], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(pricing(&s), None);
+        // Enrolled but unapproved: still inert.
+        let mut e = enrolled_store();
+        e.sync_note_pricing_version("p-1").unwrap();
+        assert_eq!(pricing(&e), None);
+        // Active: changes apply; an unchanged value is not rewritten.
+        let mut a = active_store();
+        assert_eq!(pricing(&a).as_deref(), Some("pricing-test"));
+        a.sync_note_pricing_version("p-2").unwrap();
+        assert_eq!(pricing(&a).as_deref(), Some("p-2"));
+        let before = a.sync_state().unwrap();
+        a.sync_note_pricing_version("p-2").unwrap();
+        assert_eq!(a.sync_state().unwrap(), before);
+    }
+
+    #[test]
+    fn re_enrolling_after_disable_restarts_revisions_under_the_new_salt() {
+        let mut s = active_store();
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        let first = queued(&s).remove(0);
+        s.sync_disable().unwrap();
+        // A second enrolment without disable is refused.
+        let mut other = [9u8; 32];
+        other[0] = 1;
+        s.sync_enroll(Uuid::new_v4(), other, "https://sync.example.test", false)
+            .unwrap();
+        assert!(s
+            .sync_enroll(Uuid::new_v4(), SALT, "https://sync.example.test", false)
+            .is_err());
+        s.sync_approve(&sync_record::field_set_digest(), &approval())
+            .unwrap();
+        // Same task, new facts: revision restarts at 1 and the opaque id differs.
+        let plan2 = ExecutionPlan::new(id.id, c.revision, None, now());
+        s.insert_plan(&plan2).unwrap();
+        s.insert_receipt(&receipt(&id, &plan2, &c, 20)).unwrap();
+        let rows = queued(&s);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["revision"], 1);
+        assert_ne!(rows[0]["task_id"], first["task_id"]);
+        assert_ne!(rows[0]["installation_id"], first["installation_id"]);
+    }
+
+    #[test]
+    fn the_sync_state_never_exposes_the_salt_or_a_credential() {
+        let s = active_store();
+        let dbg = format!("{:?}", s.sync_state().unwrap());
+        assert!(!dbg.to_lowercase().contains("salt"));
+        assert!(!dbg.to_lowercase().contains("credential"));
+    }
+
+    #[test]
+    fn pause_and_resume_need_the_right_state() {
+        let mut s = LedgerStore::open_in_memory().unwrap();
+        assert!(s.sync_pause().is_err());
+        assert!(s.sync_resume().is_err());
+        let mut a = active_store();
+        a.sync_pause_delivery("credential_rejected").unwrap();
+        let st = a.sync_state().unwrap();
+        assert_eq!(st.state, SyncLifecycle::PausedDelivery);
+        assert_eq!(st.pause_reason.as_deref(), Some("credential_rejected"));
+        a.sync_resume().unwrap();
+        assert_eq!(a.sync_state().unwrap().state, SyncLifecycle::Active);
+        assert!(a.sync_resume().is_err());
+    }
+
+    #[test]
+    fn disable_on_a_never_enrolled_ledger_stays_not_enrolled() {
+        let mut s = LedgerStore::open_in_memory().unwrap();
+        s.sync_disable().unwrap();
+        assert_eq!(s.sync_state().unwrap().state, SyncLifecycle::NotEnrolled);
+    }
+
+    #[test]
+    fn a_gap_since_is_set_once_and_kept_across_further_losses() {
+        let mut s = active_store();
+        s.sync_pause().unwrap();
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        let first = s.sync_state().unwrap().gap_since;
+        assert!(first.is_some());
+        let (id2, plan2, c2) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id2, &plan2, &c2, 20)).unwrap();
+        let st = s.sync_state().unwrap();
+        assert_eq!(st.gap_count, 2);
+        assert_eq!(st.gap_since, first);
+    }
 }
