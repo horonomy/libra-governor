@@ -161,14 +161,9 @@ const ENTRY_POINTS: &[&str] = &[
     "post_signed",
     "libra_governor_extension::client",
     "libra_governor_gateway::server",
-    // The loopback dashboard listener (ADR-0028 D1/D4). The allowlist below
-    // deliberately has no row for it yet: the dashboard subcommand
-    // (`crates/cli/src/dashboard_cmd.rs`, HORO-2822 lane A3) adds
-    // `("crates/cli/src/dashboard_cmd.rs", "libra_governor_local_ui::serve")`
-    // in the same PR that creates the file, because
-    // `entry_point_allowlist_is_not_stale` requires an allowlisted file to
-    // exist. Until then no file may name it. local-ui itself refers to its own
-    // module as `crate::serve`/`super::`, never by this external path.
+    // The loopback dashboard listener (ADR-0028 D1/D4): named only by the
+    // dashboard subcommand (allowlisted below). local-ui itself refers to its
+    // own module as `crate::serve`/`super::`, never by this external path.
     "libra_governor_local_ui::serve",
 ];
 const ENTRY_POINT_ALLOWLIST: &[(&str, &str)] = &[
@@ -178,6 +173,11 @@ const ENTRY_POINT_ALLOWLIST: &[(&str, &str)] = &[
     (
         "crates/daemon/src/server.rs",
         "libra_governor_gateway::server",
+    ),
+    // The foreground, loopback-only dashboard subcommand (HORO-2822).
+    (
+        "crates/cli/src/dashboard_cmd.rs",
+        "libra_governor_local_ui::serve",
     ),
 ];
 

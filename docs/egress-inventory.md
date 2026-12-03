@@ -30,9 +30,9 @@ Audited at `main` 7af0f89 across the Rust workspace, `providers/`, `scripts/`,
 
 > **Partly implemented (ADR-0028, HORO-2821/HORO-2822).** v0.0.6 adds a local
 > dashboard listener and a second opt-in network client (metadata sync). The
-> listener's HTTP layer (`crates/local-ui`) exists as a library with its guard
-> rules; no CLI subcommand starts it yet (lane A3), so **no shipped binary
-> opens it**. The metadata sync client is still *planned* only, as is the
+> listener's HTTP layer (`crates/local-ui`) is started only by the foreground
+> `libra-governor dashboard` subcommand (loopback, read-only, per-run token,
+> stops on Ctrl-C or idle). The metadata sync client is still *planned* only, as is the
 > "two opt-in clients" claim in the next section. **Until the sync lane lands,
 > the current truth is: one opt-in network client (the gateway), no sync.**
 > Sync is **off by default** when it exists: nothing is sent unless an
@@ -48,7 +48,7 @@ Audited at `main` 7af0f89 across the Rust workspace, `providers/`, `scripts/`,
 | Telemetry, crash reports, update checks | **None exist** | n/a |
 | Ledger/evidence batch upload (manual or monthly) | **Does not exist**; refused at config load by the adapter | n/a |
 | *Planned:* privacy-filtered task-metadata sync (`crates/sync-client`) | **Planned, not implemented.** Off by default; HTTPS only; no prompts, source, tool output, secrets, paths, repo, branch, hostname or OS user | Operator enrols and approves the field-set digest; founder mandate in HORO-2820 (ADR-0028) |
-| Local dashboard listener (`crates/local-ui`) | **HTTP layer implemented; not yet reachable from any binary** (the `dashboard` subcommand is lane A3). Foreground, read-only, loopback literal, per-run token; inbound only | Operator runs `libra-governor dashboard` (once wired) |
+| Local dashboard listener (`crates/local-ui`) | **Implemented** (`libra-governor dashboard`). Foreground, read-only, loopback literal, per-run token; inbound only | Operator runs `libra-governor dashboard` |
 
 ## Pathways
 
@@ -72,7 +72,7 @@ Audited at `main` 7af0f89 across the Rust workspace, `providers/`, `scripts/`,
 | 14 | `harness/two-principal/Dockerfile` | `apt-get update`/`install` at line 67 | Image build for the dev harness | Developer | Not shipped | n/a |
 | 15 | `experiments/phase0` (Python) | `experiments/phase0/src/phase0/sources/swebench.py`, `s3_trajs.py` (dataset sources) | Workspace-excluded research code | Researcher | Not shipped | n/a |
 | 16 | CI/release workflows | `.github/workflows/*` | GitHub-hosted | Maintainers | Not part of the shipped runtime | n/a |
-| 17 | Dashboard listener (implemented in `crates/local-ui`; CLI wiring planned) | `crates/local-ui` served from `crates/cli/src/dashboard_cmd.rs` | Literal `127.0.0.1` (optionally `[::1]`), ephemeral port, Host allowlist, bearer token, GET/HEAD only, no CORS (ADR-0028 D2) | Operator runs the subcommand; exits on Ctrl-C or 30 min idle | Inbound only; serves read-only ledger-derived metadata to the local browser; no client | `crates/local-ui` unit tests (loopback-only bind, Host/Origin/method gates, token, caps, idle exit); guard asserts `hyper`/`hyper-util` features exclude `client` and scans `local-ui` source |
+| 17 | Dashboard listener (implemented in `crates/local-ui`, started by the `dashboard` subcommand) | `crates/local-ui` served from `crates/cli/src/dashboard_cmd.rs` | Literal `127.0.0.1` (optionally `[::1]`), ephemeral port, Host allowlist, bearer token, GET/HEAD only, no CORS (ADR-0028 D2) | Operator runs the subcommand; exits on Ctrl-C or 30 min idle | Inbound only; serves read-only ledger-derived metadata to the local browser; no client | `crates/local-ui` unit tests (loopback-only bind, Host/Origin/method gates, token, caps, idle exit); guard asserts `hyper`/`hyper-util` features exclude `client` and scans `local-ui` source |
 | 18 | *Planned, not implemented:* metadata sync client | `crates/sync-client`, driven from `crates/daemon/src/sync_tick.rs` (`SyncLease`/`SyncAck` over the daemon socket) | HTTPS only (loopback plaintext only behind an explicit test flag), host pinned at enrolment, no redirects, optional `--ca-file`; capped exponential backoff (15 min) | Operator `sync enroll` + approval of the field-set digest; **off by default** | Yes, by design: closed `SyncTaskRecordV1` metadata only (`schemas/sync/0.1`, `additionalProperties: false`). Never prompts, source, tool output, secrets, paths, repo, branch, hostname, OS user | planned: schema fixtures (`schemas/sync/0.1/validate.py`), destination-rule tests, guard allowlist entries |
 
 Checked and absent: `reqwest`, `ureq`, `curl`, `isahc`, `surf`, `attohttpc`,
@@ -121,9 +121,12 @@ Delivered with the `local-ui` crate (HORO-2822):
   assertion fails if its `hyper`/`hyper-util` declare a `client`-bearing
   feature (or `full`); negative fixtures prove the guard fails for a hyper
   `client` feature and for `hyper::client` / `hyper_util::client` source.
-- `libra_governor_local_ui::serve` is in `ENTRY_POINTS`. The allowlist has no
-  row for it yet, so no file may name it; the dashboard subcommand lane adds
-  `crates/cli/src/dashboard_cmd.rs` when it creates that file.
+- `libra_governor_local_ui::serve` is in `ENTRY_POINTS`, allowlisted only in
+  `crates/cli/src/dashboard_cmd.rs` (the dashboard subcommand). The
+  subcommand's real-socket checks (curl against the printed URL, connection
+  cap) live in `scripts/dashboard-smoke.sh`, outside the scanned Rust
+  sources, because the guard bans dialing sockets and `curl` subprocesses in
+  `crates/cli/tests`; the guard was not relaxed for them.
 
 Still planned (sync lane; not made):
 
