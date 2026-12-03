@@ -218,12 +218,15 @@ mod tests {
 
     #[test]
     fn estimate_amount_never_invents_a_value() {
-        assert!(estimate_amount(None, SyncBasis::EstimateP90).value.is_none());
-        assert!(
-            estimate_amount(Some(&ResourceAmount::QuotaPercent(5.0)), SyncBasis::EstimateP90)
-                .value
-                .is_none()
-        );
+        assert!(estimate_amount(None, SyncBasis::EstimateP90)
+            .value
+            .is_none());
+        assert!(estimate_amount(
+            Some(&ResourceAmount::QuotaPercent(5.0)),
+            SyncBasis::EstimateP90
+        )
+        .value
+        .is_none());
         let a = estimate_amount(Some(&ResourceAmount::Tokens(7)), SyncBasis::EstimateP90);
         assert_eq!(a.value, Some(7));
         assert_eq!(a.basis, SyncBasis::EstimateP90);
@@ -238,7 +241,11 @@ mod tests {
     #[test]
     fn settled_is_known_only_for_fresh_dedup_usage() {
         let usage = serde_json::to_string(&vec![ResourceAmount::Tokens(10)]).unwrap();
-        let fresh = receipt(&usage, Some(USAGE_BASIS_FRESH_DEDUP_V1), Some("claude-code"));
+        let fresh = receipt(
+            &usage,
+            Some(USAGE_BASIS_FRESH_DEDUP_V1),
+            Some("claude-code"),
+        );
         let v = task_facts_view(&row(Some(fresh), Some("completed")));
         assert_eq!(v.settled.value, Some(10));
         assert_eq!(v.settled.source, SyncSource::HooksTranscript);

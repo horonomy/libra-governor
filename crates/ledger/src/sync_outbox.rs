@@ -251,10 +251,8 @@ impl LedgerStore {
         allow_private_network: bool,
     ) -> Result<(), LedgerError> {
         let now = now_text();
-        let tx = crate::transaction::begin(
-            &mut self.conn,
-            rusqlite::TransactionBehavior::Immediate,
-        )?;
+        let tx =
+            crate::transaction::begin(&mut self.conn, rusqlite::TransactionBehavior::Immediate)?;
         let st = read_state(&tx)?.state;
         if !matches!(st, SyncLifecycle::NotEnrolled | SyncLifecycle::Disabled) {
             return Err(state_err("already enrolled; disable first to re-enrol"));
@@ -305,10 +303,8 @@ impl LedgerStore {
             return Err(state_err("pricing version must be 1..=64 characters"));
         }
         let now = now_text();
-        let tx = crate::transaction::begin(
-            &mut self.conn,
-            rusqlite::TransactionBehavior::Immediate,
-        )?;
+        let tx =
+            crate::transaction::begin(&mut self.conn, rusqlite::TransactionBehavior::Immediate)?;
         let st = read_state(&tx)?.state;
         if !matches!(
             st,
@@ -354,16 +350,10 @@ impl LedgerStore {
         self.pause_with(SyncLifecycle::PausedDelivery, Some(reason))
     }
 
-    fn pause_with(
-        &mut self,
-        to: SyncLifecycle,
-        reason: Option<&str>,
-    ) -> Result<(), LedgerError> {
+    fn pause_with(&mut self, to: SyncLifecycle, reason: Option<&str>) -> Result<(), LedgerError> {
         let now = now_text();
-        let tx = crate::transaction::begin(
-            &mut self.conn,
-            rusqlite::TransactionBehavior::Immediate,
-        )?;
+        let tx =
+            crate::transaction::begin(&mut self.conn, rusqlite::TransactionBehavior::Immediate)?;
         if read_state(&tx)?.state != SyncLifecycle::Active {
             return Err(state_err("only an active sync can be paused"));
         }
@@ -376,10 +366,8 @@ impl LedgerStore {
     /// a fresh approval instead.
     pub fn sync_resume(&mut self) -> Result<(), LedgerError> {
         let now = now_text();
-        let tx = crate::transaction::begin(
-            &mut self.conn,
-            rusqlite::TransactionBehavior::Immediate,
-        )?;
+        let tx =
+            crate::transaction::begin(&mut self.conn, rusqlite::TransactionBehavior::Immediate)?;
         let state = read_state(&tx)?;
         if !matches!(
             state.state,
@@ -388,7 +376,12 @@ impl LedgerStore {
             return Err(state_err("nothing to resume"));
         }
         if state.approved_digest.as_deref() != Some(sync_record::field_set_digest().as_str()) {
-            set_state(&tx, SyncLifecycle::PausedSchemaChange, Some("schema_changed"), &now)?;
+            set_state(
+                &tx,
+                SyncLifecycle::PausedSchemaChange,
+                Some("schema_changed"),
+                &now,
+            )?;
             tx.commit()?;
             return Err(state_err("field set changed; approve the new digest"));
         }
@@ -406,10 +399,8 @@ impl LedgerStore {
     /// revisions, the approval and the salt. Idempotent.
     pub fn sync_disable(&mut self) -> Result<(), LedgerError> {
         let now = now_text();
-        let tx = crate::transaction::begin(
-            &mut self.conn,
-            rusqlite::TransactionBehavior::Immediate,
-        )?;
+        let tx =
+            crate::transaction::begin(&mut self.conn, rusqlite::TransactionBehavior::Immediate)?;
         tx.execute_batch(
             "DELETE FROM sync_outbox; DELETE FROM sync_dead_letter; DELETE FROM sync_task_revisions;",
         )?;
@@ -511,7 +502,12 @@ fn enqueue_active(conn: &Connection, task_id: &str, now: &str) -> Result<(), Led
     )?;
     // A changed field set pauses sync; this task is counted as lost.
     if approved.as_deref() != Some(current_digest.as_str()) {
-        set_state(conn, SyncLifecycle::PausedSchemaChange, Some("schema_changed"), now)?;
+        set_state(
+            conn,
+            SyncLifecycle::PausedSchemaChange,
+            Some("schema_changed"),
+            now,
+        )?;
         return bump_gap(conn, 1, now);
     }
     let (Some(salt), Some(installation), Some(pool), Some(policy), Some(pricing)) =
@@ -725,7 +721,11 @@ mod tests {
         let schema: serde_json::Value =
             serde_json::from_str(sync_record::TASK_RECORD_SCHEMA_JSON).unwrap();
         let validator = jsonschema::validator_for(&schema).unwrap();
-        assert!(validator.is_valid(&rows[0]), "{:?}", validator.validate(&rows[0]));
+        assert!(
+            validator.is_valid(&rows[0]),
+            "{:?}",
+            validator.validate(&rows[0])
+        );
         assert_eq!(rows[0]["revision"], 1);
         assert_eq!(rows[0]["settled"]["value"], 10);
         assert_eq!(rows[0]["settled"]["source"], "hooks_transcript");
@@ -809,10 +809,15 @@ mod tests {
         s.sync_enroll(Uuid::new_v4(), SALT, "https://sync.example.test", false)
             .unwrap();
         assert!(s.sync_approve(&"0".repeat(64), &approval()).is_err());
-        assert_eq!(s.sync_state().unwrap().state, SyncLifecycle::EnrolledUnapproved);
+        assert_eq!(
+            s.sync_state().unwrap().state,
+            SyncLifecycle::EnrolledUnapproved
+        );
         let mut bad = approval();
         bad.pool_opaque_id = "pool-1".into();
-        assert!(s.sync_approve(&sync_record::field_set_digest(), &bad).is_err());
+        assert!(s
+            .sync_approve(&sync_record::field_set_digest(), &bad)
+            .is_err());
     }
 
     #[test]
@@ -874,7 +879,10 @@ mod tests {
                 .unwrap();
         }
         match LedgerStore::open_read_only(&path) {
-            Err(LedgerError::SchemaNotCurrent { found: 25, expected: 26 }) => {}
+            Err(LedgerError::SchemaNotCurrent {
+                found: 25,
+                expected: 26,
+            }) => {}
             other => panic!("unexpected: {:?}", other.map(|_| ())),
         }
     }

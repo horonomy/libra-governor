@@ -117,9 +117,11 @@ fn dump(path: &std::path::Path) -> String {
         .query_map([], |row| row.get::<_, String>(0))
         .unwrap()
         .map(Result::unwrap)
-        .filter(|name| !name.starts_with("enterprise_")
-            && !name.starts_with("sync_")
-            && name != "schema_migrations")
+        .filter(|name| {
+            !name.starts_with("enterprise_")
+                && !name.starts_with("sync_")
+                && name != "schema_migrations"
+        })
         .collect();
     tables.sort();
     let mut lines = Vec::new();

@@ -30,8 +30,12 @@ const RECORD_ID_NAMESPACE_NAME: &str = "https://horonomy.github.io/contracts/syn
 /// Keywords that are cosmetic at schema level (not part of the digest).
 const COSMETIC_KEYWORDS: [&str; 4] = ["$id", "title", "description", "$comment"];
 /// Keywords whose value maps names to schemas (their keys are names, not keywords).
-const SCHEMA_MAP_KEYWORDS: [&str; 4] =
-    ["properties", "$defs", "patternProperties", "dependentSchemas"];
+const SCHEMA_MAP_KEYWORDS: [&str; 4] = [
+    "properties",
+    "$defs",
+    "patternProperties",
+    "dependentSchemas",
+];
 
 /// Why a record could not be built.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -357,8 +361,8 @@ pub fn record_id(installation_id: &Uuid, task_id_opaque: &str, revision: u64) ->
 type HmacSha256 = Hmac<Sha256>;
 
 fn hmac_bytes(salt: &[u8], data: &[u8]) -> [u8; 32] {
-    let mut mac = <HmacSha256 as KeyInit>::new_from_slice(salt)
-        .expect("HMAC accepts a key of any length");
+    let mut mac =
+        <HmacSha256 as KeyInit>::new_from_slice(salt).expect("HMAC accepts a key of any length");
     mac.update(data);
     mac.finalize().into_bytes().into()
 }
@@ -561,14 +565,20 @@ mod tests {
     #[test]
     fn unknown_fields_cannot_be_deserialized_or_serialized() {
         let mut v = serde_json::to_value(SyncTaskRecordV1::build(inputs()).unwrap()).unwrap();
-        for forbidden in ["prompt", "path", "repository", "branch", "hostname", "os_user"] {
+        for forbidden in [
+            "prompt",
+            "path",
+            "repository",
+            "branch",
+            "hostname",
+            "os_user",
+        ] {
             v[forbidden] = json!("x");
             assert!(serde_json::from_value::<SyncTaskRecordV1>(v.clone()).is_err());
             v.as_object_mut().unwrap().remove(forbidden);
         }
         // The serialized key set is exactly the schema's property set.
-        let keys: std::collections::BTreeSet<_> =
-            v.as_object().unwrap().keys().cloned().collect();
+        let keys: std::collections::BTreeSet<_> = v.as_object().unwrap().keys().cloned().collect();
         let schema_keys: std::collections::BTreeSet<_> = schema()["properties"]
             .as_object()
             .unwrap()
@@ -643,7 +653,10 @@ mod tests {
             opaque_id(b"salt-a", "task-1"),
             opaque_id(b"salt-a", "task-1")
         );
-        assert_ne!(opaque_id(b"salt-a", "task-1"), opaque_id(b"salt-b", "task-1"));
+        assert_ne!(
+            opaque_id(b"salt-a", "task-1"),
+            opaque_id(b"salt-b", "task-1")
+        );
         assert!(is_hex(&opaque_id(b"s", "t"), 32));
         assert!(is_hex(&policy_fingerprint(b"s", b"{}"), 64));
         // Published example: record_id is the contract's UUIDv5.
