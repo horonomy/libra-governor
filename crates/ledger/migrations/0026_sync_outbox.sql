@@ -42,7 +42,8 @@ CREATE TABLE sync_state (
     updated_at            TEXT NOT NULL
 );
 
-INSERT INTO sync_state (singleton, state, updated_at) VALUES (1, 'not_enrolled', datetime('now'));
+-- Constant timestamp: two openings of the same schema must dump identically.
+INSERT INTO sync_state (singleton, state, updated_at) VALUES (1, 'not_enrolled', '1970-01-01T00:00:00Z');
 
 -- Per local task: the highest revision enqueued (monotonic, starts at 1) and
 -- the digest of the last enqueued facts, so re-recording identical facts does
