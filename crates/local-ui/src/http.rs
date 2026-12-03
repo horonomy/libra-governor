@@ -7,11 +7,13 @@
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 
+use tokio::sync::Semaphore;
+
 use bytes::Bytes;
 use http_body_util::Full;
 use hyper::header::{
     HeaderValue, ALLOW, AUTHORIZATION, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_SECURITY_POLICY,
-    CONTENT_TYPE, HOST, ORIGIN, REFERRER_POLICY, TRANSFER_ENCODING, WWW_AUTHENTICATE,
+    CONNECTION, CONTENT_TYPE, HOST, ORIGIN, REFERRER_POLICY, TRANSFER_ENCODING, WWW_AUTHENTICATE,
     X_CONTENT_TYPE_OPTIONS,
 };
 use hyper::http::request::Parts;
@@ -45,6 +47,10 @@ pub(crate) struct Shared {
     allowed_origins: Vec<String>,
     pub(crate) config: ServerConfig,
     last_activity: Mutex<Instant>,
+    /// Bounds in-flight blocking reads. A permit moves into the blocking
+    /// closure, so a read that outlives its request timeout keeps its slot
+    /// until the thread really finishes (M1).
+    reads: Arc<Semaphore>,
 }
 
 impl Shared {
@@ -56,6 +62,7 @@ impl Shared {
         local: SocketAddr,
     ) -> Self {
         let port = local.port();
+        let max_reads = config.max_blocking_reads;
         let mut allowed_hosts = vec![format!("localhost:{port}")];
         allowed_hosts.push(match local.ip() {
             IpAddr::V4(ip) => format!("{ip}:{port}"),
@@ -73,6 +80,7 @@ impl Shared {
             allowed_origins,
             config,
             last_activity: Mutex::new(Instant::now()),
+            reads: Arc::new(Semaphore::new(max_reads)),
         }
     }
 
@@ -147,7 +155,14 @@ impl Shared {
     }
 
     pub(crate) async fn handle(&self, parts: &Parts) -> Reply {
-        let reply = self.dispatch(parts).await;
+        let mut reply = self.dispatch(parts).await;
+        // The body is never read, so bytes after a rejected body must not be
+        // parsed as the next pipelined request (L2).
+        if has_body(parts) {
+            reply
+                .headers_mut()
+                .insert(CONNECTION, HeaderValue::from_static("close"));
+        }
         finish(reply)
     }
 
@@ -166,8 +181,6 @@ impl Shared {
                 "origin not allowed",
             );
         }
-        // Past the network-identity gates: this is the local browser talking.
-        self.touch();
         let is_head = parts.method == Method::HEAD;
         if parts.method != Method::GET && !is_head {
             let mut r = problem(
@@ -195,7 +208,13 @@ impl Shared {
                     .insert(WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
                 return r;
             }
+            // Only authenticated API calls and the index page count as
+            // activity; asset probes and 401s do not keep the process alive.
+            self.touch();
             return self.api(path, parts.uri.query()).await;
+        }
+        if matches!(path, "/" | "/index.html") {
+            self.touch();
         }
         self.static_asset(path)
     }
@@ -278,8 +297,19 @@ impl Shared {
         T: Send + 'static,
         F: FnOnce(&dyn DashboardReadModel) -> Result<T, ReadError> + Send + 'static,
     {
+        let Ok(permit) = Arc::clone(&self.reads).try_acquire_owned() else {
+            return Err(Box::new(problem(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "busy",
+                "too many reads in flight; retry shortly",
+            )));
+        };
         let model = Arc::clone(&self.model);
-        let job = tokio::task::spawn_blocking(move || f(model.as_ref()));
+        let job = tokio::task::spawn_blocking(move || {
+            let out = f(model.as_ref());
+            drop(permit);
+            out
+        });
         match tokio::time::timeout(self.config.request_timeout, job).await {
             Err(_) => Err(Box::new(problem(
                 StatusCode::GATEWAY_TIMEOUT,
