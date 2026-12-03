@@ -1,0 +1,8 @@
+packages:
+  - packages/*
+  - apps/*
+onlyBuiltDependencies:
+  - esbuild
+  - msw
+overrides:
+  typescript: 6.0.3

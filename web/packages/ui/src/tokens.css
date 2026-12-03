@@ -1,0 +1,98 @@
+/*
+ * Libra design tokens: semantic CSS variables with light and dark values.
+ * Values are original to this repository and contrast-checked by
+ * src/tokens.test.ts (WCAG 2.x: >= 4.5:1 for text pairs, >= 3:1 for borders).
+ * Components use only these names, never raw colours.
+ */
+:root {
+  color-scheme: light dark;
+  --lb-surface: #f6f5f1;
+  --lb-surface-raised: #ffffff;
+  --lb-text: #1b1f27;
+  --lb-text-muted: #4a5160;
+  --lb-border: #6f7480;
+  --lb-border-subtle: #d3d1ca;
+  --lb-accent: #0b5cad;
+  --lb-accent-contrast: #ffffff;
+  --lb-focus: #0b5cad;
+
+  --lb-ok: #14633a;
+  --lb-ok-bg: #e1f2e8;
+  --lb-warn: #7a4300;
+  --lb-warn-bg: #fbecd2;
+  --lb-danger: #a3231f;
+  --lb-danger-bg: #fbe3e1;
+  --lb-info: #0b5cad;
+  --lb-info-bg: #e0eefb;
+  --lb-neutral: #3d4452;
+  --lb-neutral-bg: #e8e6df;
+
+  --lb-series-settled: #0b5cad;
+  --lb-series-held: #b8680c;
+  --lb-series-available: #2f7d4f;
+  --lb-series-unknown: #6f7480;
+
+  --lb-space-1: 0.25rem;
+  --lb-space-2: 0.5rem;
+  --lb-space-3: 0.75rem;
+  --lb-space-4: 1rem;
+  --lb-space-6: 1.5rem;
+  --lb-space-8: 2rem;
+  --lb-radius: 0.5rem;
+  --lb-font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --lb-font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --lb-surface: #12151b;
+    --lb-surface-raised: #1a1e26;
+    --lb-text: #e8eaee;
+    --lb-text-muted: #aab1bf;
+    --lb-border: #8b93a3;
+    --lb-border-subtle: #323846;
+    --lb-accent: #7db4f2;
+    --lb-accent-contrast: #0b1626;
+    --lb-focus: #9cc7f7;
+    --lb-ok: #7bd69f;
+    --lb-ok-bg: #16301f;
+    --lb-warn: #f0b35a;
+    --lb-warn-bg: #3a2a0c;
+    --lb-danger: #ff9a94;
+    --lb-danger-bg: #3d1a19;
+    --lb-info: #8dc0f5;
+    --lb-info-bg: #14283f;
+    --lb-neutral: #c9cfdb;
+    --lb-neutral-bg: #262b36;
+    --lb-series-settled: #7db4f2;
+    --lb-series-held: #f0b35a;
+    --lb-series-available: #7bd69f;
+    --lb-series-unknown: #8b93a3;
+  }
+}
+
+:root[data-theme="dark"] {
+  --lb-surface: #12151b;
+  --lb-surface-raised: #1a1e26;
+  --lb-text: #e8eaee;
+  --lb-text-muted: #aab1bf;
+  --lb-border: #8b93a3;
+  --lb-border-subtle: #323846;
+  --lb-accent: #7db4f2;
+  --lb-accent-contrast: #0b1626;
+  --lb-focus: #9cc7f7;
+  --lb-ok: #7bd69f;
+  --lb-ok-bg: #16301f;
+  --lb-warn: #f0b35a;
+  --lb-warn-bg: #3a2a0c;
+  --lb-danger: #ff9a94;
+  --lb-danger-bg: #3d1a19;
+  --lb-info: #8dc0f5;
+  --lb-info-bg: #14283f;
+  --lb-neutral: #c9cfdb;
+  --lb-neutral-bg: #262b36;
+  --lb-series-settled: #7db4f2;
+  --lb-series-held: #f0b35a;
+  --lb-series-available: #7bd69f;
+  --lb-series-unknown: #8b93a3;
+}
