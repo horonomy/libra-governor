@@ -87,7 +87,10 @@ def field_set_digest(record_schema):
 
 def gj3_facts(rec):
     s, p90 = rec["settled"]["value"], rec["admission_p90"]["value"]
-    on_budget = None if s is None or p90 is None else s <= p90
+    # Amounts in different units are never compared or coerced: a unit
+    # mismatch is not evaluable (mirrors crates/domain/src/gj3.rs, HORO-2830).
+    comparable = rec["settled"]["unit"] == rec["admission_p90"]["unit"]
+    on_budget = None if not comparable or s is None or p90 is None else s <= p90
     dp90 = rec["duration_p90_ms"]
     on_time = None if dp90 is None else rec["duration_ms"] <= dp90
     g, oc = rec["gj3"], rec["outcome_class"]
