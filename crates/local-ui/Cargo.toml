@@ -18,7 +18,7 @@ hyper-util = { version = "0.1", features = ["server", "http1", "tokio"] }
 serde_json.workspace = true
 subtle = "2"
 thiserror.workspace = true
-tokio = { version = "1", features = ["rt", "net", "io-util", "time", "macros", "sync"] }
+tokio = { version = "1", features = ["rt", "net", "io-util", "time", "macros", "sync", "signal"] }
 
 [dev-dependencies]
 sha2.workspace = true
