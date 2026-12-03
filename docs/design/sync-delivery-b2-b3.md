@@ -15,15 +15,13 @@ process, off the socket accept loop and off the admission path. It calls
 connection (one per thread, per the ledger's concurrency model), so a slow or
 failing delivery cannot hold the admission connection.
 
-Conflict flagged (decision D-1): ADR-0028 D6 and `docs/egress-inventory.md` row
-18 say the tick exchanges `SyncLease`/`SyncAck` with the client **over the
-daemon's Unix socket**, with a `PROTOCOL_VERSION` bump. D4 says the only entry
-point is `sync_tick.rs`. Both hold only if the client is a library called by the
-tick; a socket hop between two components of the same process adds a protocol
-surface, a version bump and a failure mode, and buys nothing. Recommendation:
-in-process, no `SyncLease`/`SyncAck`, no `PROTOCOL_VERSION` bump; amend D6 and
-row 18 when B2 lands. If the owner wants the socket protocol, B2 grows by a
-protocol message pair and a bump.
+Decision D-1 (approved): the client is an **in-process library** called by the
+tick. ADR-0028 D6 and `docs/egress-inventory.md` row 18 currently say the tick
+exchanges `SyncLease`/`SyncAck` with the client over the daemon's Unix socket
+with a `PROTOCOL_VERSION` bump; that cannot be reconciled with D4's single entry
+point and buys nothing inside one process. There are no `SyncLease`/`SyncAck`
+messages and no `PROTOCOL_VERSION` bump. B2 amends ADR D6 and row 18 in the same
+change.
 
 Bounds: one batch in flight; one tick at a time; connect timeout, request
 timeout and response-size cap (constants below); never holds a ledger write
@@ -113,8 +111,8 @@ all delivery state; B2 needs no schema bump.
 | `Retry-After` | honoured, clamped to the 15 min ceiling | ADR |
 | Tick period when idle | 30 s | no work, no network |
 | Connect / total request timeout | 10 s / 30 s | proposal |
-| Response size cap | 1 MiB | the response is at most ~100 small results |
-| Request body cap | 1 MiB (**D-5**: confirm `INGEST_MAX_BODY_BYTES`) | control-plane default not checked |
+| Response size cap | 256 KiB | the response is at most ~100 small results |
+| Request body cap | 512 KiB | control plane `INGEST_MAX_BODY_BYTES_DEFAULT` is 1 MiB (`libra_cp/limits.py`, overridable by settings); 100 records are about 100 KiB, so the cap is a safety margin, not a limit in practice. A deployment that lowers the setting below this must be told to keep it at or above 512 KiB (D-5) |
 | 409 re-batch before pause | 3 consecutive | ADR |
 
 ## 6. Response handling (ADR D9, with control-plane wording)
@@ -164,7 +162,15 @@ libra-governor sync pause | resume | disable
   credential. `--installation-id` is required to be a UUID the operator was
   given by the endpoint (the schema calls it a random enrolment-time UUID).
 - `approve --expect <digest>` prints nothing secret; it compares to this
-  build's `field_set_digest()`; it supplies the approval inputs (D-2).
+  build's `field_set_digest()` and passes the approval inputs to
+  `LedgerStore::sync_approve`: the **stable** local pool id
+  `metered:local-budget/monthly` (the budget's real pool id,
+  `metered:local-budget/monthly-YYYY-MM`, is month-scoped, so the CLI must strip
+  the period suffix and never pass the month id; `LOCAL_BUDGET_OWNER` in
+  `crates/domain/src/shared_pool.rs`) and the canonical JSON bytes of the policy
+  file (keys sorted, no whitespace, via `sync_record::canonical_json`). The
+  ledger derives the opaque `pool_id` and `policy_fingerprint` with the
+  installation salt, which never leaves the ledger (D-2, implemented in B1).
 - `status` shows: state, pause reason, endpoint host only, approved vs build
   digest, `outbox_pending`, `dead_lettered` by reason, `sync_gap` count and
   since (rendered as unknown coverage, never zero), `last_ack_at`,
@@ -179,34 +185,32 @@ libra-governor sync pause | resume | disable
   existing stub keys. The read-only open already refuses a non-latest schema.
   It shows the endpoint host only.
 
-## Open decisions (need an owner or the coordinator; nothing here is invented)
+## Decisions (engineering-level, approved by the coordinator) and remaining flags
 
-- **D-1** In-process client versus `SyncLease`/`SyncAck` over the socket
-  (section 1). Recommendation: in-process, amend D6 and row 18.
-- **D-2** `sync approve` needs the salt to compute the opaque pool id and the
-  policy fingerprint, but B1 deliberately never exposes the salt, and
-  `SyncApproval` takes the finished HMAC values. Recommendation: change
-  `SyncApproval` to carry the local pool identifier and the canonical policy
-  bytes, and compute both HMACs inside the ledger (small B1 follow-up with tests,
-  before B3). Also needed: the stable local identifier string for
-  "installation-level pool" (proposal: the monthly shared-budget pool id of
-  ADR-0026) and what "canonical policy bytes" are (proposal: canonical JSON of
-  the approved shared-budget policy file).
-- **D-3** `synthetic`. The control plane rejects a synthetic record in a real
-  tenant and the envelope README says a Governor "in test mode" must send
-  `synthetic: true`, while the record schema says a producer never emits it and
-  `SyncTaskRecordV1` has no such field. Recommendation: no test mode in
-  v0.0.6, the client never sends `synthetic`; the hybrid e2e (lane F) uses a
-  real test tenant. If a test mode is wanted it needs a schema/type decision.
-- **D-4** Control-plane `500 ingest_failed` is documented non-retryable and
-  `503 ingest_busy` retryable; ADR D9 says only "`5xx` backoff". Recommendation:
-  back off on both, never auto-pause, surface the detail code in `sync status`.
-- **D-5** Request-body byte cap (`INGEST_MAX_BODY_BYTES` default) and the
-  delivery timeouts above.
-- **D-6** `gap_since` after a partial ack: proposal keeps the earlier time
-  (conservative); the schema says "earliest loss counted here".
-- **D-7** Credential file location and the exact enrolment-ID flow (who mints
-  the installation UUID: the endpoint or the client).
-- **D-8** Daemon liveness: delivery only happens while the daemon runs. If the
-  daemon is short-lived on a given install, queued rows wait. `sync status`
-  should say so rather than imply continuous delivery.
+- **D-1** In-process client; no socket messages; no `PROTOCOL_VERSION` bump; ADR
+  D6 and row 18 amended in B2.
+- **D-2** Implemented in B1 (`SyncApproval { local_pool_id, canonical_policy,
+  member_alias, pricing_version }`): the ledger computes both HMACs. Pool id is
+  the stable `metered:local-budget/monthly`; policy bytes are the canonical JSON
+  of the policy file.
+- **D-3** The Governor has no test mode and never sends `synthetic`. The hybrid
+  e2e uses a real (non-synthetic) test tenant on an isolated control plane.
+- **D-4** Back off on `500 ingest_failed` and `503 ingest_busy`; never
+  auto-pause on them; surface the detail code in `sync status`.
+- **D-5** Request body cap 512 KiB, below the control plane's 1 MiB default
+  (section 5). Timeouts are still proposals.
+- **D-6** After a partial ack `gap_since` stays at the earliest loss.
+- **D-7** The credential lives at `<state_dir>/sync/credential` (`0600`, in the
+  `0700` state directory), provisioned from stdin only. **Flag (no control-plane
+  change needed):** the control plane's `libra-cp installation create` mints the
+  installation id and a one-time credential by default, and also accepts
+  `--installation-id <uuid>` to pin the id of an existing Governor
+  (`libra_cp/cli.py`). `sync enroll --installation-id` (ADR D6) takes the id as
+  an input, so both orders work: control plane mints and the operator passes
+  both values to `sync enroll`; or the Governor mints a UUID first (the schema
+  says "random UUID generated at enrolment") and the operator pins it at
+  `installation create`. Because `sync enroll` needs the credential, the
+  Governor-first order needs a way to obtain a UUID before enrolment (for
+  example a `sync new-installation-id` helper that prints a v4 UUID). Decision
+  still open: add that helper or document the control-plane-first order only.
+- **D-8** `sync status` states that delivery happens only while the daemon runs.
