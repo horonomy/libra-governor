@@ -8,6 +8,7 @@
 //! egress guard asserts.
 
 pub mod assets;
+mod assets_table;
 pub mod config;
 mod http;
 pub mod model;

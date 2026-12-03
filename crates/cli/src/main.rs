@@ -132,6 +132,8 @@ mod codex_hooks_file;
 mod codex_verify_trust_cmd;
 mod corporate_budget_cmd;
 mod daemon_cmd;
+mod dashboard_cmd;
+mod dashboard_model;
 mod doctor_cmd;
 mod dogfood_evidence_cmd;
 mod economics_cmd;
@@ -211,6 +213,7 @@ Usage:
   libra-governor shared-budget status [--json]
   libra-governor shared-budget prune --keep-months <n> --time-zone <IANA> [--apply]
   libra-governor shared-budget export --period <YYYY-MM> [--out <file>] [--time-zone <IANA>] [--raw-ids] [--overwrite]
+  libra-governor dashboard [--ipv6] [--idle-minutes <n>]
   libra-governor corporate-budget <register|approve|list|show|enable|disable|test|rotate-installation-id> (see `corporate-budget --help`)
 
 Global options:
@@ -299,6 +302,7 @@ fn main() {
         ["launch", "status"] => std::process::exit(launch_cmd::status()),
         ["metered-pool", ..] => std::process::exit(metered_pool_cmd::run(&args[1..])),
         ["shared-budget", ..] => std::process::exit(shared_budget_cmd::run(&args[1..])),
+        ["dashboard", ..] => std::process::exit(dashboard_cmd::run(&args[1..])),
         ["corporate-budget", ..] => std::process::exit(corporate_budget_cmd::run(&args[1..])),
         ["economics", "explain", sel, value]
             if matches!(

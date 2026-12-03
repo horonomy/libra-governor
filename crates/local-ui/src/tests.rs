@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Semaphore;
 
-use crate::assets::ASSETS;
+use crate::assets::Asset;
 use crate::config::ServerConfig;
 use crate::http::{Shared, CSP};
 use crate::model::{DashboardReadModel, MetricsQuery, ReadError, TaskListQuery};
@@ -19,6 +19,28 @@ use crate::serve::{self, ExitReason};
 use crate::token::RunToken;
 
 const PORT: u16 = 4321;
+
+/// Small fixed table so these wire tests do not depend on the real bundle.
+const ASSETS: &[Asset] = &[
+    Asset {
+        path: "index.html",
+        content_type: "text/html; charset=utf-8",
+        sha256: "",
+        bytes: b"<!doctype html><title>t</title>",
+    },
+    Asset {
+        path: "assets/placeholder.css",
+        content_type: "text/css; charset=utf-8",
+        sha256: "",
+        bytes: b"body{margin:0}",
+    },
+    Asset {
+        path: "assets/placeholder.js",
+        content_type: "text/javascript; charset=utf-8",
+        sha256: "",
+        bytes: b"void 0;",
+    },
+];
 
 #[derive(Default)]
 struct Fake {
@@ -636,23 +658,166 @@ async fn error_bodies_never_echo_request_headers_or_token() {
 // ---- Resource caps -------------------------------------------------------
 
 #[tokio::test]
-async fn oversized_headers_are_refused() {
+async fn oversized_headers_are_refused_with_431() {
     let s = shared();
     let big = format!("X-Pad: {}", "a".repeat(40 * 1024));
-    let reply = wire(&s, &with_host("GET", "/", &[&big])).await;
-    assert!(reply.is_none_or(|r| r.status != 200));
+    let r = wire(&s, &with_host("GET", "/", &[&big]))
+        .await
+        .expect("reply");
+    assert_eq!(r.status, 431);
     let long_line = format!("/{}", "a".repeat(40 * 1024));
-    let reply = wire(&s, &with_host("GET", &long_line, &[])).await;
-    assert!(reply.is_none_or(|r| r.status != 200));
+    let r = wire(&s, &with_host("GET", &long_line, &[]))
+        .await
+        .expect("reply");
+    assert_eq!(r.status, 431);
 }
 
 #[tokio::test]
-async fn too_many_headers_are_refused() {
+async fn too_many_headers_are_refused_with_431() {
     let s = shared_with(Arc::new(Fake::default()), |c| c.max_header_count = 8);
     let extra: Vec<String> = (0..40).map(|i| format!("X-H{i}: v")).collect();
     let refs: Vec<&str> = extra.iter().map(String::as_str).collect();
-    let reply = wire(&s, &with_host("GET", "/", &refs)).await;
-    assert!(reply.is_none_or(|r| r.status != 200));
+    let r = wire(&s, &with_host("GET", "/", &refs))
+        .await
+        .expect("reply");
+    assert_eq!(r.status, 431);
+}
+
+#[tokio::test]
+async fn a_malformed_request_line_is_400() {
+    let s = shared();
+    let r = wire(&s, b"GET /\x01 HTTP/1.1\r\nHost: 127.0.0.1:4321\r\n\r\n")
+        .await
+        .expect("reply");
+    assert_eq!(r.status, 400);
+}
+
+// ---- Rejected bodies close the connection (L2) ----------------------------
+
+fn count_responses(raw: &[u8]) -> usize {
+    String::from_utf8_lossy(raw).matches("HTTP/1.1 ").count()
+}
+
+async fn raw_exchange(shared: &Arc<Shared>, bytes: &[u8]) -> Vec<u8> {
+    let (mut client, server) = tokio::io::duplex(256 * 1024);
+    let task = tokio::spawn(serve::serve_connection(
+        Arc::clone(shared),
+        server,
+        one_slot(),
+    ));
+    let _ = client.write_all(bytes).await;
+    let mut raw = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(5), client.read_to_end(&mut raw)).await;
+    drop(client);
+    let _ = task.await;
+    raw
+}
+
+#[tokio::test]
+async fn bytes_pipelined_after_a_rejected_body_are_not_served() {
+    let s = shared();
+    let tok = s.token().expose().to_string();
+    // First request carries a body (rejected 400); the "body" is itself a
+    // valid authenticated request that must never be parsed as the next one.
+    let smuggled = format!(
+        "GET /api/v1/budget HTTP/1.1\r\nHost: 127.0.0.1:{PORT}\r\nAuthorization: Bearer {tok}\r\n\r\n"
+    );
+    for method in ["GET", "POST"] {
+        let first = format!(
+            "{method} / HTTP/1.1\r\nHost: 127.0.0.1:{PORT}\r\nContent-Length: {}\r\n\r\n{smuggled}",
+            smuggled.len()
+        );
+        let raw = raw_exchange(&s, first.as_bytes()).await;
+        assert_eq!(
+            count_responses(&raw),
+            1,
+            "{method}: only the first request is answered"
+        );
+        let r = parse(&raw).unwrap();
+        assert!(matches!(r.status, 400 | 405), "{method}");
+        assert_eq!(
+            r.header("connection")
+                .map(str::to_ascii_lowercase)
+                .as_deref(),
+            Some("close"),
+            "{method}"
+        );
+        assert!(!String::from_utf8_lossy(&raw).contains("what"));
+    }
+}
+
+// ---- Idle timer (L1) --------------------------------------------------------
+
+#[tokio::test]
+async fn only_authenticated_api_calls_and_the_index_keep_the_process_alive() {
+    let s = shared_with(Arc::new(Fake::default()), |c| {
+        c.idle_timeout = Duration::from_secs(60)
+    });
+    let t0 = s.idle_deadline();
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    // 401, asset, 404 and 405 are not activity.
+    wire(&s, &with_host("GET", "/api/v1/meta", &[]))
+        .await
+        .unwrap();
+    wire(&s, &with_host("GET", "/assets/placeholder.css", &[]))
+        .await
+        .unwrap();
+    wire(&s, &with_host("GET", "/nope", &[])).await.unwrap();
+    wire(&s, &with_host("POST", "/", &[])).await.unwrap();
+    assert_eq!(s.idle_deadline(), t0);
+    get_api(&s, "/api/v1/meta").await;
+    let t1 = s.idle_deadline();
+    assert!(t1 > t0);
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    wire(&s, &with_host("GET", "/", &[])).await.unwrap();
+    assert!(s.idle_deadline() > t1);
+}
+
+// ---- Bounded blocking reads (M1) ---------------------------------------------
+
+#[tokio::test]
+async fn reads_beyond_the_cap_get_503_busy() {
+    let fake = Arc::new(Fake {
+        sleep: Duration::from_millis(300),
+        ..Fake::default()
+    });
+    let s = shared_with(fake, |c| c.max_blocking_reads = 2);
+    let (a, b, c, d) = tokio::join!(
+        get_api(&s, "/api/v1/budget"),
+        get_api(&s, "/api/v1/budget"),
+        get_api(&s, "/api/v1/budget"),
+        get_api(&s, "/api/v1/budget"),
+    );
+    let statuses: Vec<u16> = [a, b, c, d].iter().map(|r| r.status).collect();
+    assert_eq!(
+        statuses.iter().filter(|s| **s == 200).count(),
+        2,
+        "{statuses:?}"
+    );
+    assert_eq!(
+        statuses.iter().filter(|s| **s == 503).count(),
+        2,
+        "{statuses:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_timed_out_read_keeps_its_slot_until_the_thread_returns() {
+    let fake = Arc::new(Fake {
+        sleep: Duration::from_millis(600),
+        ..Fake::default()
+    });
+    let s = shared_with(fake, |c| {
+        c.max_blocking_reads = 1;
+        c.request_timeout = Duration::from_millis(50);
+    });
+    let first = get_api(&s, "/api/v1/budget").await;
+    assert_eq!(first.status, 504);
+    let second = get_api(&s, "/api/v1/budget").await;
+    assert_eq!(second.status, 503);
+    assert_eq!(second.json()["error"], "busy");
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(get_api(&s, "/api/v1/budget").await.status, 504);
 }
 
 #[tokio::test]

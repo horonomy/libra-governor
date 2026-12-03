@@ -120,6 +120,37 @@ impl Server {
     }
 }
 
+/// Run the dashboard to completion on its own small runtime: bind, hand the
+/// launch URL to `on_ready` (print it, never log it), serve until Ctrl-C or
+/// the idle timeout, then stop. Blocking reads that are still pinned on a
+/// slow ledger are abandoned after a short grace so the process can exit
+/// (the caller then ends the process; see `DashboardReadModel`).
+pub fn launch(
+    config: ServerConfig,
+    model: Arc<dyn DashboardReadModel>,
+    assets: &'static [Asset],
+    on_ready: impl FnOnce(&str),
+) -> Result<ExitReason, ServeError> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(ServeError::Bind)?;
+    let outcome = rt.block_on(async {
+        let server = bind(config, model, assets).await?;
+        on_ready(&server.launch_url());
+        Ok(server
+            .run(async {
+                let _ = tokio::signal::ctrl_c().await;
+            })
+            .await)
+    });
+    rt.shutdown_timeout(SHUTDOWN_GRACE);
+    outcome
+}
+
+/// How long runtime teardown waits for pinned blocking threads.
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
+
 pub(crate) async fn serve_connection<I>(shared: Arc<Shared>, io: I, _permit: OwnedSemaphorePermit)
 where
     I: AsyncRead + AsyncWrite + Unpin + Send + 'static,

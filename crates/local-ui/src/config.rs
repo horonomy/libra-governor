@@ -32,6 +32,8 @@ pub struct ServerConfig {
     pub connection_lifetime: Duration,
     /// Cap on one read-model call.
     pub request_timeout: Duration,
+    /// Concurrent blocking read-model calls; more get `503 busy`.
+    pub max_blocking_reads: usize,
 }
 
 impl ServerConfig {
@@ -46,6 +48,7 @@ impl ServerConfig {
             header_read_timeout: Duration::from_secs(5),
             connection_lifetime: Duration::from_secs(5 * 60),
             request_timeout: Duration::from_secs(15),
+            max_blocking_reads: 4,
         }
     }
 
@@ -84,6 +87,9 @@ impl ServerConfig {
             return Err(ConfigError::InvalidLimit(
                 "max_header_bytes must be >= 8192",
             ));
+        }
+        if self.max_blocking_reads == 0 {
+            return Err(ConfigError::InvalidLimit("max_blocking_reads must be >= 1"));
         }
         if self.max_header_count == 0 {
             return Err(ConfigError::InvalidLimit("max_header_count must be >= 1"));

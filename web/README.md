@@ -5,7 +5,16 @@ Public web workspace for Libra v0.0.6 (HORO-2822, epic HORO-2820). Contract: `do
 - `packages/ui` (`@libra/ui`, Apache-2.0): design tokens, Radix-based primitives, `Money`, `BasisBadge`, guarantee and coverage labels, charts, state components.
 - `apps/local-dashboard`: Vite + React + TypeScript SPA. It reads only the local dashboard API and never recomputes economics.
 
-Built bundles are not committed here; integrating them into `crates/local-ui` is a separate lane.
+The built bundle is committed under `crates/local-ui/assets/` and embedded in the binary (ADR-0028 D3); no Node is needed to run the dashboard.
+
+## Embedding the bundle (heavy: pnpm install + vite build)
+
+| Command (repo root) | What it does |
+|---|---|
+| `python3 scripts/local-ui-assets.py generate` | Builds the app, replaces `crates/local-ui/assets/`, rewrites the digest table `crates/local-ui/src/assets_table.rs`, fails over 250 KB gzip |
+| `python3 scripts/local-ui-assets.py check` | Rebuilds into a temporary directory and fails unless the committed files and table match it byte for byte (SHA-256) |
+
+Run both only through the resource-admission queue. Re-run `generate` after any change under `web/` that reaches the bundle (including `pnpm openapi:generate` output), and commit the result with that change.
 
 ## Commands (run in `web/`)
 

@@ -6,6 +6,12 @@
 //! on a blocking thread under a request timeout, so an implementation may
 //! block but must not rely on being cancelled. Implementations must be
 //! read-only: no ledger writes, no daemon spawn.
+//!
+//! At most `ServerConfig::max_blocking_reads` calls run at once; further
+//! requests get `503 busy`. A call that outlives the request timeout is not
+//! cancelled and keeps its slot until it returns, so implementations must
+//! bound their own work (the CLI opens SQLite with a busy timeout). The
+//! process never waits for such a call at exit (see `serve::launch`).
 
 use serde_json::Value;
 

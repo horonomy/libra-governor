@@ -166,7 +166,7 @@ export interface components {
     schemas: {
         Problem: {
             /** @enum {string} */
-            error: "unauthorized" | "forbidden_origin" | "host_not_allowed" | "method_not_allowed" | "not_found" | "bad_request" | "header_too_large" | "timeout" | "internal";
+            error: "unauthorized" | "forbidden_origin" | "host_not_allowed" | "method_not_allowed" | "not_found" | "bad_request" | "header_too_large" | "timeout" | "busy" | "internal";
             message: string;
         };
         /**
@@ -488,6 +488,7 @@ export interface operations {
             403: components["responses"]["Error"];
             405: components["responses"]["Error"];
             421: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     getBudget: {
@@ -512,6 +513,7 @@ export interface operations {
             403: components["responses"]["Error"];
             405: components["responses"]["Error"];
             421: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     listTasks: {
@@ -543,6 +545,7 @@ export interface operations {
             403: components["responses"]["Error"];
             405: components["responses"]["Error"];
             421: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     getTask: {
@@ -570,6 +573,7 @@ export interface operations {
             404: components["responses"]["Error"];
             405: components["responses"]["Error"];
             421: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     getMetrics: {
@@ -598,6 +602,7 @@ export interface operations {
             403: components["responses"]["Error"];
             405: components["responses"]["Error"];
             421: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     getSync: {
@@ -622,6 +627,7 @@ export interface operations {
             403: components["responses"]["Error"];
             405: components["responses"]["Error"];
             421: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
 }

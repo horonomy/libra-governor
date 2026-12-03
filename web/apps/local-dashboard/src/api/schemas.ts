@@ -231,6 +231,7 @@ export const Problem = z.strictObject({
     "bad_request",
     "header_too_large",
     "timeout",
+    "busy",
     "internal",
   ]),
   message: z.string().max(300),

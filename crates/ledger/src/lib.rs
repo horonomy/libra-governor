@@ -23,9 +23,11 @@
 //! `libra-governor-domain`'s crate-level docs for the structural
 //! guarantee this rests on.
 
+mod dashboard;
 mod economic_truth;
 mod enterprise_ops;
 mod execution_owner;
+pub use dashboard::{DashboardReceipt, DashboardTaskFilter, DashboardTaskRow};
 pub use enterprise_ops::{
     backoff_delay, next_attempt_at, AbandonedOps, EnterpriseOp, EnterpriseOpError,
     EnterpriseOpKind, EnterpriseOpState, EnterpriseReserveOutcome, MirrorBacklogItem, NewMirrorOp,
