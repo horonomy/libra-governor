@@ -1,0 +1,806 @@
+{
+ "schema": "libra.evidence.local-dashboard/1",
+ "ticket": "HORO-2822 (epic HORO-2820); no dedicated evidence ticket existed",
+ "label": "SYNTHETIC fixtures on a throwaway state dir; real Governor binary, real loopback server, real Chrome. No mocks.",
+ "binary": {
+  "source_path": "/Users/bryant/.cargo/shared-target/debug/libra-governor (shared target dir; copied before use)",
+  "sha256": "110153eba9b7cd77a313573e01ebdfdaf001cd66a3c8f3deb98a9581f53bb173",
+  "size_bytes": 77110144,
+  "mtime": "2026-12-03 16:48:55 +0800",
+  "version_output": "libra-governor 0.0.5 (does not identify a git SHA)",
+  "bound_git_sha": "NOT bindable to one exact SHA",
+  "provenance": [
+   "Embedded front-end bundle (index.html, index-Bo3pr8J7.css, index-CLomsCxl.js) byte-identical to crates/local-ui/assets at 19874bd and at origin/main 3d5fef7 (checked as byte subsequence of the binary).",
+   "Binary mtime 16:48 precedes merge commit 19874bd (16:59) but follows ca7d26c (16:18); `git diff ca7d26c 19874bd -- crates Cargo.lock Cargo.toml` is empty.",
+   "`git diff 19874bd 3d5fef7 -- crates Cargo.lock Cargo.toml web scripts/dashboard-smoke.sh docs/api` changes only a comment in crates/domain/src/gj3.rs (HORO-2830).",
+   "Conclusion: functionally equivalent to main 3d5fef7 for the dashboard (built from the HORO-2822 dashboard_cmd tree, compiled code unchanged to main except a comment). Uncommitted local edits at build time cannot be ruled out. Debug build."
+  ]
+ },
+ "environment": {
+  "state_dir": "throwaway under /private/tmp (short path: macOS SUN_LEN limit rejects deeper paths); HOME, LIBRA_GOVERNOR_STATE_DIR, LIBRA_GOVERNOR_CLAUDE_DIR all redirected; real ~/.libra and ledger untouched",
+  "browser": "Chrome for Testing (Playwright 1.65.1 chromium-1255, already installed, nothing downloaded)",
+  "axe": "axe-core 4.14.1 via @axe-core/playwright, default ruleset"
+ },
+ "seeding": {
+  "real_path": "daemon run; hook user-prompt-submit / post-tool-use / stop with synthetic Claude Code payloads and synthetic transcript JSONL (assistant usage records); shared-budget init --monthly-usd 200 --time-zone UTC",
+  "not_real_path": [
+   "authoritative outcome attestations (completed/failed/aborted) inserted directly with sqlite into outcome_attestations (source 'synthetic-fixture'), because no CLI route can write an authoritative outcome (D5)",
+   "non-current-schema state: copied ledger with the schema_migrations row for version 25 deleted",
+   "empty-ledger state: a fresh empty state dir",
+   "budget unavailable state: daemon stopped"
+  ]
+ },
+ "fixtures_SYNTHETIC": [
+  {
+   "name": "b1..b6",
+   "description": "SYNTHETIC baseline: 18k/20k/22k/21k/19k/24k fresh tokens, authoritative completed (builds the local P50/P90 history)"
+  },
+  {
+   "name": "ok-in-budget",
+   "description": "SYNTHETIC success within budget: 21k tokens, completed"
+  },
+  {
+   "name": "overrun-succeeded",
+   "description": "SYNTHETIC overrun, succeeded: 95k vs P90 24k (class unclassified)"
+  },
+  {
+   "name": "overrun-failed",
+   "description": "SYNTHETIC overrun, failed: 120k vs P90 95k (class avoidable)"
+  },
+  {
+   "name": "abandoned",
+   "description": "SYNTHETIC abandoned (aborted): 12k"
+  },
+  {
+   "name": "unattested",
+   "description": "SYNTHETIC success with no authoritative attestation: 22k"
+  },
+  {
+   "name": "unknown-usage",
+   "description": "SYNTHETIC closed task whose Stop payload had no transcript_path: usage unknown (not evaluable)"
+  },
+  {
+   "name": "open",
+   "description": "SYNTHETIC open task: prompt only, never stopped"
+  },
+  {
+   "name": "budget-settled / budget-held-open",
+   "description": "SYNTHETIC tasks created after `shared-budget init --monthly-usd 200`: one settled at the flat $10 hold (transcript unverified), one open hold"
+  },
+  {
+   "name": "(first probe task)",
+   "description": "SYNTHETIC probe task created before the other fixtures; cold start, usage unknown"
+  }
+ ],
+ "commands": [
+  "libra-governor daemon run",
+  "libra-governor hook user-prompt-submit|post-tool-use|stop  (JSON on stdin)",
+  "libra-governor shared-budget init --monthly-usd 200 --time-zone UTC",
+  "libra-governor dashboard --idle-minutes 120   (stdout to a 0600 file; launch token never printed or committed)",
+  "node shoot.mjs  (Playwright goto <loopback>/#t=<REDACTED>, then hash navigation; screenshot, axe, text scan)"
+ ],
+ "matrix": {
+  "viewports": [
+   "desktop 1280x800",
+   "phone 390x844"
+  ],
+  "themes": [
+   "light",
+   "dark (prefers-color-scheme, honoured by the app)"
+  ],
+  "full_matrix_screens": [
+   "budget",
+   "tasks",
+   "task-ok-in-budget",
+   "task-overrun-failed-avoidable",
+   "task-unknown-usage",
+   "metrics",
+   "sync"
+  ],
+  "reduced": "open/abandoned task, empty ledger, non-current schema, daemon unreachable: fewer viewport/theme combinations (see captures)",
+  "truncation": "tall pages are cropped at 1000-2000 px to keep PNGs under 300 KB; see truncated_to_cap"
+ },
+ "captures": [
+  {
+   "instance": "main",
+   "screen": "budget",
+   "route": "/budget",
+   "viewport": "1280x800",
+   "scheme": "light",
+   "file": "budget-desktop-light.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": false
+  },
+  {
+   "instance": "main",
+   "screen": "budget",
+   "route": "/budget",
+   "viewport": "1280x800",
+   "scheme": "dark",
+   "file": "budget-desktop-dark.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": false
+  },
+  {
+   "instance": "main",
+   "screen": "budget",
+   "route": "/budget",
+   "viewport": "390x844",
+   "scheme": "light",
+   "file": "budget-phone-light.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": true
+  },
+  {
+   "instance": "main",
+   "screen": "budget",
+   "route": "/budget",
+   "viewport": "390x844",
+   "scheme": "dark",
+   "file": "budget-phone-dark.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": true
+  },
+  {
+   "instance": "main",
+   "screen": "tasks",
+   "route": "/tasks",
+   "viewport": "1280x800",
+   "scheme": "light",
+   "file": "tasks-desktop-light.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": true
+  },
+  {
+   "instance": "main",
+   "screen": "tasks",
+   "route": "/tasks",
+   "viewport": "1280x800",
+   "scheme": "dark",
+   "file": "tasks-desktop-dark.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": true
+  },
+  {
+   "instance": "main",
+   "screen": "tasks",
+   "route": "/tasks",
+   "viewport": "390x844",
+   "scheme": "light",
+   "file": "tasks-phone-light.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": true
+  },
+  {
+   "instance": "main",
+   "screen": "tasks",
+   "route": "/tasks",
+   "viewport": "390x844",
+   "scheme": "dark",
+   "file": "tasks-phone-dark.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": true
+  },
+  {
+   "instance": "main",
+   "screen": "task-ok-in-budget",
+   "route": "/tasks/:task_id",
+   "viewport": "1280x800",
+   "scheme": "light",
+   "file": "task-ok-in-budget-desktop-light.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": false
+  },
+  {
+   "instance": "main",
+   "screen": "task-ok-in-budget",
+   "route": "/tasks/:task_id",
+   "viewport": "1280x800",
+   "scheme": "dark",
+   "file": "task-ok-in-budget-desktop-dark.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": false
+  },
+  {
+   "instance": "main",
+   "screen": "task-ok-in-budget",
+   "route": "/tasks/:task_id",
+   "viewport": "390x844",
+   "scheme": "light",
+   "file": "task-ok-in-budget-phone-light.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": true
+  },
+  {
+   "instance": "main",
+   "screen": "task-ok-in-budget",
+   "route": "/tasks/:task_id",
+   "viewport": "390x844",
+   "scheme": "dark",
+   "file": "task-ok-in-budget-phone-dark.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": true
+  },
+  {
+   "instance": "main",
+   "screen": "task-overrun-failed-avoidable",
+   "route": "/tasks/:task_id",
+   "viewport": "1280x800",
+   "scheme": "light",
+   "file": "task-overrun-failed-avoidable-desktop-light.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": false
+  },
+  {
+   "instance": "main",
+   "screen": "task-overrun-failed-avoidable",
+   "route": "/tasks/:task_id",
+   "viewport": "1280x800",
+   "scheme": "dark",
+   "file": "task-overrun-failed-avoidable-desktop-dark.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": false
+  },
+  {
+   "instance": "main",
+   "screen": "task-overrun-failed-avoidable",
+   "route": "/tasks/:task_id",
+   "viewport": "390x844",
+   "scheme": "light",
+   "file": "task-overrun-failed-avoidable-phone-light.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": true
+  },
+  {
+   "instance": "main",
+   "screen": "task-overrun-failed-avoidable",
+   "route": "/tasks/:task_id",
+   "viewport": "390x844",
+   "scheme": "dark",
+   "file": "task-overrun-failed-avoidable-phone-dark.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": true
+  },
+  {
+   "instance": "main",
+   "screen": "task-unknown-usage",
+   "route": "/tasks/:task_id",
+   "viewport": "1280x800",
+   "scheme": "light",
+   "file": "task-unknown-usage-desktop-light.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": false
+  },
+  {
+   "instance": "main",
+   "screen": "task-unknown-usage",
+   "route": "/tasks/:task_id",
+   "viewport": "1280x800",
+   "scheme": "dark",
+   "file": "task-unknown-usage-desktop-dark.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": false
+  },
+  {
+   "instance": "main",
+   "screen": "task-unknown-usage",
+   "route": "/tasks/:task_id",
+   "viewport": "390x844",
+   "scheme": "light",
+   "file": "task-unknown-usage-phone-light.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": true
+  },
+  {
+   "instance": "main",
+   "screen": "task-unknown-usage",
+   "route": "/tasks/:task_id",
+   "viewport": "390x844",
+   "scheme": "dark",
+   "file": "task-unknown-usage-phone-dark.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": true
+  },
+  {
+   "instance": "main",
+   "screen": "metrics",
+   "route": "/metrics",
+   "viewport": "1280x800",
+   "scheme": "light",
+   "file": "metrics-desktop-light.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": true
+  },
+  {
+   "instance": "main",
+   "screen": "metrics",
+   "route": "/metrics",
+   "viewport": "1280x800",
+   "scheme": "dark",
+   "file": "metrics-desktop-dark.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": true
+  },
+  {
+   "instance": "main",
+   "screen": "metrics",
+   "route": "/metrics",
+   "viewport": "390x844",
+   "scheme": "light",
+   "file": "metrics-phone-light.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": true
+  },
+  {
+   "instance": "main",
+   "screen": "metrics",
+   "route": "/metrics",
+   "viewport": "390x844",
+   "scheme": "dark",
+   "file": "metrics-phone-dark.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": true
+  },
+  {
+   "instance": "main",
+   "screen": "sync",
+   "route": "/sync",
+   "viewport": "1280x800",
+   "scheme": "light",
+   "file": "sync-desktop-light.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": false
+  },
+  {
+   "instance": "main",
+   "screen": "sync",
+   "route": "/sync",
+   "viewport": "1280x800",
+   "scheme": "dark",
+   "file": "sync-desktop-dark.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": false
+  },
+  {
+   "instance": "main",
+   "screen": "sync",
+   "route": "/sync",
+   "viewport": "390x844",
+   "scheme": "light",
+   "file": "sync-phone-light.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": true
+  },
+  {
+   "instance": "main",
+   "screen": "sync",
+   "route": "/sync",
+   "viewport": "390x844",
+   "scheme": "dark",
+   "file": "sync-phone-dark.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": true
+  },
+  {
+   "instance": "empty",
+   "screen": "empty-ledger-tasks",
+   "route": "/tasks",
+   "viewport": "1280x800",
+   "scheme": "light",
+   "file": "empty-ledger-tasks-desktop-light.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": false
+  },
+  {
+   "instance": "empty",
+   "screen": "empty-ledger-tasks",
+   "route": "/tasks",
+   "viewport": "390x844",
+   "scheme": "light",
+   "file": "empty-ledger-tasks-phone-light.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": false
+  },
+  {
+   "instance": "empty",
+   "screen": "empty-ledger-tasks",
+   "route": "/tasks",
+   "viewport": "1280x800",
+   "scheme": "dark",
+   "file": "empty-ledger-tasks-desktop-dark.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": false
+  },
+  {
+   "instance": "empty",
+   "screen": "empty-ledger-budget",
+   "route": "/budget",
+   "viewport": "1280x800",
+   "scheme": "light",
+   "file": null,
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": false
+  },
+  {
+   "instance": "empty",
+   "screen": "empty-ledger-budget",
+   "route": "/budget",
+   "viewport": "390x844",
+   "scheme": "light",
+   "file": null,
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": false
+  },
+  {
+   "instance": "empty",
+   "screen": "empty-ledger-budget",
+   "route": "/budget",
+   "viewport": "1280x800",
+   "scheme": "dark",
+   "file": null,
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": false
+  },
+  {
+   "instance": "schema",
+   "screen": "schema-not-current-tasks",
+   "route": "/tasks",
+   "viewport": "1280x800",
+   "scheme": "light",
+   "file": "schema-not-current-tasks-desktop-light.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": false
+  },
+  {
+   "instance": "schema",
+   "screen": "schema-not-current-tasks",
+   "route": "/tasks",
+   "viewport": "390x844",
+   "scheme": "light",
+   "file": "schema-not-current-tasks-phone-light.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": false
+  },
+  {
+   "instance": "schema",
+   "screen": "schema-not-current-tasks",
+   "route": "/tasks",
+   "viewport": "1280x800",
+   "scheme": "dark",
+   "file": "schema-not-current-tasks-desktop-dark.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": false
+  },
+  {
+   "instance": "schema",
+   "screen": "schema-not-current-metrics",
+   "route": "/metrics",
+   "viewport": "1280x800",
+   "scheme": "light",
+   "file": null,
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": false
+  },
+  {
+   "instance": "schema",
+   "screen": "schema-not-current-metrics",
+   "route": "/metrics",
+   "viewport": "390x844",
+   "scheme": "light",
+   "file": null,
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": false
+  },
+  {
+   "instance": "schema",
+   "screen": "schema-not-current-metrics",
+   "route": "/metrics",
+   "viewport": "1280x800",
+   "scheme": "dark",
+   "file": null,
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": false
+  },
+  {
+   "instance": "main",
+   "screen": "task-open",
+   "route": "/tasks/:task_id",
+   "viewport": "1280x800",
+   "scheme": "light",
+   "file": "task-open-desktop-light.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": false
+  },
+  {
+   "instance": "main",
+   "screen": "task-abandoned",
+   "route": "/tasks/:task_id",
+   "viewport": "1280x800",
+   "scheme": "light",
+   "file": "task-abandoned-desktop-light.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": false
+  },
+  {
+   "instance": "main",
+   "screen": "budget-daemon-unreachable",
+   "route": "/budget",
+   "viewport": "1280x800",
+   "scheme": "light",
+   "file": "budget-daemon-unreachable-desktop-light.png",
+   "token_in_url": "token_stripped",
+   "truncated_to_cap": false
+  }
+ ],
+ "axe": {
+  "pages_scanned": 43,
+  "serious_or_critical_total": 0,
+  "any_violation_total": 0,
+  "per_page": [
+   {
+    "tag": "main/budget/desktop/light",
+    "violations": []
+   },
+   {
+    "tag": "main/budget/desktop/dark",
+    "violations": []
+   },
+   {
+    "tag": "main/budget/phone/light",
+    "violations": []
+   },
+   {
+    "tag": "main/budget/phone/dark",
+    "violations": []
+   },
+   {
+    "tag": "main/tasks/desktop/light",
+    "violations": []
+   },
+   {
+    "tag": "main/tasks/desktop/dark",
+    "violations": []
+   },
+   {
+    "tag": "main/tasks/phone/light",
+    "violations": []
+   },
+   {
+    "tag": "main/tasks/phone/dark",
+    "violations": []
+   },
+   {
+    "tag": "main/task-ok-in-budget/desktop/light",
+    "violations": []
+   },
+   {
+    "tag": "main/task-ok-in-budget/desktop/dark",
+    "violations": []
+   },
+   {
+    "tag": "main/task-ok-in-budget/phone/light",
+    "violations": []
+   },
+   {
+    "tag": "main/task-ok-in-budget/phone/dark",
+    "violations": []
+   },
+   {
+    "tag": "main/task-overrun-failed-avoidable/desktop/light",
+    "violations": []
+   },
+   {
+    "tag": "main/task-overrun-failed-avoidable/desktop/dark",
+    "violations": []
+   },
+   {
+    "tag": "main/task-overrun-failed-avoidable/phone/light",
+    "violations": []
+   },
+   {
+    "tag": "main/task-overrun-failed-avoidable/phone/dark",
+    "violations": []
+   },
+   {
+    "tag": "main/task-unknown-usage/desktop/light",
+    "violations": []
+   },
+   {
+    "tag": "main/task-unknown-usage/desktop/dark",
+    "violations": []
+   },
+   {
+    "tag": "main/task-unknown-usage/phone/light",
+    "violations": []
+   },
+   {
+    "tag": "main/task-unknown-usage/phone/dark",
+    "violations": []
+   },
+   {
+    "tag": "main/metrics/desktop/light",
+    "violations": []
+   },
+   {
+    "tag": "main/metrics/desktop/dark",
+    "violations": []
+   },
+   {
+    "tag": "main/metrics/phone/light",
+    "violations": []
+   },
+   {
+    "tag": "main/metrics/phone/dark",
+    "violations": []
+   },
+   {
+    "tag": "main/sync/desktop/light",
+    "violations": []
+   },
+   {
+    "tag": "main/sync/desktop/dark",
+    "violations": []
+   },
+   {
+    "tag": "main/sync/phone/light",
+    "violations": []
+   },
+   {
+    "tag": "main/sync/phone/dark",
+    "violations": []
+   },
+   {
+    "tag": "empty/empty-ledger-tasks/desktop/light",
+    "violations": []
+   },
+   {
+    "tag": "empty/empty-ledger-tasks/phone/light",
+    "violations": []
+   },
+   {
+    "tag": "empty/empty-ledger-tasks/desktop/dark",
+    "violations": []
+   },
+   {
+    "tag": "empty/empty-ledger-budget/desktop/light",
+    "violations": []
+   },
+   {
+    "tag": "empty/empty-ledger-budget/phone/light",
+    "violations": []
+   },
+   {
+    "tag": "empty/empty-ledger-budget/desktop/dark",
+    "violations": []
+   },
+   {
+    "tag": "schema/schema-not-current-tasks/desktop/light",
+    "violations": []
+   },
+   {
+    "tag": "schema/schema-not-current-tasks/phone/light",
+    "violations": []
+   },
+   {
+    "tag": "schema/schema-not-current-tasks/desktop/dark",
+    "violations": []
+   },
+   {
+    "tag": "schema/schema-not-current-metrics/desktop/light",
+    "violations": []
+   },
+   {
+    "tag": "schema/schema-not-current-metrics/phone/light",
+    "violations": []
+   },
+   {
+    "tag": "schema/schema-not-current-metrics/desktop/dark",
+    "violations": []
+   },
+   {
+    "tag": "main/task-open/desktop/light",
+    "violations": []
+   },
+   {
+    "tag": "main/task-abandoned/desktop/light",
+    "violations": []
+   },
+   {
+    "tag": "main/budget-daemon-unreachable/desktop/light",
+    "violations": []
+   }
+  ]
+ },
+ "honesty_checklist": [
+  {
+   "rule": "unknown is never 0",
+   "result": "PASS",
+   "evidence": "Tasks with null settled/held (open, unknown-usage) render 'unknown' with an 'unknown' basis badge; no '0 tokens' or 'Settled 0' string on any captured page; GJ3 for an open task reads 'unknown, not zero'."
+  },
+  {
+   "rule": "amount basis labels",
+   "result": "PASS",
+   "evidence": "Budget: cap/settled/available carry 'list-price equivalent'; held carries 'held, not spent' (UI wording for reservation_hold); tasks carry 'estimate P90', 'tokens', 'unknown'. Note: UI never prints the literal words 'reservation hold'."
+  },
+  {
+   "rule": "no hard-cap claim",
+   "result": "PASS",
+   "evidence": "'hard cap' appears only inside the server pass-through coverage text as a negation ('there is no gateway hard cap ... is not built'); guarantee shown as 'Admission-bounded (cooperative)'. Spend outside Libra is stated as not limited."
+  },
+  {
+   "rule": "whole word 'bill' absent",
+   "result": "FAIL (literal)",
+   "evidence": "One occurrence per Budget page: 'never a provider bill or quota' inside a data-passthrough node (daemon text, crates/cli/src/shared_budget_view.rs:13,52). It is a negation and the repo's own e2e honesty spec exempts pass-through nodes, but the literal rule is not met in the rendered DOM. Filed as defect D3 for an owner decision."
+  },
+  {
+   "rule": "ratios show numerator/denominator",
+   "result": "PASS",
+   "evidence": "Metrics: 'On budget 6 of 11 met - Denominator = met (6) + not met (5)', 'On time 12 of 13 met', overruns '1 of 5', '4 of 5', '0 of 5'."
+  },
+  {
+   "rule": "not_evaluable shown as excluded",
+   "result": "PASS",
+   "evidence": "'3 tasks excluded as not evaluable'; overrun 'Not evaluable 3 - Reported separately and not part of the total above'."
+  }
+ ],
+ "network": {
+  "requests": 207,
+  "hosts": {
+   "127.0.0.1": 207
+  },
+  "non_loopback_requests": 0,
+  "non_200_responses": 0,
+  "note": "only path and status recorded; URL fragments are never sent and the token is not logged"
+ },
+ "console": {
+  "messages": {
+   " Note that 'script-src' was not explicitly set, so 'default-src' is used as a fallback.": 43
+  },
+  "page_errors": 0
+ },
+ "defects": [
+  {
+   "id": "D1",
+   "severity": "low",
+   "finding": "Sync page tells the user to run `libra-governor sync preview --json`, which is not a subcommand of this binary (prints 'unknown or missing subcommand'). Likely a forward reference to HORO-2902 (unmerged).",
+   "where": "web/apps/local-dashboard/src/features/sync/SyncScreen.tsx:97"
+  },
+  {
+   "id": "D2",
+   "severity": "info",
+   "finding": "Task drill-down has no admission, replan or receipt detail; the page says so explicitly ('not part of the libra.local-dashboard.v1 task view'). A replanning screen therefore cannot be evidenced from this build.",
+   "where": "web/apps/local-dashboard/src/features/tasks/TaskDetailScreen.tsx:84"
+  },
+  {
+   "id": "D3",
+   "severity": "low",
+   "finding": "Literal 'bill' appears once on Budget (negated, pass-through). See honesty table.",
+   "where": "crates/cli/src/shared_budget_view.rs:13,52"
+  },
+  {
+   "id": "D4",
+   "severity": "medium",
+   "finding": "'Rational' overrun is unreachable on any real ledger: loop_detected is hard-coded false, post_hoc_regret and unauthorized_boundary_crossing are None, so a successful overrun is always 'unclassified'. Metrics showed Rational 0 of 5 with 4 unclassified. Documented gap, but it means the class is never evidenced end to end.",
+   "where": "crates/cli/src/dashboard_model.rs:335-346 (loop_detected at :343); crates/domain/src/gj3.rs:87-106"
+  },
+  {
+   "id": "D5",
+   "severity": "medium",
+   "finding": "Succeeded/failed/abandoned need an authoritative attestation, but the only CLI route (`outcome record`) is hard-wired non-authoritative, so with real CLI/daemon commands every task renders 'Outcome not attested'. This evidence run therefore inserted authoritative rows directly into outcome_attestations (see fixture honesty note).",
+   "where": "crates/cli/src/outcome_cmd.rs:70; crates/cli/src/dashboard_model.rs:224-231"
+  },
+  {
+   "id": "D6",
+   "severity": "low",
+   "finding": "Chrome logs one console error per page load: \"Note that 'script-src' was not explicitly set, so 'default-src' is used as a fallback.\" Cosmetic; CSP has no explicit script-src.",
+   "where": "crates/local-ui/src/http.rs:31"
+  },
+  {
+   "id": "D7",
+   "severity": "info",
+   "finding": "Per-task held amount and per-task guarantee are always 'unknown' (documented gaps). Admission P90 is derived from all history including overruns, so one overrun inflates the next task's P90 (95,000 then 120,000 in this run); this is estimator behaviour, shown faithfully.",
+   "where": "crates/cli/src/dashboard_model.rs:323; :333"
+  }
+ ],
+ "hosted_ci": "NOT_RUN (hosted CI unavailable, billing)"
+}
