@@ -1109,25 +1109,37 @@ fn negative_control_flags_hyper_client_source_in_local_ui() {
 }
 
 #[test]
-fn negative_control_flags_the_local_ui_entry_point_everywhere_until_allowlisted() {
+fn negative_control_flags_the_local_ui_entry_point_everywhere_but_the_dashboard_cmd() {
     let uses = "pub fn f() { let _ = libra_governor_local_ui::serve::bind; }\n";
     let (dir, members) = workspace(&[
         ("cli", "", &[("src/dashboard_cmd.rs", uses)]),
         ("evil", "", &[("src/extra.rs", uses)]),
     ]);
     let v = scan_workspace(dir.path(), &members, None);
-    for f in ["crates/evil/src/extra.rs"] {
-        assert!(
-            v.iter().any(|x| matches!(
-                x,
-                Violation::EntryPoint { file, entry }
-                    if file.ends_with(f) && entry == "libra_governor_local_ui::serve"
-            )),
-            "{f}: {v:?}"
-        );
-    }
-    // The real allowlist has no row yet (lane A3 adds the dashboard_cmd.rs row).
-    assert!(!ENTRY_POINT_ALLOWLIST
+    let is_entry = |x: &Violation, file_suffix: &str| {
+        matches!(
+            x,
+            Violation::EntryPoint { file, entry }
+                if file.ends_with(file_suffix) && entry == "libra_governor_local_ui::serve"
+        )
+    };
+    assert!(
+        v.iter().any(|x| is_entry(x, "crates/evil/src/extra.rs")),
+        "{v:?}"
+    );
+    assert!(
+        !v.iter().any(|x| is_entry(x, "src/dashboard_cmd.rs")),
+        "the dashboard subcommand is the one allowlisted file: {v:?}"
+    );
+    let rows: Vec<_> = ENTRY_POINT_ALLOWLIST
         .iter()
-        .any(|(_, e)| *e == "libra_governor_local_ui::serve"));
+        .filter(|(_, e)| *e == "libra_governor_local_ui::serve")
+        .collect();
+    assert_eq!(
+        rows,
+        vec![&(
+            "crates/cli/src/dashboard_cmd.rs",
+            "libra_governor_local_ui::serve"
+        )]
+    );
 }
