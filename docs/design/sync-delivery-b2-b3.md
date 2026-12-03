@@ -1,0 +1,212 @@
+# Metadata sync delivery and operator surface: B2/B3 design note (HORO-2902)
+
+Status: design note, **no code**. It narrows [ADR-0028](../adr/0028-local-dashboard-and-metadata-sync.md)
+D4/D6/D9 for the delivery (B2) and CLI (B3) slices and lists the decisions the ADR
+leaves open. Where this note and the ADR differ, the ADR stands until an owner
+amends it; each difference is flagged under "Open decisions". B1 (outbox, state
+machine, record type) is in `crates/ledger/src/sync_outbox.rs` and
+`crates/domain/src/sync_record.rs`.
+
+## 1. Where delivery runs
+
+`crates/daemon/src/sync_tick.rs`, a bounded background task of the daemon
+process, off the socket accept loop and off the admission path. It calls
+`crates/sync-client` **in process**. The tick opens its own `LedgerStore`
+connection (one per thread, per the ledger's concurrency model), so a slow or
+failing delivery cannot hold the admission connection.
+
+Conflict flagged (decision D-1): ADR-0028 D6 and `docs/egress-inventory.md` row
+18 say the tick exchanges `SyncLease`/`SyncAck` with the client **over the
+daemon's Unix socket**, with a `PROTOCOL_VERSION` bump. D4 says the only entry
+point is `sync_tick.rs`. Both hold only if the client is a library called by the
+tick; a socket hop between two components of the same process adds a protocol
+surface, a version bump and a failure mode, and buys nothing. Recommendation:
+in-process, no `SyncLease`/`SyncAck`, no `PROTOCOL_VERSION` bump; amend D6 and
+row 18 when B2 lands. If the owner wants the socket protocol, B2 grows by a
+protocol message pair and a bump.
+
+Bounds: one batch in flight; one tick at a time; connect timeout, request
+timeout and response-size cap (constants below); never holds a ledger write
+transaction across network I/O. If the daemon is not running nothing is sent
+(outage = local Governor fully authoritative).
+
+## 2. Crate boundary and egress changes
+
+- New crate `crates/sync-client`: the only new network code. Reuses the
+  gateway's reviewed stack (`hyper`, `hyper-util` client, `hyper-rustls` with
+  `webpki-roots`, `ring`, `tokio`); no new client or TLS family. Proxying is
+  disabled in construction.
+- Guard (`crates/cli/tests/egress_static_guard.rs`), per D4.6: `sync-client` is
+  added to `DEP_ALLOWLIST` (same feature set as `gateway`) **and**
+  `SOURCE_ALLOWLIST`; the client entry point is added to `ENTRY_POINTS` and
+  allowlisted only in `crates/daemon/src/sync_tick.rs`; `daemon` may depend on
+  `sync-client` (extend `GATEWAY_EXTENSION_DEPENDENTS`-style rule so only
+  `daemon` and `cli` link it). `local-ui` stays out of `SOURCE_ALLOWLIST` and
+  gains no client; its existing assertion on `hyper` features is unchanged.
+- `docs/egress-inventory.md`: row 18 changes from "Planned, not implemented" to
+  implemented, with the in-process wording of D-1, the pinned-host and
+  deny-list rules of section 4 and the pinning tests as the evidence column;
+  "Still planned (sync lane)" under "Guard changes" is replaced by the delivered
+  list; the bottom line becomes "two opt-in network clients" (D7). The same
+  change updates README ("no telemetry, update check, or upload" at ~597-614 and
+  ~745; "No cross-machine sync or telemetry"), ADR-0026 (~911), and `doctor`'s
+  telemetry finding, as D7 requires.
+
+## 3. Batching, lease and outbox columns
+
+B1's `sync_outbox` (`batch_id`, `batch_records_digest`, `attempts`) and
+`sync_state` (`consecutive_failures`, `next_retry_at`, `last_ack_at`,
+`batch_conflict_count`, `record_conflict_count`, `duplicate_acked_count`) carry
+all delivery state; B2 needs no schema bump.
+
+1. **Select**: in state `active`, no `next_retry_at` in the future. If rows with
+   a `batch_id` exist (an unacknowledged lease) resume that batch **unchanged**;
+   otherwise take the oldest <= 100 rows with `batch_id IS NULL`, ordered by
+   `seq`. Never an empty batch.
+2. **Persist before send**: in one transaction assign a new UUID `batch_id` to
+   the selected rows and store `batch_records_digest` (SHA-256 of the canonical
+   JSON array of the stored payloads, the control plane's replay digest). The
+   `records` bytes are the stored `payload` strings, joined, so a retry is
+   byte-identical. `sent_at` and `sync_gap` are rebuilt per attempt (the replay
+   digest covers `records` only).
+3. **Digest guard**: a row whose `field_set_digest` differs from the approved
+   one is never sent (B1 already dead-letters such rows at re-approval).
+4. **Ack**: delete acknowledged rows, advance `last_ack_at`, reset
+   `consecutive_failures`/`next_retry_at`, and subtract the sent `sync_gap.count`
+   from `gap_count` (losses during flight stay counted); `gap_since` is cleared
+   only when the count reaches zero (D-6).
+5. **Row cap**: rows with a `batch_id` are leased and are not dropped by the
+   cap (B1 behaviour); a stuck lease can hold the outbox above the cap, so the
+   tick surfaces the over-cap count in `sync status`.
+6. Body size: a batch is also capped by bytes (constant below) by sending fewer
+   records; the control plane answers `422` for an oversize body.
+
+## 4. Transport and destination rules (D6, restated as test targets)
+
+- HTTPS only; plaintext only to loopback and only behind an explicit test-only
+  flag that is not reachable from the CLI. Host pinned at enrolment; any `3xx`
+  is a failed delivery (`redirect_refused`); `HTTP_PROXY`, `HTTPS_PROXY`,
+  `ALL_PROXY`, `NO_PROXY` (either case) ignored.
+- **Resolved-address deny-list at every connect**: resolve, check every
+  address, then connect to the **checked socket address itself** (a custom
+  connector; TLS still verifies the pinned hostname). Refused (reason
+  `destination_refused`): loopback (unless the test flag), unspecified,
+  link-local (`169.254.0.0/16`, `fe80::/10`, including `169.254.169.254`),
+  private (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7`), CGNAT
+  (`100.64/10`), multicast, broadcast, reserved, documentation
+  (`2001:db8::/32`), NAT64 (`64:ff9b::/96`), 6to4 (`2002::/16`), Teredo
+  (`2001::/32`), and IPv4-mapped/compatible forms; any IPv4 embedded in an IPv6
+  address is extracted and re-checked. `--allow-private-network` (recorded in
+  the approval, shown by `sync status`) lifts only the private and CGNAT ranges,
+  never link-local or metadata.
+- Pinning tests (named in the egress inventory) cover each range, the embedded
+  IPv4 forms, redirect refusal, proxy-env independence, and the
+  resolve-then-connect pin against a DNS answer that changes.
+
+## 5. Delivery constants (my proposals; the ADR gives only the 15-minute ceiling)
+
+| Constant | Value | Note |
+|---|---|---|
+| Batch size | 1..=100 records | ADR, schema and control plane |
+| Backoff base / factor / cap | 5 s / 2 / 15 min | same as the enterprise ops journal (`BACKOFF_BASE_SECS`, `BACKOFF_CAP_SECS`) |
+| Jitter | uniform in [0.5, 1.0] of the computed delay | ADR says "with jitter" |
+| `Retry-After` | honoured, clamped to the 15 min ceiling | ADR |
+| Tick period when idle | 30 s | no work, no network |
+| Connect / total request timeout | 10 s / 30 s | proposal |
+| Response size cap | 1 MiB | the response is at most ~100 small results |
+| Request body cap | 1 MiB (**D-5**: confirm `INGEST_MAX_BODY_BYTES`) | control-plane default not checked |
+| 409 re-batch before pause | 3 consecutive | ADR |
+
+## 6. Response handling (ADR D9, with control-plane wording)
+
+Endpoint `POST /v1/ingest/batches` (control-plane `docs/api/ingest.md`);
+`Authorization: Bearer <credential>`; body is the canonical-JSON batch.
+
+| Response | Action |
+|---|---|
+| 200, record `accepted` | delete row |
+| 200, record `duplicate` | delete row; `duplicate_acked_count` + 1 |
+| 200, record `rejected` (any reason) | dead-letter with the server reason code only; add to next `sync_gap` delta; never retried |
+| 200, record `conflict` (`record_conflict`) | dead-letter `record_conflict`; `record_conflict_count` + 1; integrity warning in `sync status` |
+| 200 with a result count or `index` mismatch | treat as `unexpected_response`: pause (a client or server bug) |
+| 409 `batch_conflict` | keep rows; clear their `batch_id`; the next attempt re-batches under a **fresh** `batch_id`; `batch_conflict_count` + 1; after 3 consecutive 409s pause `batch_conflict` |
+| 422 `schema_version_unsupported` / `field_set_digest_rejected` | keep rows; pause with that reason |
+| 422 any other code (`envelope_invalid`, `records_count_invalid`, `sync_gap_invalid`, `synthetic_*`, body too large) | keep rows; pause `unexpected_response` with the server code as detail |
+| 401 | pause `credential_rejected` |
+| 403 | pause `installation_mismatch` |
+| 429, 5xx, timeout | keep rows; backoff with jitter; `consecutive_failures` + 1; see D-4 for 500 |
+| DNS/TLS/connection failure, offline | same backoff; reason `network_unreachable` |
+| `3xx`; resolved address refused | pause `redirect_refused` / `destination_refused` |
+| any other 4xx | pause `unexpected_response` |
+
+"Pause" is `sync_pause_delivery(reason)` (state `paused_delivery`); only
+`sync resume` (after the operator fixed the cause) returns to `active`. Paused
+or not, a task closed meanwhile is counted in `sync_gap`. No response, error or
+outage ever blocks, delays or changes admission.
+
+## 7. B3: CLI and dashboard wiring
+
+CLI argv (ADR D6 names, **not** the brief's `enable`/`flush`):
+
+```
+libra-governor sync enroll --endpoint <https-url> --installation-id <uuid>
+                           --credential-stdin [--ca-file <path>] [--allow-private-network]
+libra-governor sync approve --expect <field_set_digest>
+libra-governor sync status [--json]
+libra-governor sync preview --json
+libra-governor sync pause | resume | disable
+```
+
+- `enroll` reads the credential from stdin only, writes it to a `0600` file in
+  the `0700` state directory (path: `<state_dir>/sync/credential`, **D-7**),
+  generates a **fresh** 32-byte salt from the OS RNG on every enrol (B1 refuses
+  re-enrol until `disable`, which clears the salt), and never prints or logs the
+  credential. `--installation-id` is required to be a UUID the operator was
+  given by the endpoint (the schema calls it a random enrolment-time UUID).
+- `approve --expect <digest>` prints nothing secret; it compares to this
+  build's `field_set_digest()`; it supplies the approval inputs (D-2).
+- `status` shows: state, pause reason, endpoint host only, approved vs build
+  digest, `outbox_pending`, `dead_lettered` by reason, `sync_gap` count and
+  since (rendered as unknown coverage, never zero), `last_ack_at`,
+  `next_retry_at`, `consecutive_failures`, `batch_conflict`, `record_conflict`,
+  `allow_private_network`. Never the credential, salt, or full endpoint path.
+- `preview --json` prints exactly the next batch from the same serializer the
+  tick uses (`sync_outbox_payloads` + envelope), with `sent_at` and a
+  placeholder `batch_id` clearly marked as not persisted.
+- Dashboard `sync_status` (currently a hardcoded stub in
+  `crates/cli/src/dashboard_model.rs`) reads `LedgerStore::sync_state()` and the
+  counts through the read-only handle; the fields map one-to-one onto the
+  existing stub keys. The read-only open already refuses a non-latest schema.
+  It shows the endpoint host only.
+
+## Open decisions (need an owner or the coordinator; nothing here is invented)
+
+- **D-1** In-process client versus `SyncLease`/`SyncAck` over the socket
+  (section 1). Recommendation: in-process, amend D6 and row 18.
+- **D-2** `sync approve` needs the salt to compute the opaque pool id and the
+  policy fingerprint, but B1 deliberately never exposes the salt, and
+  `SyncApproval` takes the finished HMAC values. Recommendation: change
+  `SyncApproval` to carry the local pool identifier and the canonical policy
+  bytes, and compute both HMACs inside the ledger (small B1 follow-up with tests,
+  before B3). Also needed: the stable local identifier string for
+  "installation-level pool" (proposal: the monthly shared-budget pool id of
+  ADR-0026) and what "canonical policy bytes" are (proposal: canonical JSON of
+  the approved shared-budget policy file).
+- **D-3** `synthetic`. The control plane rejects a synthetic record in a real
+  tenant and the envelope README says a Governor "in test mode" must send
+  `synthetic: true`, while the record schema says a producer never emits it and
+  `SyncTaskRecordV1` has no such field. Recommendation: no test mode in
+  v0.0.6, the client never sends `synthetic`; the hybrid e2e (lane F) uses a
+  real test tenant. If a test mode is wanted it needs a schema/type decision.
+- **D-4** Control-plane `500 ingest_failed` is documented non-retryable and
+  `503 ingest_busy` retryable; ADR D9 says only "`5xx` backoff". Recommendation:
+  back off on both, never auto-pause, surface the detail code in `sync status`.
+- **D-5** Request-body byte cap (`INGEST_MAX_BODY_BYTES` default) and the
+  delivery timeouts above.
+- **D-6** `gap_since` after a partial ack: proposal keeps the earlier time
+  (conservative); the schema says "earliest loss counted here".
+- **D-7** Credential file location and the exact enrolment-ID flow (who mints
+  the installation UUID: the endpoint or the client).
+- **D-8** Daemon liveness: delivery only happens while the daemon runs. If the
+  daemon is short-lived on a given install, queued rows wait. `sync status`
+  should say so rather than imply continuous delivery.
