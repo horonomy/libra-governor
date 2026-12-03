@@ -105,10 +105,14 @@ pub struct SyncStateRow {
 /// What the operator approves together with the digest.
 #[derive(Debug, Clone)]
 pub struct SyncApproval {
-    /// Opaque id of the installation's pool (`opaque_id(salt, local pool id)`).
-    pub pool_opaque_id: String,
-    /// `policy_fingerprint(salt, canonical policy bytes)`.
-    pub policy_fingerprint: String,
+    /// The installation-level pool's STABLE local id (not a month-window id:
+    /// the local budget's `metered:local-budget/monthly-YYYY-MM` pool id is
+    /// month-scoped, so pass `metered:local-budget/monthly`). The ledger
+    /// derives the opaque `pool_id` from it with the installation salt.
+    pub local_pool_id: String,
+    /// Canonical JSON bytes of the approved policy file. The ledger derives
+    /// `policy_fingerprint` (HMAC-SHA256 with the installation salt) from it.
+    pub canonical_policy: Vec<u8>,
     /// Operator-set display alias; never defaulted from the OS user, host or git.
     pub member_alias: Option<String>,
     pub pricing_version: String,
@@ -285,11 +289,11 @@ impl LedgerStore {
         if expect_digest != current {
             return Err(state_err("approved digest does not match this build"));
         }
-        let is_hex = |s: &str, n: usize| {
-            s.len() == n && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-        };
-        if !is_hex(&approval.pool_opaque_id, 32) || !is_hex(&approval.policy_fingerprint, 64) {
-            return Err(state_err("pool id and policy fingerprint are required"));
+        if approval.local_pool_id.trim().is_empty() || approval.local_pool_id.len() > 256 {
+            return Err(state_err("a stable local pool id is required"));
+        }
+        if approval.canonical_policy.is_empty() {
+            return Err(state_err("canonical policy bytes are required"));
         }
         let alias_ok = approval.member_alias.as_deref().is_none_or(|a| {
             (1..=64).contains(&a.len())
@@ -312,6 +316,15 @@ impl LedgerStore {
         ) {
             return Err(state_err("approval needs an enrolled, unapproved sync"));
         }
+        // The salt never leaves the ledger: both HMACs are computed here.
+        let salt: Vec<u8> = tx
+            .query_row("SELECT salt FROM sync_state WHERE singleton = 1", [], |r| {
+                r.get::<_, Option<Vec<u8>>>(0)
+            })?
+            .ok_or_else(|| state_err("enrolment has no salt"))?;
+        let pool_opaque_id = sync_record::opaque_id(&salt, &approval.local_pool_id);
+        let policy_fingerprint =
+            sync_record::policy_fingerprint(&salt, &approval.canonical_policy);
         let stale = tx.execute(
             "INSERT INTO sync_dead_letter (record_id, local_task_id, revision, reason, dead_at, payload)
              SELECT record_id, local_task_id, revision, 'schema_changed', ?1, payload
@@ -329,8 +342,8 @@ impl LedgerStore {
              WHERE singleton = 1",
             params![
                 current,
-                approval.pool_opaque_id,
-                approval.policy_fingerprint,
+                pool_opaque_id,
+                policy_fingerprint,
                 approval.member_alias,
                 approval.pricing_version
             ],
@@ -631,8 +644,8 @@ mod tests {
 
     fn approval() -> SyncApproval {
         SyncApproval {
-            pool_opaque_id: "38f3cdf7a1193fb5250677d8e9702413".into(),
-            policy_fingerprint: sync_record::policy_fingerprint(&SALT, b"policy"),
+            local_pool_id: "metered:local-budget/monthly".into(),
+            canonical_policy: b"{\"cap\":1}".to_vec(),
             member_alias: None,
             pricing_version: "pricing-test".into(),
         }
@@ -814,7 +827,7 @@ mod tests {
             SyncLifecycle::EnrolledUnapproved
         );
         let mut bad = approval();
-        bad.pool_opaque_id = "pool-1".into();
+        bad.local_pool_id = " ".into();
         assert!(s
             .sync_approve(&sync_record::field_set_digest(), &bad)
             .is_err());
@@ -903,9 +916,9 @@ mod tests {
             ("65-char alias", Box::new(|a| a.member_alias = Some("a".repeat(65)))),
             ("empty pricing", Box::new(|a| a.pricing_version = String::new())),
             ("65-char pricing", Box::new(|a| a.pricing_version = "p".repeat(65))),
-            ("short pool", Box::new(|a| a.pool_opaque_id = "abc".into())),
-            ("upper-case pool", Box::new(|a| a.pool_opaque_id = "A".repeat(32))),
-            ("short fingerprint", Box::new(|a| a.policy_fingerprint = "ab".into())),
+            ("blank pool id", Box::new(|a| a.local_pool_id = "  ".into())),
+            ("oversize pool id", Box::new(|a| a.local_pool_id = "p".repeat(257))),
+            ("empty policy", Box::new(|a| a.canonical_policy = Vec::new())),
         ];
         for (name, mutate) in cases {
             let mut s = enrolled_store();
@@ -1040,5 +1053,36 @@ mod tests {
         let st = s.sync_state().unwrap();
         assert_eq!(st.gap_count, 2);
         assert_eq!(st.gap_since, first);
+    }
+
+    #[test]
+    fn approval_derives_the_opaque_pool_id_and_fingerprint_with_the_enrolment_salt() {
+        let mut s = active_store();
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        let rec = queued(&s).remove(0);
+        assert_eq!(
+            rec["pool_id"],
+            sync_record::opaque_id(&SALT, "metered:local-budget/monthly")
+        );
+        assert_eq!(
+            rec["policy_fingerprint"],
+            sync_record::policy_fingerprint(&SALT, b"{\"cap\":1}")
+        );
+        // A different salt gives different identifiers for the same inputs.
+        let mut other = LedgerStore::open_in_memory().unwrap();
+        other
+            .sync_enroll(Uuid::new_v4(), [8; 32], "https://sync.example.test", false)
+            .unwrap();
+        other
+            .sync_approve(&sync_record::field_set_digest(), &approval())
+            .unwrap();
+        let (id2, plan2, c2) = seed_task(&mut other);
+        other
+            .insert_receipt(&receipt(&id2, &plan2, &c2, 10))
+            .unwrap();
+        let rec2 = queued(&other).remove(0);
+        assert_ne!(rec["pool_id"], rec2["pool_id"]);
+        assert_ne!(rec["policy_fingerprint"], rec2["policy_fingerprint"]);
     }
 }
