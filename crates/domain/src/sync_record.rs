@@ -363,8 +363,13 @@ fn hmac_bytes(salt: &[u8], data: &[u8]) -> [u8; 32] {
     mac.finalize().into_bytes().into()
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+pub fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        let _ = write!(out, "{b:02x}");
+    }
+    out
 }
 
 /// `opaque_id`: first 16 bytes of HMAC-SHA256(salt, local id), hex. Stable
@@ -418,9 +423,14 @@ pub fn field_set_digest_of(schema: &Value) -> String {
 
 /// The digest of the embedded schema: what the operator approves.
 pub fn field_set_digest() -> String {
-    let schema: Value =
-        serde_json::from_str(TASK_RECORD_SCHEMA_JSON).expect("embedded schema is valid JSON");
-    field_set_digest_of(&schema)
+    static DIGEST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    DIGEST
+        .get_or_init(|| {
+            let schema: Value = serde_json::from_str(TASK_RECORD_SCHEMA_JSON)
+                .expect("embedded schema is valid JSON");
+            field_set_digest_of(&schema)
+        })
+        .clone()
 }
 
 #[cfg(test)]
@@ -506,7 +516,15 @@ mod tests {
         .unwrap();
         example.as_object_mut().unwrap().remove("synthetic");
         let built = serde_json::to_value(SyncTaskRecordV1::build(inputs()).unwrap()).unwrap();
-        assert_eq!(built, example);
+        // The example's overrun class assumes an attested outcome and a known
+        // boundary-crossing fact. The ledger records neither (they stay
+        // unknown), so `build` yields `unclassified` and null instead.
+        assert_eq!(built["gj3"]["overrun_class"], "unclassified");
+        assert_eq!(built["gj3"]["unauthorized_boundary_crossing"], Value::Null);
+        let mut expected = example;
+        expected["gj3"]["overrun_class"] = json!("unclassified");
+        expected["gj3"]["unauthorized_boundary_crossing"] = Value::Null;
+        assert_eq!(built, expected);
     }
 
     #[test]
