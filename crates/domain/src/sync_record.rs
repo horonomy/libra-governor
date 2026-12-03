@@ -1,0 +1,649 @@
+//! The metadata-sync task record (`SyncTaskRecordV1`), its identifiers and the
+//! `field_set_digest` (ADR-0028 D6, `schemas/sync/0.1`).
+//!
+//! The record is a closed type: every struct is `deny_unknown_fields` and the
+//! only way to build one is [`SyncTaskRecordV1::build`], which takes the
+//! allowlisted facts and nothing else. There is no path from a prompt, source
+//! text, tool output, file path, repository, branch, hostname or OS user to a
+//! record field, because no such field exists. Identifiers that could be
+//! guessed from local data are opaque (HMAC with an installation-local salt).
+//!
+//! This module is pure: no I/O, no clock, no randomness.
+
+use hmac::{Hmac, KeyInit, Mac};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+use crate::gj3::{self, Amount, AmountUnit, CoverageFlag, OutcomeClass, OverrunClass, TaskInputs};
+
+/// `schema_version` of a record.
+pub const RECORD_SCHEMA_VERSION: &str = "libra.sync.task-record/0.1";
+
+/// The record schema, embedded so the digest cannot drift from the contract.
+pub const TASK_RECORD_SCHEMA_JSON: &str =
+    include_str!("../../../schemas/sync/0.1/task-record.schema.json");
+
+const RECORD_ID_NAMESPACE_NAME: &str = "https://horonomy.github.io/contracts/sync/0.1/record-id";
+
+/// Keywords that are cosmetic at schema level (not part of the digest).
+const COSMETIC_KEYWORDS: [&str; 4] = ["$id", "title", "description", "$comment"];
+/// Keywords whose value maps names to schemas (their keys are names, not keywords).
+const SCHEMA_MAP_KEYWORDS: [&str; 4] =
+    ["properties", "$defs", "patternProperties", "dependentSchemas"];
+
+/// Why a record could not be built.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SyncRecordError {
+    #[error("invalid sync record field `{0}`")]
+    Invalid(&'static str),
+}
+
+// ---- Amounts ------------------------------------------------------------------
+
+/// Basis of an amount. `provider_billed` is deliberately absent (ADR-0028 D5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncBasis {
+    ListPriceEquivalentUsd,
+    Tokens,
+    ReservationHold,
+    EstimateP50,
+    EstimateP90,
+    ProviderQuotaObservation,
+    Unknown,
+}
+
+/// Capture source of an amount.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncSource {
+    HooksTranscript,
+    Gateway,
+    Codex,
+    Ledger,
+    Estimator,
+    QuotaSource,
+    Unknown,
+}
+
+/// `{value, unit, basis, source}`; the combination rules of the schema are
+/// enforced by [`SyncAmount::new`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SyncAmount {
+    pub value: Option<u64>,
+    pub unit: AmountUnit,
+    pub basis: SyncBasis,
+    pub source: SyncSource,
+}
+
+impl SyncAmount {
+    /// An amount that cannot be established: null value, basis and source `unknown`.
+    pub fn unknown(unit: AmountUnit) -> Self {
+        Self {
+            value: None,
+            unit,
+            basis: SyncBasis::Unknown,
+            source: SyncSource::Unknown,
+        }
+    }
+
+    /// Build an amount, applying the schema's combination rules.
+    pub fn new(
+        value: Option<u64>,
+        unit: AmountUnit,
+        basis: SyncBasis,
+        source: SyncSource,
+    ) -> Result<Self, SyncRecordError> {
+        let bad = SyncRecordError::Invalid("amount");
+        if (basis == SyncBasis::Unknown) != value.is_none() {
+            return Err(bad);
+        }
+        let ok = match basis {
+            SyncBasis::Unknown => source == SyncSource::Unknown,
+            SyncBasis::Tokens => {
+                unit == AmountUnit::Tokens
+                    && !matches!(source, SyncSource::Estimator | SyncSource::QuotaSource)
+            }
+            SyncBasis::ListPriceEquivalentUsd => {
+                unit == AmountUnit::UsdCents
+                    && !matches!(source, SyncSource::Estimator | SyncSource::QuotaSource)
+            }
+            SyncBasis::ReservationHold => {
+                !matches!(source, SyncSource::Estimator | SyncSource::QuotaSource)
+            }
+            SyncBasis::EstimateP50 | SyncBasis::EstimateP90 => source == SyncSource::Estimator,
+            SyncBasis::ProviderQuotaObservation => source == SyncSource::QuotaSource,
+        };
+        if ok {
+            Ok(Self {
+                value,
+                unit,
+                basis,
+                source,
+            })
+        } else {
+            Err(bad)
+        }
+    }
+
+    fn domain(self) -> Amount {
+        Amount {
+            value: self.value,
+            unit: self.unit,
+        }
+    }
+}
+
+// ---- Record -------------------------------------------------------------------
+
+/// Guarantee label slug in force (ADR-0028 D5 table). Cooperative admission is
+/// never a hard cap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncGuarantee {
+    AdmissionBoundedCooperative,
+    GatewayReservedModelledWorstCase,
+    AdmissionBoundedCooperativeAuthorityReserved,
+    None,
+    Unknown,
+}
+
+/// Per-source coverage flags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SyncCoverage {
+    pub hooks: CoverageFlag,
+    pub gateway: CoverageFlag,
+    pub codex: CoverageFlag,
+}
+
+/// GJ3 v1 facts carried on a record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SyncGj3 {
+    pub definitions_version: Gj3DefinitionsV1,
+    pub on_budget: Option<bool>,
+    pub on_time: Option<bool>,
+    pub overrun_class: OverrunClass,
+    pub loop_detected: bool,
+    pub post_hoc_regret: Option<bool>,
+    pub unauthorized_boundary_crossing: Option<bool>,
+}
+
+/// The constant `gj3-v1`, as a type so a record cannot carry another value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Gj3DefinitionsV1;
+
+impl Serialize for Gj3DefinitionsV1 {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(gj3::DEFINITIONS_VERSION)
+    }
+}
+
+impl<'de> Deserialize<'de> for Gj3DefinitionsV1 {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let v = String::deserialize(d)?;
+        if v == gj3::DEFINITIONS_VERSION {
+            Ok(Self)
+        } else {
+            Err(serde::de::Error::custom("unknown gj3 definitions_version"))
+        }
+    }
+}
+
+/// One closed task revision, metadata only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SyncTaskRecordV1 {
+    pub schema_version: String,
+    pub installation_id: Uuid,
+    pub record_id: Uuid,
+    pub revision: u64,
+    pub task_id: String,
+    pub pool_id: String,
+    pub started_at: String,
+    pub closed_at: String,
+    pub duration_ms: u64,
+    pub outcome_class: OutcomeClass,
+    pub settled: SyncAmount,
+    pub held: SyncAmount,
+    pub admission_p50: SyncAmount,
+    pub admission_p90: SyncAmount,
+    pub duration_p90_ms: Option<u64>,
+    pub gj3: SyncGj3,
+    pub guarantee: SyncGuarantee,
+    pub coverage: SyncCoverage,
+    pub pricing_version: String,
+    pub policy_fingerprint: String,
+    pub member_alias: Option<String>,
+}
+
+/// Everything a record is built from. Identifiers are already opaque; the
+/// GJ3 facts are computed here, not supplied, so they cannot disagree with the
+/// amounts (a receiver recomputes and rejects a mismatch).
+#[derive(Debug, Clone)]
+pub struct SyncRecordInputs {
+    pub installation_id: Uuid,
+    pub revision: u64,
+    pub task_id_opaque: String,
+    pub pool_id_opaque: String,
+    pub started_at: String,
+    pub closed_at: String,
+    pub duration_ms: u64,
+    pub outcome_class: OutcomeClass,
+    pub settled: SyncAmount,
+    pub held: SyncAmount,
+    pub admission_p50: SyncAmount,
+    pub admission_p90: SyncAmount,
+    pub duration_p90_ms: Option<u64>,
+    pub guarantee: SyncGuarantee,
+    pub coverage: SyncCoverage,
+    pub pricing_version: String,
+    pub policy_fingerprint: String,
+    pub member_alias: Option<String>,
+}
+
+fn is_hex(s: &str, len: usize) -> bool {
+    s.len() == len && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn alias_ok(a: &str) -> bool {
+    (1..=64).contains(&a.len())
+        && a.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'.' | b'_' | b'-'))
+}
+
+impl SyncTaskRecordV1 {
+    /// Build a record from allowlisted facts, checking every schema constraint.
+    pub fn build(i: SyncRecordInputs) -> Result<Self, SyncRecordError> {
+        if i.revision < 1 {
+            return Err(SyncRecordError::Invalid("revision"));
+        }
+        if !is_hex(&i.task_id_opaque, 32) {
+            return Err(SyncRecordError::Invalid("task_id"));
+        }
+        if !is_hex(&i.pool_id_opaque, 32) {
+            return Err(SyncRecordError::Invalid("pool_id"));
+        }
+        if !is_hex(&i.policy_fingerprint, 64) {
+            return Err(SyncRecordError::Invalid("policy_fingerprint"));
+        }
+        if i.pricing_version.is_empty() || i.pricing_version.len() > 64 {
+            return Err(SyncRecordError::Invalid("pricing_version"));
+        }
+        if i.member_alias.as_deref().is_some_and(|a| !alias_ok(a)) {
+            return Err(SyncRecordError::Invalid("member_alias"));
+        }
+        for (name, t) in [("started_at", &i.started_at), ("closed_at", &i.closed_at)] {
+            if time::OffsetDateTime::parse(t, &time::format_description::well_known::Rfc3339)
+                .is_err()
+            {
+                return Err(SyncRecordError::Invalid(name));
+            }
+        }
+        // The ledger records no loop detection, post-hoc regret or boundary
+        // crossing; they stay unknown rather than guessed (same as the dashboard).
+        let facts = gj3::task_facts(&TaskInputs {
+            outcome_class: i.outcome_class,
+            duration_ms: i.duration_ms,
+            settled: i.settled.domain(),
+            admission_p90: i.admission_p90.domain(),
+            duration_p90_ms: i.duration_p90_ms,
+            loop_detected: false,
+            post_hoc_regret: None,
+            unauthorized_boundary_crossing: None,
+        });
+        Ok(Self {
+            schema_version: RECORD_SCHEMA_VERSION.to_string(),
+            installation_id: i.installation_id,
+            record_id: record_id(&i.installation_id, &i.task_id_opaque, i.revision),
+            revision: i.revision,
+            task_id: i.task_id_opaque,
+            pool_id: i.pool_id_opaque,
+            started_at: i.started_at,
+            closed_at: i.closed_at,
+            duration_ms: i.duration_ms,
+            outcome_class: i.outcome_class,
+            settled: i.settled,
+            held: i.held,
+            admission_p50: i.admission_p50,
+            admission_p90: i.admission_p90,
+            duration_p90_ms: i.duration_p90_ms,
+            gj3: SyncGj3 {
+                definitions_version: Gj3DefinitionsV1,
+                on_budget: facts.on_budget,
+                on_time: facts.on_time,
+                overrun_class: facts.overrun_class,
+                loop_detected: false,
+                post_hoc_regret: None,
+                unauthorized_boundary_crossing: None,
+            },
+            guarantee: i.guarantee,
+            coverage: i.coverage,
+            pricing_version: i.pricing_version,
+            policy_fingerprint: i.policy_fingerprint,
+            member_alias: i.member_alias,
+        })
+    }
+
+    /// Canonical JSON bytes (sorted keys, no whitespace, UTF-8): the exact
+    /// bytes stored in the outbox and sent, so a retry is byte-identical.
+    pub fn canonical_bytes(&self) -> Vec<u8> {
+        // `Value` objects are BTreeMap-backed (serde_json `preserve_order` is
+        // not enabled), so serialization sorts keys.
+        let v = serde_json::to_value(self).expect("a record always serializes");
+        canonical_json(&v)
+    }
+}
+
+// ---- Identifiers --------------------------------------------------------------
+
+/// UUIDv5 namespace of `record_id` (`schemas/sync/0.1`).
+pub fn record_id_namespace() -> Uuid {
+    Uuid::new_v5(&Uuid::NAMESPACE_URL, RECORD_ID_NAMESPACE_NAME.as_bytes())
+}
+
+/// `record_id` = UUIDv5 of `"<installation_id>:<task_id>:<revision>"`, where
+/// `task_id` is the opaque id that appears in the record (the receiver only
+/// sees that one).
+pub fn record_id(installation_id: &Uuid, task_id_opaque: &str, revision: u64) -> Uuid {
+    let name = format!("{installation_id}:{task_id_opaque}:{revision}");
+    Uuid::new_v5(&record_id_namespace(), name.as_bytes())
+}
+
+type HmacSha256 = Hmac<Sha256>;
+
+fn hmac_bytes(salt: &[u8], data: &[u8]) -> [u8; 32] {
+    let mut mac = <HmacSha256 as KeyInit>::new_from_slice(salt)
+        .expect("HMAC accepts a key of any length");
+    mac.update(data);
+    mac.finalize().into_bytes().into()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// `opaque_id`: first 16 bytes of HMAC-SHA256(salt, local id), hex. Stable
+/// within an installation and meaningless outside it.
+pub fn opaque_id(salt: &[u8], local_id: &str) -> String {
+    hex(&hmac_bytes(salt, local_id.as_bytes())[..16])
+}
+
+/// `policy_fingerprint`: HMAC-SHA256(salt, canonical policy bytes), full hex.
+pub fn policy_fingerprint(salt: &[u8], canonical_policy: &[u8]) -> String {
+    hex(&hmac_bytes(salt, canonical_policy))
+}
+
+// ---- Canonical JSON and the field-set digest ----------------------------------
+
+/// Sorted keys, no insignificant whitespace, UTF-8 without ASCII escaping of
+/// non-ASCII text. Matches Python
+/// `json.dumps(sort_keys=True, separators=(",", ":"), ensure_ascii=False)`
+/// for the value types the schemas use (strings, integers, booleans, null).
+pub fn canonical_json(v: &Value) -> Vec<u8> {
+    serde_json::to_vec(v).expect("a Value always serializes")
+}
+
+fn canonical_schema(node: &Value, names_are_keys: bool) -> Value {
+    match node {
+        Value::Object(m) => {
+            let mut out = serde_json::Map::new();
+            for (k, v) in m {
+                if !names_are_keys && COSMETIC_KEYWORDS.contains(&k.as_str()) {
+                    continue;
+                }
+                let child_names = !names_are_keys && SCHEMA_MAP_KEYWORDS.contains(&k.as_str());
+                out.insert(k.clone(), canonical_schema(v, child_names));
+            }
+            Value::Object(out)
+        }
+        Value::Array(a) => Value::Array(a.iter().map(|v| canonical_schema(v, false)).collect()),
+        other => other.clone(),
+    }
+}
+
+/// SHA-256 (hex) of the canonical form of a task-record schema. The same
+/// algorithm as `canonical_schema`/`field_set_digest` in `validate.py`.
+pub fn field_set_digest_of(schema: &Value) -> String {
+    let mut doc = canonical_schema(schema, false);
+    if let Some(Value::Object(props)) = doc.get_mut("properties") {
+        props.remove("synthetic");
+    }
+    hex(&Sha256::digest(canonical_json(&doc)))
+}
+
+/// The digest of the embedded schema: what the operator approves.
+pub fn field_set_digest() -> String {
+    let schema: Value =
+        serde_json::from_str(TASK_RECORD_SCHEMA_JSON).expect("embedded schema is valid JSON");
+    field_set_digest_of(&schema)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const INSTALLATION: &str = "5b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8";
+
+    fn inputs() -> SyncRecordInputs {
+        let usd = |v, b, s| SyncAmount::new(Some(v), AmountUnit::UsdCents, b, s).unwrap();
+        SyncRecordInputs {
+            installation_id: INSTALLATION.parse().unwrap(),
+            revision: 1,
+            task_id_opaque: "2d0f5c9a276cf7fb7848a9503dfa52ae".into(),
+            pool_id_opaque: "38f3cdf7a1193fb5250677d8e9702413".into(),
+            started_at: "2026-11-10T09:00:00Z".into(),
+            closed_at: "2026-11-10T09:10:00Z".into(),
+            duration_ms: 100_000,
+            outcome_class: OutcomeClass::Succeeded,
+            settled: usd(
+                1500,
+                SyncBasis::ListPriceEquivalentUsd,
+                SyncSource::HooksTranscript,
+            ),
+            held: usd(1000, SyncBasis::ReservationHold, SyncSource::Ledger),
+            admission_p50: usd(500, SyncBasis::EstimateP50, SyncSource::Estimator),
+            admission_p90: usd(1000, SyncBasis::EstimateP90, SyncSource::Estimator),
+            duration_p90_ms: Some(120_000),
+            guarantee: SyncGuarantee::AdmissionBoundedCooperative,
+            coverage: SyncCoverage {
+                hooks: CoverageFlag::Covered,
+                gateway: CoverageFlag::NotCovered,
+                codex: CoverageFlag::NotCovered,
+            },
+            pricing_version: "synthetic-pricing-1".into(),
+            policy_fingerprint: "f0b955da26c93d508fe17ceea491db7a5384dc7ae0b9639633866ea0d00d1169"
+                .into(),
+            member_alias: Some("synthetic-member-1".into()),
+        }
+    }
+
+    fn schema() -> Value {
+        serde_json::from_str(TASK_RECORD_SCHEMA_JSON).unwrap()
+    }
+
+    #[test]
+    fn digest_matches_the_pinned_validate_py_value() {
+        // `python3 -I schemas/sync/0.1/validate.py --print-digest`
+        assert_eq!(
+            field_set_digest(),
+            "c2a9d3932b8904cfdc778e4b50341dd88bac231aba41bfc5739bb3d3912c3c40"
+        );
+    }
+
+    #[test]
+    fn a_property_named_description_is_not_stripped_from_the_digest() {
+        let mut s = schema();
+        let base = field_set_digest_of(&s);
+        s["properties"]["description"] = json!({"type": "string"});
+        assert_ne!(field_set_digest_of(&s), base);
+        s["description"] = json!("cosmetic");
+        s["title"] = json!("cosmetic");
+        let with_prop = field_set_digest_of(&s);
+        s["description"] = json!("changed again");
+        assert_eq!(field_set_digest_of(&s), with_prop);
+    }
+
+    #[test]
+    fn canonical_json_sorts_keys_and_keeps_non_ascii_raw() {
+        let v = json!({"b": 1, "a": {"z": null, "y": "é"}});
+        assert_eq!(
+            String::from_utf8(canonical_json(&v)).unwrap(),
+            "{\"a\":{\"y\":\"é\",\"z\":null},\"b\":1}"
+        );
+    }
+
+    #[test]
+    fn built_record_equals_the_published_example() {
+        let mut example: Value = serde_json::from_str(include_str!(
+            "../../../schemas/sync/0.1/examples/task-record.json"
+        ))
+        .unwrap();
+        example.as_object_mut().unwrap().remove("synthetic");
+        let built = serde_json::to_value(SyncTaskRecordV1::build(inputs()).unwrap()).unwrap();
+        assert_eq!(built, example);
+    }
+
+    #[test]
+    fn built_record_validates_against_the_schema() {
+        let validator = jsonschema::validator_for(&schema()).unwrap();
+        let v = serde_json::to_value(SyncTaskRecordV1::build(inputs()).unwrap()).unwrap();
+        assert!(validator.is_valid(&v), "{:?}", validator.validate(&v));
+    }
+
+    #[test]
+    fn every_fixture_record_round_trips_through_the_closed_type() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../schemas/sync/0.1/fixtures/cohort-basic.json"
+        ))
+        .unwrap();
+        let mut n = 0;
+        for batch in fixture["batches"].as_array().unwrap() {
+            for rec in batch["records"].as_array().unwrap() {
+                let mut rec = rec.clone();
+                rec.as_object_mut().unwrap().remove("synthetic");
+                let typed: SyncTaskRecordV1 = serde_json::from_value(rec.clone()).unwrap();
+                assert_eq!(serde_json::to_value(&typed).unwrap(), rec);
+                // The record_id in the fixture is the contract's UUIDv5.
+                assert_eq!(
+                    typed.record_id,
+                    record_id(&typed.installation_id, &typed.task_id, typed.revision)
+                );
+                n += 1;
+            }
+        }
+        assert!(n > 0);
+    }
+
+    #[test]
+    fn unknown_fields_cannot_be_deserialized_or_serialized() {
+        let mut v = serde_json::to_value(SyncTaskRecordV1::build(inputs()).unwrap()).unwrap();
+        for forbidden in ["prompt", "path", "repository", "branch", "hostname", "os_user"] {
+            v[forbidden] = json!("x");
+            assert!(serde_json::from_value::<SyncTaskRecordV1>(v.clone()).is_err());
+            v.as_object_mut().unwrap().remove(forbidden);
+        }
+        // The serialized key set is exactly the schema's property set.
+        let keys: std::collections::BTreeSet<_> =
+            v.as_object().unwrap().keys().cloned().collect();
+        let schema_keys: std::collections::BTreeSet<_> = schema()["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .filter(|k| *k != "synthetic")
+            .cloned()
+            .collect();
+        assert_eq!(keys, schema_keys);
+    }
+
+    #[test]
+    fn a_record_never_carries_the_synthetic_marker() {
+        let v = serde_json::to_value(SyncTaskRecordV1::build(inputs()).unwrap()).unwrap();
+        assert!(v.get("synthetic").is_none());
+    }
+
+    #[test]
+    fn invalid_inputs_are_refused() {
+        let mut i = inputs();
+        i.member_alias = Some("a/b".into());
+        assert!(SyncTaskRecordV1::build(i).is_err());
+        let mut i = inputs();
+        i.task_id_opaque = "/home/user/project".into();
+        assert!(SyncTaskRecordV1::build(i).is_err());
+        let mut i = inputs();
+        i.revision = 0;
+        assert!(SyncTaskRecordV1::build(i).is_err());
+        let mut i = inputs();
+        i.policy_fingerprint = "abc".into();
+        assert!(SyncTaskRecordV1::build(i).is_err());
+        let mut i = inputs();
+        i.closed_at = "yesterday".into();
+        assert!(SyncTaskRecordV1::build(i).is_err());
+    }
+
+    #[test]
+    fn amount_combination_rules_match_the_schema() {
+        let u = AmountUnit::UsdCents;
+        assert!(SyncAmount::new(Some(1), u, SyncBasis::Tokens, SyncSource::Ledger).is_err());
+        assert!(SyncAmount::new(
+            Some(1),
+            AmountUnit::Tokens,
+            SyncBasis::Tokens,
+            SyncSource::Estimator
+        )
+        .is_err());
+        assert!(SyncAmount::new(Some(1), u, SyncBasis::EstimateP90, SyncSource::Ledger).is_err());
+        assert!(
+            SyncAmount::new(Some(1), u, SyncBasis::Unknown, SyncSource::Unknown).is_err(),
+            "unknown basis needs a null value"
+        );
+        assert!(SyncAmount::new(None, u, SyncBasis::Unknown, SyncSource::Ledger).is_err());
+        assert!(SyncAmount::new(None, u, SyncBasis::EstimateP90, SyncSource::Estimator).is_err());
+        assert_eq!(
+            SyncAmount::unknown(u),
+            SyncAmount::new(None, u, SyncBasis::Unknown, SyncSource::Unknown).unwrap()
+        );
+    }
+
+    #[test]
+    fn gj3_facts_are_computed_not_supplied() {
+        let mut i = inputs();
+        i.settled = SyncAmount::unknown(AmountUnit::UsdCents);
+        let r = SyncTaskRecordV1::build(i).unwrap();
+        assert_eq!(r.gj3.on_budget, None);
+        assert_eq!(r.gj3.overrun_class, OverrunClass::NotEvaluable);
+    }
+
+    #[test]
+    fn identifiers_are_deterministic_and_salted() {
+        assert_eq!(
+            opaque_id(b"salt-a", "task-1"),
+            opaque_id(b"salt-a", "task-1")
+        );
+        assert_ne!(opaque_id(b"salt-a", "task-1"), opaque_id(b"salt-b", "task-1"));
+        assert!(is_hex(&opaque_id(b"s", "t"), 32));
+        assert!(is_hex(&policy_fingerprint(b"s", b"{}"), 64));
+        // Published example: record_id is the contract's UUIDv5.
+        assert_eq!(
+            record_id(
+                &INSTALLATION.parse().unwrap(),
+                "2d0f5c9a276cf7fb7848a9503dfa52ae",
+                1
+            )
+            .to_string(),
+            "727ffc20-3f8c-50b6-8897-c8b371328f89"
+        );
+    }
+
+    #[test]
+    fn canonical_bytes_are_stable() {
+        let r = SyncTaskRecordV1::build(inputs()).unwrap();
+        assert_eq!(r.canonical_bytes(), r.canonical_bytes());
+        assert!(!r.canonical_bytes().contains(&b' '));
+    }
+}
