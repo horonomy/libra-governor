@@ -211,6 +211,37 @@ def negative_checks(record_schema, vrec, vbatch, rec, batch, errors):
             errors.append(f"negative: batch accepted: {label}")
 
 
+def check_mixed_unit(vrec, errors):
+    """GJ3 unit rule: mixed-unit amounts are not evaluable (Rust golden parity)."""
+    import copy
+
+    where = "fixtures/gj3-mixed-unit.json"
+    rec = load(where)
+    if rec.get("synthetic") is not True:
+        errors.append(f"{where}: not marked synthetic: true")
+    for e in vrec.iter_errors(rec):
+        errors.append(f"{where}: {e.message}")
+    if rec["settled"]["unit"] == rec["admission_p90"]["unit"] or None in (
+        rec["settled"]["value"], rec["admission_p90"]["value"]
+    ):
+        errors.append(f"{where}: must carry two known amounts in different units")
+    if gj3_facts(rec) != (None, True, "not_evaluable"):
+        errors.append(f"{where}: mixed units must give (None, True, not_evaluable), got {gj3_facts(rec)}")
+    g = rec["gj3"]
+    if (g["on_budget"], g["on_time"], g["overrun_class"]) != (None, True, "not_evaluable"):
+        errors.append(f"{where}: stored facts do not match the unit rule")
+    # A producer that silently compares the raw numbers must not recompute equal.
+    wrong = copy.deepcopy(rec)
+    wrong["gj3"]["on_budget"], wrong["gj3"]["overrun_class"] = False, "unclassified"
+    if (wrong["gj3"]["on_budget"], wrong["gj3"]["on_time"], wrong["gj3"]["overrun_class"]) == gj3_facts(wrong):
+        errors.append("negative: coerced mixed-unit facts recompute as valid")
+    # Same units still evaluate (guards against over-broad not_evaluable).
+    same = copy.deepcopy(rec)
+    same["admission_p90"]["unit"] = same["settled"]["unit"]
+    if gj3_facts(same)[0] is not False:
+        errors.append("same-unit amounts must still be evaluable")
+
+
 def main():
     record_schema, batch_schema = load("task-record.schema.json"), load("batch.schema.json")
     digest = field_set_digest(record_schema)
@@ -260,6 +291,7 @@ def main():
         check_common(b, where)
         for i, r in enumerate(b["records"]):
             check_record(r, f"{where}.records[{i}]")
+    check_mixed_unit(vrec, errors)
     got = aggregate(cohort["batches"])
     want = load("fixtures/cohort-basic.expected.json")
     if got != want:
