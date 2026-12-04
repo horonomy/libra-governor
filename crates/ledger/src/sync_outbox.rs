@@ -503,6 +503,297 @@ impl LedgerStore {
     }
 }
 
+/// Room left for the batch envelope when sizing a batch by payload bytes.
+const BATCH_ENVELOPE_OVERHEAD: usize = 1024;
+
+/// Dead letters kept (oldest dropped past this; they are already counted in
+/// `sync_gap`, so dropping one loses no honesty, only the stored copy).
+pub const SYNC_DEAD_LETTER_ROW_CAP: i64 = 1_000;
+
+/// What delivery needs to know while sync is `active` and due.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncDeliveryContext {
+    pub installation_id: Uuid,
+    /// The enrolled base URL (never the credential).
+    pub endpoint: String,
+    pub allow_private_network: bool,
+    pub approved_digest: String,
+    /// The `sync_gap` delta to report with the next batch.
+    pub gap_count: u64,
+    pub gap_since: Option<String>,
+    pub consecutive_failures: u64,
+}
+
+/// One queued record as it is sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncLeasedRecord {
+    pub record_id: String,
+    /// The canonical JSON stored at enqueue time, byte for byte.
+    pub payload: String,
+}
+
+/// A leased batch: the same `batch_id` and records until acknowledged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncLeasedBatch {
+    pub batch_id: Uuid,
+    pub records_digest: String,
+    pub records: Vec<SyncLeasedRecord>,
+}
+
+/// What the control plane said about one record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SyncDisposition {
+    Accepted,
+    Duplicate,
+    /// Dead-letter with the server's fixed reason code.
+    Rejected(String),
+    /// Same `record_id`, different digest already stored.
+    Conflict,
+}
+
+impl LedgerStore {
+    /// The delivery context when sync is `active` and no backoff is pending.
+    pub fn sync_delivery_due(
+        &self,
+        now: time::OffsetDateTime,
+    ) -> Result<Option<SyncDeliveryContext>, LedgerError> {
+        let st = read_state(&self.conn)?;
+        if st.state != SyncLifecycle::Active {
+            return Ok(None);
+        }
+        let waiting = st
+            .next_retry_at
+            .as_deref()
+            .and_then(|t| time::OffsetDateTime::parse(t, &Rfc3339).ok())
+            .is_some_and(|next| next > now);
+        if waiting {
+            return Ok(None);
+        }
+        let (Some(installation_id), Some(endpoint), Some(approved_digest)) =
+            (st.installation_id, st.endpoint, st.approved_digest)
+        else {
+            return Ok(None);
+        };
+        Ok(Some(SyncDeliveryContext {
+            installation_id,
+            endpoint,
+            allow_private_network: st.allow_private_network,
+            approved_digest,
+            gap_count: st.gap_count,
+            gap_since: st.gap_since,
+            consecutive_failures: st.consecutive_failures,
+        }))
+    }
+
+    /// Lease the next batch. An unacknowledged lease is resumed unchanged
+    /// (same `batch_id`, same records), so a retry replays byte-identically.
+    /// Otherwise the oldest unleased rows under the approved digest, at most
+    /// `max_records` and `max_payload_bytes` (always at least one), get a fresh
+    /// `batch_id` persisted before anything is sent. `None` when nothing waits.
+    pub fn sync_lease_batch(
+        &mut self,
+        max_records: usize,
+        max_payload_bytes: usize,
+    ) -> Result<Option<SyncLeasedBatch>, LedgerError> {
+        let tx =
+            crate::transaction::begin(&mut self.conn, rusqlite::TransactionBehavior::Immediate)?;
+        let state = read_state(&tx)?;
+        let (SyncLifecycle::Active, Some(approved)) = (state.state, state.approved_digest) else {
+            return Ok(None);
+        };
+        let existing: Option<String> = tx
+            .query_row(
+                "SELECT batch_id FROM sync_outbox WHERE batch_id IS NOT NULL
+                 ORDER BY seq LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let pairs = |sql: &str,
+                     arg: rusqlite::types::Value|
+         -> Result<Vec<(String, String)>, LedgerError> {
+            let mut stmt = tx.prepare(sql)?;
+            let rows = stmt
+                .query_map([arg], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        };
+        let (batch_id, fresh, mut rows) = match existing {
+            Some(id) => {
+                let rows = pairs(
+                    "SELECT record_id, payload FROM sync_outbox WHERE batch_id = ?1 ORDER BY seq",
+                    id.clone().into(),
+                )?;
+                (
+                    Uuid::parse_str(&id).map_err(|_| state_err("bad batch id"))?,
+                    false,
+                    rows,
+                )
+            }
+            None => {
+                let rows = pairs(
+                    &format!(
+                        "SELECT record_id, payload FROM sync_outbox
+                         WHERE batch_id IS NULL AND field_set_digest = ?1
+                         ORDER BY seq LIMIT {}",
+                        max_records.max(1)
+                    ),
+                    approved.into(),
+                )?;
+                (Uuid::new_v4(), true, rows)
+            }
+        };
+        if fresh {
+            let budget = max_payload_bytes.saturating_sub(BATCH_ENVELOPE_OVERHEAD);
+            let mut used = 0usize;
+            let mut keep = 0usize;
+            for (_, payload) in &rows {
+                used = used.saturating_add(payload.len() + 1);
+                if keep > 0 && used > budget {
+                    break;
+                }
+                keep += 1;
+            }
+            rows.truncate(keep);
+        }
+        if rows.is_empty() {
+            return Ok(None);
+        }
+        let payloads: Vec<String> = rows.iter().map(|(_, p)| p.clone()).collect();
+        let records_digest = sync_record::records_digest(&payloads)
+            .ok_or_else(|| state_err("a stored record is not valid JSON"))?;
+        if fresh {
+            for (record_id, _) in &rows {
+                tx.execute(
+                    "UPDATE sync_outbox SET batch_id = ?1, batch_records_digest = ?2
+                     WHERE record_id = ?3",
+                    params![batch_id.to_string(), records_digest, record_id],
+                )?;
+            }
+        }
+        tx.execute(
+            "UPDATE sync_outbox SET attempts = attempts + 1 WHERE batch_id = ?1",
+            [batch_id.to_string()],
+        )?;
+        tx.commit()?;
+        Ok(Some(SyncLeasedBatch {
+            batch_id,
+            records_digest,
+            records: rows
+                .into_iter()
+                .map(|(record_id, payload)| SyncLeasedRecord { record_id, payload })
+                .collect(),
+        }))
+    }
+
+    /// Apply a `200` response to a leased batch: delete accepted and duplicate
+    /// rows, dead-letter rejected and conflicting ones (counted in the next
+    /// `sync_gap` delta), subtract the delta that was reported with this batch,
+    /// and clear the failure/backoff state.
+    pub fn sync_ack_batch(
+        &mut self,
+        batch_id: &str,
+        reported_gap_count: u64,
+        dispositions: &[(String, SyncDisposition)],
+    ) -> Result<(), LedgerError> {
+        let now = now_text();
+        let tx =
+            crate::transaction::begin(&mut self.conn, rusqlite::TransactionBehavior::Immediate)?;
+        let (mut duplicates, mut conflicts, mut losses) = (0i64, 0i64, 0i64);
+        for (record_id, disposition) in dispositions {
+            let row: Option<(String, i64, String)> = tx
+                .query_row(
+                    "SELECT local_task_id, revision, payload FROM sync_outbox
+                     WHERE record_id = ?1 AND batch_id = ?2",
+                    params![record_id, batch_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?;
+            let Some((local_task_id, revision, payload)) = row else {
+                continue;
+            };
+            let dead_reason = match disposition {
+                SyncDisposition::Accepted => None,
+                SyncDisposition::Duplicate => {
+                    duplicates += 1;
+                    None
+                }
+                SyncDisposition::Rejected(reason) => Some(reason.as_str()),
+                SyncDisposition::Conflict => {
+                    conflicts += 1;
+                    Some("record_conflict")
+                }
+            };
+            if let Some(reason) = dead_reason {
+                tx.execute(
+                    "INSERT INTO sync_dead_letter
+                       (record_id, local_task_id, revision, reason, dead_at, payload)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![record_id, local_task_id, revision, reason, now, payload],
+                )?;
+                losses += 1;
+            }
+            tx.execute("DELETE FROM sync_outbox WHERE record_id = ?1", [record_id])?;
+        }
+        // Reported losses are delivered: subtract them (losses that happened
+        // while the batch was in flight stay), then add this batch's own.
+        tx.execute(
+            "UPDATE sync_state SET
+                gap_since = CASE WHEN gap_count <= ?1 THEN NULL ELSE gap_since END,
+                gap_count = MAX(gap_count - ?1, 0),
+                duplicate_acked_count = duplicate_acked_count + ?2,
+                record_conflict_count = record_conflict_count + ?3,
+                last_ack_at = ?4, consecutive_failures = 0, next_retry_at = NULL
+             WHERE singleton = 1",
+            params![
+                i64::try_from(reported_gap_count).unwrap_or(i64::MAX),
+                duplicates,
+                conflicts,
+                now
+            ],
+        )?;
+        bump_gap(&tx, losses, &now)?;
+        tx.execute(
+            "DELETE FROM sync_dead_letter WHERE id IN (
+                SELECT id FROM sync_dead_letter ORDER BY id DESC LIMIT -1 OFFSET ?1)",
+            [SYNC_DEAD_LETTER_ROW_CAP],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// After a `409`: give the same rows up for re-batching under a fresh
+    /// `batch_id` (safe: `record_id` dedup makes redelivery idempotent).
+    pub fn sync_rebatch_after_conflict(&mut self, batch_id: &str) -> Result<(), LedgerError> {
+        let tx =
+            crate::transaction::begin(&mut self.conn, rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute(
+            "UPDATE sync_outbox SET batch_id = NULL, batch_records_digest = NULL
+             WHERE batch_id = ?1",
+            [batch_id],
+        )?;
+        tx.execute(
+            "UPDATE sync_state SET batch_conflict_count = batch_conflict_count + 1
+             WHERE singleton = 1",
+            [],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// A retryable failure: keep every row and wait until `next_retry_at`.
+    pub fn sync_note_failure(&mut self, next_retry_at: &str) -> Result<(), LedgerError> {
+        self.conn.execute(
+            "UPDATE sync_state SET consecutive_failures = consecutive_failures + 1,
+                    next_retry_at = ?1 WHERE singleton = 1",
+            [next_retry_at],
+        )?;
+        Ok(())
+    }
+}
+
 /// Called inside the receipt-insert transaction. Never returns an error: a
 /// failure rolls back only the enqueue and is counted as a lost record.
 pub(crate) fn after_receipt_recorded(conn: &Connection, task_id: &str) {
