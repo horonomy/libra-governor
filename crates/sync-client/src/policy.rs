@@ -254,8 +254,9 @@ mod tests {
             ("0.0.0.0", DenyReason::Unspecified),
             ("0.1.2.3", DenyReason::Unspecified),
             ("::", DenyReason::Unspecified),
-            ("169.254.169.254", DenyReason::LinkLocal),
+            ("169.254.169.254", DenyReason::Metadata),
             ("169.254.0.1", DenyReason::LinkLocal),
+            ("169.254.1.1", DenyReason::LinkLocal),
             ("fe80::1", DenyReason::LinkLocal),
             ("10.1.2.3", DenyReason::Private),
             ("172.16.0.1", DenyReason::Private),
@@ -363,7 +364,10 @@ mod tests {
         let ok: SocketAddr = "8.8.8.8:443".parse().unwrap();
         let bad: SocketAddr = "169.254.169.254:443".parse().unwrap();
         assert!(STRICT.check_all(&[ok]).is_ok());
-        assert_eq!(STRICT.check_all(&[ok, bad]), Err(DenyReason::LinkLocal));
+        assert_eq!(STRICT.check_all(&[ok, bad]), Err(DenyReason::Metadata));
+        // A non-metadata link-local answer is refused as link-local.
+        let ll: SocketAddr = "169.254.1.1:443".parse().unwrap();
+        assert_eq!(STRICT.check_all(&[ok, ll]), Err(DenyReason::LinkLocal));
         assert!(STRICT.check_all(&[]).is_err());
     }
 
