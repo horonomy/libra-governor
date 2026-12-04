@@ -228,6 +228,27 @@ impl ClientConfig {
 
 type RefusalSlot = Arc<Mutex<Option<DenyReason>>>;
 
+/// Where names are resolved. The production implementation asks the system
+/// resolver; tests substitute a stub to prove that every connect resolves
+/// afresh and that a changed answer is checked again.
+#[doc(hidden)]
+pub trait Lookup: Send + Sync + 'static {
+    fn lookup<'a>(&'a self, host: &'a str) -> LookupFuture<'a>;
+}
+
+/// The boxed future a [`Lookup`] returns.
+#[doc(hidden)]
+pub type LookupFuture<'a> =
+    Pin<Box<dyn Future<Output = std::io::Result<Vec<SocketAddr>>> + Send + 'a>>;
+
+struct SystemLookup;
+
+impl Lookup for SystemLookup {
+    fn lookup<'a>(&'a self, host: &'a str) -> LookupFuture<'a> {
+        Box::pin(async move { Ok(tokio::net::lookup_host((host, 0)).await?.collect()) })
+    }
+}
+
 /// Resolves a name and refuses the whole answer if any address is denied; the
 /// connector then connects to exactly the addresses returned here, so a second
 /// DNS answer can never swap in a denied one. Runs at every connect.
@@ -235,6 +256,7 @@ type RefusalSlot = Arc<Mutex<Option<DenyReason>>>;
 struct CheckedResolver {
     policy: DestinationPolicy,
     refusal: RefusalSlot,
+    lookup: Arc<dyn Lookup>,
 }
 
 impl Service<Name> for CheckedResolver {
@@ -249,9 +271,9 @@ impl Service<Name> for CheckedResolver {
     fn call(&mut self, name: Name) -> Self::Future {
         let policy = self.policy;
         let refusal = Arc::clone(&self.refusal);
+        let lookup = Arc::clone(&self.lookup);
         Box::pin(async move {
-            let addrs: Vec<SocketAddr> =
-                tokio::net::lookup_host((name.as_str(), 0)).await?.collect();
+            let addrs = lookup.lookup(name.as_str()).await?;
             if let Err(reason) = policy.check_all(&addrs) {
                 if let Ok(mut slot) = refusal.lock() {
                     *slot = Some(reason);
@@ -314,15 +336,31 @@ impl SyncClient {
     /// Build a client. Plaintext is accepted only for a loopback endpoint with
     /// `allow_loopback_dev` set.
     pub fn new(cfg: ClientConfig) -> Result<Self, ClientError> {
+        Self::new_with_lookup(cfg, Arc::new(SystemLookup))
+    }
+
+    /// [`Self::new`] with a substitute name lookup (test seam). Every other
+    /// rule, including the deny-list on the looked-up answer, is unchanged.
+    #[doc(hidden)]
+    pub fn new_with_lookup(
+        mut cfg: ClientConfig,
+        lookup: Arc<dyn Lookup>,
+    ) -> Result<Self, ClientError> {
         if !cfg.endpoint.is_https() && !cfg.allow_loopback_dev {
             return Err(ClientError::Endpoint);
         }
+        // A caller can lower the limits, never raise them past the ceilings.
+        cfg.max_request_bytes = cfg.max_request_bytes.min(MAX_REQUEST_BYTES);
+        cfg.max_response_bytes = cfg.max_response_bytes.min(MAX_RESPONSE_BYTES);
+        cfg.connect_timeout = cfg.connect_timeout.min(CONNECT_TIMEOUT);
+        cfg.request_timeout = cfg.request_timeout.min(REQUEST_TIMEOUT);
         cfg.endpoint.uri()?;
         cfg.credential.header()?;
         let refusal: RefusalSlot = Arc::new(Mutex::new(None));
         let mut http = HttpConnector::new_with_resolver(CheckedResolver {
             policy: cfg.policy(),
             refusal: Arc::clone(&refusal),
+            lookup,
         });
         http.enforce_http(false);
         http.set_connect_timeout(Some(cfg.connect_timeout));
@@ -559,5 +597,115 @@ mod tests {
         assert_eq!(refused_in_chain(&io), Some(DenyReason::LinkLocal));
         let other = std::io::Error::other("boom");
         assert_eq!(refused_in_chain(&other), None);
+    }
+
+    use std::str::FromStr;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// A lookup that returns scripted answers, one per call (the last repeats),
+    /// and counts its calls.
+    struct Scripted {
+        answers: Mutex<Vec<Vec<SocketAddr>>>,
+        calls: AtomicUsize,
+    }
+
+    impl Scripted {
+        fn new(answers: Vec<Vec<SocketAddr>>) -> Arc<Self> {
+            Arc::new(Self {
+                answers: Mutex::new(answers),
+                calls: AtomicUsize::new(0),
+            })
+        }
+    }
+
+    impl Lookup for Scripted {
+        fn lookup<'a>(&'a self, _host: &'a str) -> LookupFuture<'a> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let mut answers = self.answers.lock().unwrap();
+            let next = if answers.len() > 1 {
+                answers.remove(0)
+            } else {
+                answers[0].clone()
+            };
+            Box::pin(async move { Ok(next) })
+        }
+    }
+
+    fn addr(s: &str) -> SocketAddr {
+        s.parse().unwrap()
+    }
+
+    fn resolver(lookup: Arc<dyn Lookup>, policy: DestinationPolicy) -> CheckedResolver {
+        CheckedResolver {
+            policy,
+            refusal: Arc::default(),
+            lookup,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_mixed_good_and_bad_answer_is_refused_whole() {
+        let lookup = Scripted::new(vec![vec![addr("8.8.8.8:0"), addr("169.254.169.254:0")]]);
+        let mut r = resolver(lookup, DestinationPolicy::default());
+        let err = r
+            .call(Name::from_str("sync.example.test").unwrap())
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(
+            err.get_ref().and_then(|i| i.downcast_ref::<DenyReason>()),
+            Some(&DenyReason::Metadata)
+        );
+        assert_eq!(*r.refusal.lock().unwrap(), Some(DenyReason::Metadata));
+    }
+
+    #[tokio::test]
+    async fn only_checked_addresses_are_handed_to_the_connector() {
+        let lookup = Scripted::new(vec![vec![addr("8.8.8.8:0"), addr("1.1.1.1:0")]]);
+        let mut r = resolver(lookup, DestinationPolicy::default());
+        let got: Vec<SocketAddr> = r
+            .call(Name::from_str("sync.example.test").unwrap())
+            .await
+            .unwrap()
+            .collect();
+        assert_eq!(got, [addr("8.8.8.8:0"), addr("1.1.1.1:0")]);
+    }
+
+    #[tokio::test]
+    async fn the_resolver_looks_up_afresh_on_every_call_and_rechecks_a_changed_answer() {
+        let lookup = Scripted::new(vec![
+            vec![addr("8.8.8.8:0")],
+            vec![addr("169.254.169.254:0")],
+        ]);
+        let mut r = resolver(lookup.clone(), DestinationPolicy::default());
+        let name = || Name::from_str("sync.example.test").unwrap();
+        assert!(r.call(name()).await.is_ok());
+        assert!(
+            r.call(name()).await.is_err(),
+            "the changed answer is denied"
+        );
+        assert_eq!(lookup.calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn config_limits_are_clamped_to_the_ceilings() {
+        let mut cfg = ClientConfig::new(
+            Endpoint::parse("https://sync.example.test", false).unwrap(),
+            Credential::new("t").unwrap(),
+        );
+        cfg.max_request_bytes = usize::MAX;
+        cfg.max_response_bytes = usize::MAX;
+        cfg.connect_timeout = Duration::from_secs(3600);
+        cfg.request_timeout = Duration::from_secs(3600);
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _guard = rt.enter();
+        let c = SyncClient::new(cfg).unwrap();
+        assert_eq!(c.cfg.max_request_bytes, MAX_REQUEST_BYTES);
+        assert_eq!(c.cfg.max_response_bytes, MAX_RESPONSE_BYTES);
+        assert_eq!(c.cfg.connect_timeout, CONNECT_TIMEOUT);
+        assert_eq!(c.cfg.request_timeout, REQUEST_TIMEOUT);
     }
 }

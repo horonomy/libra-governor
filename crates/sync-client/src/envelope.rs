@@ -8,6 +8,9 @@ use uuid::Uuid;
 /// A batch holds 1..=100 records (schema, control plane, ADR).
 pub const MAX_BATCH_RECORDS: usize = 100;
 
+/// Largest `sync_gap.count` the control plane accepts (int32).
+const MAX_GAP_COUNT: u64 = i32::MAX as u64;
+
 /// Slack reserved for the envelope fields when sizing a batch to the cap.
 const ENVELOPE_OVERHEAD_BYTES: usize = 1024;
 
@@ -65,7 +68,9 @@ pub fn build_batch(input: &EnvelopeInput<'_>) -> Result<BuiltBatch, EnvelopeErro
         "sent_at": input.sent_at,
         "field_set_digest": input.field_set_digest,
         "records": records,
-        "sync_gap": {"count": input.gap_count, "since": input.gap_since},
+        // The control plane rejects a count above int32; the delta is a
+        // coverage warning, so clamping loses nothing a reader could use.
+        "sync_gap": {"count": input.gap_count.min(MAX_GAP_COUNT), "since": input.gap_since},
     });
     Ok(BuiltBatch {
         body: canonical_json(&envelope),
@@ -145,6 +150,14 @@ mod tests {
             build_batch(&input(&recs, (0, None))).unwrap(),
             build_batch(&input(&recs, (0, None))).unwrap()
         );
+    }
+
+    #[test]
+    fn an_enormous_gap_is_clamped_to_the_control_planes_int32_limit() {
+        let recs = vec![REC.to_string()];
+        let b = build_batch(&input(&recs, (u64::MAX, Some("2026-12-04T00:00:00Z")))).unwrap();
+        let v: Value = serde_json::from_slice(&b.body).unwrap();
+        assert_eq!(v["sync_gap"]["count"], i32::MAX);
     }
 
     #[test]

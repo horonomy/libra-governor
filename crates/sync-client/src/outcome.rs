@@ -153,18 +153,26 @@ fn parse_results(body: &[u8], sent: &SentBatch) -> Option<Vec<RecordResult>> {
         if index >= sent.record_count || std::mem::replace(&mut seen[index], true) {
             return None;
         }
+        // A present record_id must be a canonical UUID; anything else (which
+        // could carry arbitrary text) makes the whole response malformed.
+        let record_id = match item.get("record_id") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) if is_canonical_uuid(s) => Some(s.clone()),
+            Some(_) => return None,
+        };
         out.push(RecordResult {
             index,
-            record_id: item
-                .get("record_id")
-                .and_then(Value::as_str)
-                .map(str::to_string),
+            record_id,
             status: parse_status(item.get("status")?.as_str()?)?,
             reason: item.get("reason").and_then(Value::as_str).map(fixed_code),
         });
     }
     out.sort_by_key(|r| r.index);
     Some(out)
+}
+
+fn is_canonical_uuid(s: &str) -> bool {
+    uuid::Uuid::parse_str(s).is_ok_and(|u| u.hyphenated().to_string() == s)
 }
 
 fn parse_retry_after(raw: Option<&str>) -> Option<Duration> {
@@ -227,7 +235,7 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(i, s)| {
-                serde_json::json!({"index": i, "record_id": format!("r{i}"), "status": s,
+                serde_json::json!({"index": i, "record_id": format!("00000000-0000-4000-8000-00000000000{i}"), "status": s,
                     "reason": if *s == "rejected" { Some("gj3_mismatch") } else { None }})
             })
             .collect();
@@ -277,6 +285,33 @@ mod tests {
                 )),
                 "{}",
                 String::from_utf8_lossy(&body)
+            );
+        }
+    }
+
+    #[test]
+    fn a_non_uuid_record_id_makes_the_response_malformed() {
+        let ok = br#"{"batch_id":"b-1","results":[{"index":0,"record_id":"727ffc20-3f8c-50b6-8897-c8b371328f89","status":"accepted"}]}"#;
+        assert!(matches!(
+            classify_response(200, None, ok, &sent(1)),
+            BatchOutcome::Results(_)
+        ));
+        for bad in [
+            r#""not-a-uuid""#,
+            r#""727FFC20-3F8C-50B6-8897-C8B371328F89""#,
+            r#""secret-token-value""#,
+            "5",
+            r#"{"x":1}"#,
+        ] {
+            let body = format!(
+                r#"{{"batch_id":"b-1","results":[{{"index":0,"record_id":{bad},"status":"accepted"}}]}}"#
+            );
+            assert_eq!(
+                classify_response(200, None, body.as_bytes(), &sent(1)),
+                BatchOutcome::Pause(PauseReason::UnexpectedResponse(
+                    "malformed_ok_response".into()
+                )),
+                "{bad}"
             );
         }
     }
