@@ -326,7 +326,12 @@ impl LedgerStore {
         let dogfood_event_id = Uuid::now_v7().to_string();
         let dogfood_origin_profile = dogfood_origin_profile();
 
-        self.conn.execute(
+        // One transaction for the receipt and, when the opt-in metadata sync
+        // is active, its outbox row (ADR-0028 D6). Joins an enclosing
+        // transaction as a savepoint.
+        let tx =
+            crate::transaction::begin(&mut self.conn, rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute(
             "INSERT INTO receipts (task_id, plan_id, contract_revision, actual_duration_secs,
                                     actual_usage_json, outcome_json, recorded_at,
                                     tool_call_count, model, provider, task_features_json,
@@ -354,9 +359,11 @@ impl LedgerStore {
         )?;
 
         // See `insert_plan`'s identical rationale: `dogfood_ingested_at`
-        // is stamped only after the receipt's own durable INSERT returns.
+        // is stamped only after the receipt's own INSERT returns. Both
+        // statements, and the sync outbox row, are in the one transaction
+        // opened above, so they commit or roll back together.
         let ingested_at = rfc3339(time::OffsetDateTime::now_utc())?;
-        self.conn.execute(
+        tx.execute(
             "UPDATE receipts SET dogfood_ingested_at = ?1 WHERE task_id = ?2 AND plan_id = ?3",
             rusqlite::params![
                 ingested_at,
@@ -364,6 +371,8 @@ impl LedgerStore {
                 receipt.plan_id.0.to_string()
             ],
         )?;
+        crate::sync_outbox::after_receipt_recorded(&tx, &receipt.task_id.to_string());
+        tx.commit()?;
         Ok(())
     }
 }

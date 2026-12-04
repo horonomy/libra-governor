@@ -770,7 +770,9 @@ dependencies = [
 name = "libra-governor-domain"
 version = "0.0.5"
 dependencies = [
+ "hmac",
  "jiff",
+ "jsonschema",
  "serde",
  "serde_json",
  "sha2",
@@ -847,10 +849,12 @@ dependencies = [
 name = "libra-governor-ledger"
 version = "0.0.5"
 dependencies = [
+ "jsonschema",
  "libra-governor-domain",
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror",
  "time",

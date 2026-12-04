@@ -19,12 +19,11 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use libra_governor_domain::gj3::{
-    self, CohortAggregator, CohortTask, Coverage, CoverageFlag, OutcomeClass, TaskInputs,
-};
-use libra_governor_domain::{Estimate, ResourceAmount};
+use libra_governor_domain::gj3::{self, CohortAggregator, CohortTask, CoverageFlag, OutcomeClass};
+use libra_governor_domain::sync_record::SyncAmount;
 use libra_governor_ledger::{
-    DashboardTaskFilter, DashboardTaskRow, LedgerError, LedgerStore, USAGE_BASIS_FRESH_DEDUP_V1,
+    task_facts_view, ClosedTaskFacts, DashboardTaskFilter, DashboardTaskRow, LedgerError,
+    LedgerStore,
 };
 use libra_governor_local_ui::{DashboardReadModel, MetricsQuery, ReadError, TaskListQuery};
 use serde_json::{json, Map, Value};
@@ -133,101 +132,15 @@ fn with(mut base: Map<String, Value>, extra: Value) -> Value {
     Value::Object(base)
 }
 
-// ---- Amounts ---------------------------------------------------------------
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Unit {
-    UsdCents,
-    Tokens,
-}
-
-impl Unit {
-    fn name(self) -> &'static str {
-        match self {
-            Unit::UsdCents => "usd_cents",
-            Unit::Tokens => "tokens",
-        }
-    }
-    fn domain(self) -> gj3::AmountUnit {
-        match self {
-            Unit::UsdCents => gj3::AmountUnit::UsdCents,
-            Unit::Tokens => gj3::AmountUnit::Tokens,
-        }
-    }
-}
-
-/// An amount as the contract shapes it. `value: None` forces basis `unknown`.
-#[derive(Clone, Copy)]
-struct Fig {
-    value: Option<i64>,
-    unit: Unit,
-    basis: &'static str,
-    source: &'static str,
-}
-
-impl Fig {
-    fn unknown(unit: Unit) -> Self {
-        Self {
-            value: None,
-            unit,
-            basis: "unknown",
-            source: "unknown",
-        }
-    }
-    fn json(self) -> Value {
-        let (basis, source) = match self.value {
-            Some(_) => (self.basis, self.source),
-            None => ("unknown", "unknown"),
-        };
-        json!({"value": self.value, "unit": self.unit.name(), "basis": basis, "source": source})
-    }
-    fn domain(self) -> gj3::Amount {
-        gj3::Amount {
-            value: self.value.and_then(|v| u64::try_from(v).ok()),
-            unit: self.unit.domain(),
-        }
-    }
-}
-
-fn estimate_fig(amount: Option<&ResourceAmount>, basis: &'static str) -> Fig {
-    match amount {
-        Some(ResourceAmount::Tokens(n)) => Fig {
-            value: i64::try_from(*n).ok(),
-            unit: Unit::Tokens,
-            basis,
-            source: "estimator",
-        },
-        Some(ResourceAmount::UsdCents(c)) if *c >= 0 => Fig {
-            value: Some(*c),
-            unit: Unit::UsdCents,
-            basis,
-            source: "estimator",
-        },
-        // Quota percent has no unit in the contract's amount enum.
-        _ => Fig::unknown(Unit::Tokens),
-    }
-}
-
 // ---- Per-task mapping --------------------------------------------------------
+//
+// The amounts, coverage and GJ3 facts come from the ledger's shared derivation
+// (`task_facts_view`), the same one the metadata-sync record uses, so the
+// dashboard and the sync can never disagree about a task.
 
 struct TaskView {
     json: Value,
-    closed: Option<ClosedFacts>,
-}
-
-struct ClosedFacts {
-    outcome: OutcomeClass,
-    facts: gj3::TaskFacts,
-    coverage: Coverage,
-}
-
-fn outcome_of(row: &DashboardTaskRow) -> OutcomeClass {
-    match row.authoritative_outcome_kind.as_deref() {
-        Some("completed") => OutcomeClass::Succeeded,
-        Some("failed") => OutcomeClass::Failed,
-        Some("aborted") => OutcomeClass::Abandoned,
-        _ => OutcomeClass::Unattested,
-    }
+    closed: Option<ClosedTaskFacts>,
 }
 
 fn outcome_name(o: OutcomeClass) -> &'static str {
@@ -247,111 +160,13 @@ fn flag_name(f: CoverageFlag) -> &'static str {
     }
 }
 
-/// Only the capture source that wrote the receipt is `covered`; every other
-/// source is `unknown` (the ledger does not record that it was absent).
-fn coverage_of(provider: Option<&str>, has_receipt: bool) -> (Coverage, &'static str) {
-    let mut c = Coverage {
-        hooks: CoverageFlag::Unknown,
-        gateway: CoverageFlag::Unknown,
-        codex: CoverageFlag::Unknown,
-    };
-    if !has_receipt {
-        return (c, "unknown");
-    }
-    match provider {
-        Some("claude-code") => {
-            c.hooks = CoverageFlag::Covered;
-            (c, "hooks_transcript")
-        }
-        Some("codex") => {
-            c.codex = CoverageFlag::Covered;
-            (c, "codex")
-        }
-        _ => (c, "unknown"),
-    }
-}
-
-fn parse_estimate(row: &DashboardTaskRow) -> Option<Estimate> {
-    row.plan_estimate_json
-        .as_deref()
-        .and_then(|s| serde_json::from_str(s).ok())
+fn amount_json(a: SyncAmount) -> Value {
+    serde_json::to_value(a).unwrap_or(Value::Null)
 }
 
 fn task_view(row: &DashboardTaskRow) -> TaskView {
-    let estimate = parse_estimate(row);
-    let p50 = estimate_fig(
-        estimate.as_ref().and_then(|e| e.resource_p50.as_ref()),
-        "estimate_p50",
-    );
-    let p90 = estimate_fig(
-        estimate.as_ref().and_then(|e| e.resource_p90.as_ref()),
-        "estimate_p90",
-    );
-    let (coverage, token_source) = coverage_of(
-        row.receipt.as_ref().and_then(|r| r.provider.as_deref()),
-        row.receipt.is_some(),
-    );
-    let outcome = outcome_of(row);
-
-    // Settled: only fresh-dedup token usage is comparable (migration 0019);
-    // anything else is unknown, never rescaled and never 0.
-    let settled = match &row.receipt {
-        Some(r) if r.usage_basis.as_deref() == Some(USAGE_BASIS_FRESH_DEDUP_V1) => {
-            let usage: Vec<ResourceAmount> =
-                serde_json::from_str(&r.actual_usage_json).unwrap_or_default();
-            let tokens: Vec<u64> = usage
-                .iter()
-                .filter_map(|a| match a {
-                    ResourceAmount::Tokens(n) => Some(*n),
-                    _ => None,
-                })
-                .collect();
-            if tokens.is_empty() {
-                Fig::unknown(p90.unit)
-            } else {
-                Fig {
-                    value: i64::try_from(tokens.iter().fold(0u64, |a, n| a.saturating_add(*n)))
-                        .ok(),
-                    unit: Unit::Tokens,
-                    basis: "tokens",
-                    source: token_source,
-                }
-            }
-        }
-        _ => Fig::unknown(p90.unit),
-    };
-    // Per-task holds are not read from the ledger yet (gap).
-    let held = Fig::unknown(settled.unit);
-
-    let duration_ms = row.receipt.as_ref().map(|r| {
-        u64::try_from(r.actual_duration_secs.max(0))
-            .unwrap_or(0)
-            .saturating_mul(1000)
-    });
-    let closed = row.receipt.as_ref().zip(duration_ms).map(|(_, d)| {
-        let facts = gj3::task_facts(&TaskInputs {
-            outcome_class: outcome,
-            duration_ms: d,
-            settled: settled.domain(),
-            admission_p90: p90.domain(),
-            duration_p90_ms: estimate
-                .as_ref()
-                .and_then(|e| e.duration_p90_secs)
-                .map(|s| s.saturating_mul(1000)),
-            // The ledger records no loop detection, post-hoc regret or
-            // boundary crossing; they stay unknown (gap).
-            loop_detected: false,
-            post_hoc_regret: None,
-            unauthorized_boundary_crossing: None,
-        });
-        ClosedFacts {
-            outcome,
-            facts,
-            coverage,
-        }
-    });
-
-    let gj3_json = closed.as_ref().map(|c| {
+    let v = task_facts_view(row);
+    let gj3_json = v.closed.as_ref().map(|c| {
         json!({
             "definitions_version": gj3::DEFINITIONS_VERSION,
             "on_budget": c.facts.on_budget,
@@ -365,23 +180,26 @@ fn task_view(row: &DashboardTaskRow) -> TaskView {
         "state": if row.receipt.is_some() { "closed" } else { "open" },
         "started_at": row.created_at,
         "closed_at": row.receipt.as_ref().map(|r| r.recorded_at.clone()),
-        "duration_ms": duration_ms,
-        "outcome_class": outcome_name(outcome),
-        "settled": settled.json(),
-        "held": held.json(),
-        "admission_p50": p50.json(),
-        "admission_p90": p90.json(),
+        "duration_ms": v.closed.as_ref().map(|c| c.duration_ms),
+        "outcome_class": outcome_name(v.outcome),
+        "settled": amount_json(v.settled),
+        "held": amount_json(v.held),
+        "admission_p50": amount_json(v.admission_p50),
+        "admission_p90": amount_json(v.admission_p90),
         // The ledger stores no per-task guarantee; never guess a stronger one.
         "guarantee": "unknown",
         "coverage": {
-            "hooks": flag_name(coverage.hooks),
-            "gateway": flag_name(coverage.gateway),
-            "codex": flag_name(coverage.codex),
+            "hooks": flag_name(v.coverage.hooks),
+            "gateway": flag_name(v.coverage.gateway),
+            "codex": flag_name(v.coverage.codex),
         },
         "ledger_freshness": Value::Null,
         "gj3": gj3_json,
     });
-    TaskView { json, closed }
+    TaskView {
+        json,
+        closed: v.closed,
+    }
 }
 
 // ---- Cursor and time parsing ---------------------------------------------------
@@ -667,14 +485,15 @@ impl DashboardReadModel for LedgerReadModel {
 
 fn budget_amounts(status: &Value) -> Value {
     let a = &status["amounts_usd_cents"];
-    let fig = |key: &str, basis: &'static str| {
-        Fig {
-            value: a.get(key).and_then(Value::as_i64),
-            unit: Unit::UsdCents,
-            basis,
-            source: "ledger",
+    // Signed pass-through: `remaining` is `cap - used - reserved` and is
+    // negative when the budget is overdrawn. That is real information, so it is
+    // shown, not hidden (the contract's `value` has no minimum). Only the sync
+    // record path, whose amounts are unsigned, drops a negative value.
+    let fig = |key: &str, basis: &'static str| match a.get(key).and_then(Value::as_i64) {
+        Some(v) => json!({"value": v, "unit": "usd_cents", "basis": basis, "source": "ledger"}),
+        None => {
+            json!({"value": null, "unit": "usd_cents", "basis": "unknown", "source": "unknown"})
         }
-        .json()
     };
     json!({
         "monthly_cap": fig("monthly_cap", "list_price_equivalent_usd"),
@@ -721,7 +540,7 @@ mod tests {
     use super::*;
     use libra_governor_domain::{
         CompletionContract, CompletionCriterion, ExecutionOutcome, ExecutionPlan, ExecutionReceipt,
-        TaskIdentity,
+        ResourceAmount, TaskIdentity,
     };
 
     fn at(secs: i64) -> OffsetDateTime {
@@ -947,15 +766,26 @@ mod tests {
     }
 
     #[test]
-    fn estimate_fig_never_invents_a_value() {
-        assert!(estimate_fig(None, "estimate_p90").value.is_none());
-        assert!(
-            estimate_fig(Some(&ResourceAmount::QuotaPercent(5.0)), "estimate_p90")
-                .value
-                .is_none()
-        );
-        let f = estimate_fig(Some(&ResourceAmount::Tokens(7)), "estimate_p90").json();
-        assert_eq!(f["basis"], "estimate_p90");
-        assert_eq!(f["source"], "estimator");
+    fn a_negative_remaining_renders_as_the_signed_overdrawn_figure() {
+        let status = json!({"amounts_usd_cents": {
+            "monthly_cap": 1000, "settled": 1100, "held": 20, "remaining": -120}});
+        let a = budget_amounts(&status);
+        assert_eq!(a["remaining"]["value"], -120);
+        assert_eq!(a["remaining"]["unit"], "usd_cents");
+        assert_eq!(a["remaining"]["basis"], "list_price_equivalent_usd");
+        assert_eq!(a["remaining"]["source"], "ledger");
+        assert_eq!(a["held"]["basis"], "reservation_hold");
+        assert_eq!(a["monthly_cap"]["value"], 1000);
+    }
+
+    #[test]
+    fn a_missing_budget_amount_is_unknown_not_zero() {
+        let a = budget_amounts(&json!({"amounts_usd_cents": {"monthly_cap": 1000}}));
+        assert_eq!(a["monthly_cap"]["value"], 1000);
+        for k in ["settled", "held", "remaining"] {
+            assert!(a[k]["value"].is_null(), "{k}");
+            assert_eq!(a[k]["basis"], "unknown");
+            assert_eq!(a[k]["source"], "unknown");
+        }
     }
 }

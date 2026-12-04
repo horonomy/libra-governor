@@ -55,11 +55,20 @@ impl LedgerStore {
         &self,
         filter: &DashboardTaskFilter,
     ) -> Result<Vec<DashboardTaskRow>, LedgerError> {
+        Self::task_rows_on(&self.conn, filter)
+    }
+
+    /// The same read through any connection, so a caller already inside a
+    /// ledger transaction reads its own uncommitted writes.
+    pub(crate) fn task_rows_on(
+        conn: &rusqlite::Connection,
+        filter: &DashboardTaskFilter,
+    ) -> Result<Vec<DashboardTaskRow>, LedgerError> {
         let (before_created, before_id) = match &filter.before {
             Some((c, i)) => (Some(c.as_str()), Some(i.as_str())),
             None => (None, None),
         };
-        let mut stmt = self.conn.prepare(
+        let mut stmt = conn.prepare(
             "SELECT task_id, created_at FROM tasks
              WHERE (?1 IS NULL OR created_at >= ?1)
                AND (?2 IS NULL OR created_at < ?2)
@@ -84,8 +93,7 @@ impl LedgerStore {
 
         let mut rows = Vec::with_capacity(heads.len());
         for (task_id, created_at) in heads {
-            let plan_estimate_json: Option<String> = self
-                .conn
+            let plan_estimate_json: Option<String> = conn
                 .query_row(
                     "SELECT estimate_json FROM plans
                      WHERE task_id = ?1 AND estimate_json IS NOT NULL
@@ -94,8 +102,7 @@ impl LedgerStore {
                     |r| r.get(0),
                 )
                 .optional()?;
-            let receipt = self
-                .conn
+            let receipt = conn
                 .query_row(
                     "SELECT recorded_at, actual_duration_secs, actual_usage_json,
                             usage_basis, provider
@@ -113,8 +120,7 @@ impl LedgerStore {
                     },
                 )
                 .optional()?;
-            let authoritative_outcome_kind: Option<String> = self
-                .conn
+            let authoritative_outcome_kind: Option<String> = conn
                 .query_row(
                     "SELECT outcome_kind FROM outcome_attestations
                      WHERE task_id = ?1 AND authoritative = 1

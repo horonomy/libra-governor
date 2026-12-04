@@ -46,6 +46,8 @@ mod session;
 mod shared_pool;
 mod shared_pool_retention;
 mod store;
+mod sync_outbox;
+mod task_facts;
 mod transaction;
 mod write;
 
@@ -55,6 +57,8 @@ pub use extension::{
 };
 pub use gateway::{GatewayRequestClose, GatewayRequestOpen};
 pub use migrations::latest_known_version;
+pub use sync_outbox::{SyncApproval, SyncLifecycle, SyncStateRow, SYNC_OUTBOX_ROW_CAP};
+pub use task_facts::{task_facts_view, ClosedTaskFacts, TaskFactsView};
 
 /// Denomination marker stored in `receipts.usage_basis` for usage measured
 /// as deduplicated fresh tokens (input + cache_creation + output, no
@@ -141,4 +145,9 @@ pub enum LedgerError {
     /// so it is refused rather than replayed as `AlreadyGranted`.
     #[error("idempotency key belongs to a recorded charge, not a hold")]
     SharedPoolKeyConflict,
+    /// An opt-in metadata-sync state transition that is not allowed, or an
+    /// approval the current state cannot take (HORO-2902). Never carries
+    /// record content.
+    #[error("sync state: {0}")]
+    SyncState(&'static str),
 }

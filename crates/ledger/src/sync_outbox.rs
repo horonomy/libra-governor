@@ -1,0 +1,1243 @@
+//! Opt-in metadata-sync outbox (HORO-2902, ADR-0028 D6/D9).
+//!
+//! Default off: in state `not_enrolled` nothing is written anywhere. A row is
+//! queued only in state `active` (enrolled and operator-approved), in the same
+//! transaction that records the task's receipt, and never back-filled.
+//!
+//! Known limitation (ADR-0028 D6 says "closes or settles" and names no later
+//! trigger): a record is queued when the receipt is recorded. An outcome
+//! attested after the receipt does not produce a new revision, so such a task
+//! stays `unattested` on the control plane until a later receipt changes its
+//! facts. The ledger's `receipts` insert is the only close event.
+//!
+//! Counting notes: `sync_gap` is incremented once per receipt while paused
+//! (a second receipt for the same task counts again), and the row cap drops
+//! only unleased rows, so leased rows can hold the outbox above the cap.
+//!
+//! Sync can never break the ledger write that triggers it: the enqueue runs in
+//! its own savepoint, and a failure there rolls back only the enqueue and is
+//! counted in the `sync_gap` loss counter.
+
+use std::collections::BTreeMap;
+
+use libra_governor_domain::sync_record::{
+    self, SyncCoverage, SyncGuarantee, SyncRecordInputs, SyncTaskRecordV1,
+};
+use rusqlite::{params, Connection, OptionalExtension};
+use sha2::{Digest, Sha256};
+use time::format_description::well_known::Rfc3339;
+use uuid::Uuid;
+
+use crate::{task_facts_view, DashboardTaskFilter, LedgerError, LedgerStore};
+
+/// Maximum queued rows. The ADR names a row cap but no value; on overflow the
+/// oldest unleased rows are dropped and counted in `sync_gap`.
+pub const SYNC_OUTBOX_ROW_CAP: i64 = 5_000;
+
+/// Lifecycle of the opt-in sync (ADR-0028 D6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncLifecycle {
+    NotEnrolled,
+    EnrolledUnapproved,
+    Active,
+    Disabled,
+    PausedByOperator,
+    PausedSchemaChange,
+    /// Delivery paused by a response the client must not retry (D9 table).
+    PausedDelivery,
+}
+
+impl SyncLifecycle {
+    fn from_db(s: &str) -> Self {
+        match s {
+            "enrolled_unapproved" => Self::EnrolledUnapproved,
+            "active" => Self::Active,
+            "disabled" => Self::Disabled,
+            "paused_by_operator" => Self::PausedByOperator,
+            "paused_schema_change" => Self::PausedSchemaChange,
+            "paused_delivery" => Self::PausedDelivery,
+            _ => Self::NotEnrolled,
+        }
+    }
+
+    /// The stored/exposed name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NotEnrolled => "not_enrolled",
+            Self::EnrolledUnapproved => "enrolled_unapproved",
+            Self::Active => "active",
+            Self::Disabled => "disabled",
+            Self::PausedByOperator => "paused_by_operator",
+            Self::PausedSchemaChange => "paused_schema_change",
+            Self::PausedDelivery => "paused_delivery",
+        }
+    }
+
+    fn is_paused(self) -> bool {
+        matches!(
+            self,
+            Self::PausedByOperator | Self::PausedSchemaChange | Self::PausedDelivery
+        )
+    }
+}
+
+/// The sync state row. Never contains the transport credential; `salt` is
+/// deliberately not exposed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncStateRow {
+    pub state: SyncLifecycle,
+    pub pause_reason: Option<String>,
+    pub installation_id: Option<Uuid>,
+    pub endpoint: Option<String>,
+    pub allow_private_network: bool,
+    pub approved_digest: Option<String>,
+    pub member_alias: Option<String>,
+    pub gap_count: u64,
+    pub gap_since: Option<String>,
+    pub consecutive_failures: u64,
+    pub next_retry_at: Option<String>,
+    pub last_ack_at: Option<String>,
+    pub batch_conflict_count: u64,
+    pub record_conflict_count: u64,
+    pub duplicate_acked_count: u64,
+}
+
+/// What the operator approves together with the digest.
+#[derive(Debug, Clone)]
+pub struct SyncApproval {
+    /// The installation-level pool's STABLE local id (not a month-window id:
+    /// the local budget's `metered:local-budget/monthly-YYYY-MM` pool id is
+    /// month-scoped, so pass `metered:local-budget/monthly`). The ledger
+    /// derives the opaque `pool_id` from it with the installation salt.
+    pub local_pool_id: String,
+    /// Canonical JSON bytes of the approved policy file. The ledger derives
+    /// `policy_fingerprint` (HMAC-SHA256 with the installation salt) from it.
+    pub canonical_policy: Vec<u8>,
+    /// Operator-set display alias; never defaulted from the OS user, host or git.
+    pub member_alias: Option<String>,
+    pub pricing_version: String,
+}
+
+fn now_text() -> String {
+    time::OffsetDateTime::now_utc()
+        .format(&Rfc3339)
+        .unwrap_or_else(|_| "1970-01-01T00:00:00Z".to_string())
+}
+
+/// Structural endpoint check only; the resolved-address deny-list is the
+/// delivery lane's job (ADR-0028 D6). Strict on purpose: `https://host[:port][/path]`,
+/// or `http://` for a loopback literal (test use). No userinfo, query,
+/// fragment, whitespace or other scheme. The value is never echoed in errors.
+fn endpoint_is_acceptable(endpoint: &str) -> bool {
+    if endpoint.is_empty()
+        || endpoint.len() > 512
+        || endpoint
+            .bytes()
+            .any(|b| b.is_ascii_control() || matches!(b, b' ' | b'\\' | b'?' | b'#'))
+    {
+        return false;
+    }
+    let (https, rest) = match endpoint.strip_prefix("https://") {
+        Some(r) => (true, r),
+        None => match endpoint.strip_prefix("http://") {
+            Some(r) => (false, r),
+            None => return false,
+        },
+    };
+    let authority = rest.split('/').next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    let host = if let Some(v6) = authority.strip_prefix('[') {
+        match v6.split_once(']') {
+            Some((h, tail)) if tail.is_empty() || tail.starts_with(':') => format!("[{h}]"),
+            _ => return false,
+        }
+    } else {
+        authority.split(':').next().unwrap_or("").to_string()
+    };
+    if host.is_empty() || host == "[]" {
+        return false;
+    }
+    if let Some((_, port)) = authority.rsplit_once(':') {
+        if !authority.ends_with(']')
+            && !(port.len() <= 5 && !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
+        {
+            return false;
+        }
+    }
+    https || matches!(host.as_str(), "127.0.0.1" | "localhost" | "[::1]")
+}
+
+fn state_err(msg: &'static str) -> LedgerError {
+    LedgerError::SyncState(msg)
+}
+
+fn sql_u64(v: i64) -> u64 {
+    u64::try_from(v).unwrap_or(0)
+}
+
+fn read_state(conn: &Connection) -> Result<SyncStateRow, LedgerError> {
+    Ok(conn.query_row(
+        "SELECT state, pause_reason, installation_id, endpoint, allow_private_network,
+                approved_digest, member_alias, gap_count, gap_since, consecutive_failures,
+                next_retry_at, last_ack_at, batch_conflict_count, record_conflict_count,
+                duplicate_acked_count
+         FROM sync_state WHERE singleton = 1",
+        [],
+        |r| {
+            Ok(SyncStateRow {
+                state: SyncLifecycle::from_db(&r.get::<_, String>(0)?),
+                pause_reason: r.get(1)?,
+                installation_id: r
+                    .get::<_, Option<String>>(2)?
+                    .and_then(|s| Uuid::parse_str(&s).ok()),
+                endpoint: r.get(3)?,
+                allow_private_network: r.get::<_, i64>(4)? == 1,
+                approved_digest: r.get(5)?,
+                member_alias: r.get(6)?,
+                gap_count: sql_u64(r.get(7)?),
+                gap_since: r.get(8)?,
+                consecutive_failures: sql_u64(r.get(9)?),
+                next_retry_at: r.get(10)?,
+                last_ack_at: r.get(11)?,
+                batch_conflict_count: sql_u64(r.get(12)?),
+                record_conflict_count: sql_u64(r.get(13)?),
+                duplicate_acked_count: sql_u64(r.get(14)?),
+            })
+        },
+    )?)
+}
+
+fn bump_gap(conn: &Connection, n: i64, now: &str) -> Result<(), LedgerError> {
+    if n > 0 {
+        conn.execute(
+            "UPDATE sync_state SET gap_count = gap_count + ?1,
+                    gap_since = COALESCE(gap_since, ?2) WHERE singleton = 1",
+            params![n, now],
+        )?;
+    }
+    Ok(())
+}
+
+fn set_state(
+    conn: &Connection,
+    state: SyncLifecycle,
+    reason: Option<&str>,
+    now: &str,
+) -> Result<(), LedgerError> {
+    conn.execute(
+        "UPDATE sync_state SET state = ?1, pause_reason = ?2, updated_at = ?3
+         WHERE singleton = 1",
+        params![state.as_str(), reason, now],
+    )?;
+    Ok(())
+}
+
+/// Digest of the facts a record carries, without `revision` and `record_id`,
+/// so identical facts re-recorded do not create a new revision.
+fn facts_digest(record: &SyncTaskRecordV1) -> String {
+    let mut v = serde_json::to_value(record).expect("a record always serializes");
+    if let Some(o) = v.as_object_mut() {
+        o.remove("revision");
+        o.remove("record_id");
+    }
+    let bytes = sync_record::canonical_json(&v);
+    sync_record::hex(&Sha256::digest(bytes))
+}
+
+fn coverage(c: libra_governor_domain::gj3::Coverage) -> SyncCoverage {
+    SyncCoverage {
+        hooks: c.hooks,
+        gateway: c.gateway,
+        codex: c.codex,
+    }
+}
+
+impl LedgerStore {
+    /// The sync state (default `not_enrolled`).
+    pub fn sync_state(&self) -> Result<SyncStateRow, LedgerError> {
+        read_state(&self.conn)
+    }
+
+    /// Rows waiting for delivery.
+    pub fn sync_outbox_pending(&self) -> Result<u64, LedgerError> {
+        Ok(sql_u64(self.conn.query_row(
+            "SELECT COUNT(*) FROM sync_outbox",
+            [],
+            |r| r.get(0),
+        )?))
+    }
+
+    /// Dead-lettered rows by reason.
+    pub fn sync_dead_letter_counts(&self) -> Result<BTreeMap<String, u64>, LedgerError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT reason, COUNT(*) FROM sync_dead_letter GROUP BY reason")?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, sql_u64(r.get(1)?))))?
+            .collect::<Result<BTreeMap<_, _>, _>>()?;
+        Ok(rows)
+    }
+
+    /// The oldest queued payloads, as they would be sent (the preview source).
+    pub fn sync_outbox_payloads(&self, limit: u32) -> Result<Vec<String>, LedgerError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT payload FROM sync_outbox ORDER BY seq LIMIT ?1")?;
+        let rows = stmt
+            .query_map([i64::from(limit)], |r| r.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// `not_enrolled | disabled -> enrolled_unapproved`. Nothing is queued.
+    pub fn sync_enroll(
+        &mut self,
+        installation_id: Uuid,
+        salt: [u8; 32],
+        endpoint: &str,
+        allow_private_network: bool,
+    ) -> Result<(), LedgerError> {
+        if !endpoint_is_acceptable(endpoint) {
+            return Err(state_err("endpoint is not an acceptable https URL"));
+        }
+        let now = now_text();
+        let tx =
+            crate::transaction::begin(&mut self.conn, rusqlite::TransactionBehavior::Immediate)?;
+        let st = read_state(&tx)?.state;
+        if !matches!(st, SyncLifecycle::NotEnrolled | SyncLifecycle::Disabled) {
+            return Err(state_err("already enrolled; disable first to re-enrol"));
+        }
+        tx.execute(
+            "UPDATE sync_state SET installation_id = ?1, salt = ?2, endpoint = ?3,
+                    allow_private_network = ?4 WHERE singleton = 1",
+            params![
+                installation_id.to_string(),
+                salt.to_vec(),
+                endpoint,
+                allow_private_network
+            ],
+        )?;
+        set_state(&tx, SyncLifecycle::EnrolledUnapproved, None, &now)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Approve the exact field-set digest: `enrolled_unapproved | paused_schema_change
+    /// -> active`. Rows serialized under an older digest are dead-lettered with
+    /// reason `schema_changed` and counted in `sync_gap`; nothing already
+    /// closed is back-filled.
+    pub fn sync_approve(
+        &mut self,
+        expect_digest: &str,
+        approval: &SyncApproval,
+    ) -> Result<(), LedgerError> {
+        let current = sync_record::field_set_digest();
+        if expect_digest != current {
+            return Err(state_err("approved digest does not match this build"));
+        }
+        if approval.local_pool_id.trim().is_empty() || approval.local_pool_id.len() > 256 {
+            return Err(state_err("a stable local pool id is required"));
+        }
+        if approval.canonical_policy.is_empty() {
+            return Err(state_err("canonical policy bytes are required"));
+        }
+        let alias_ok = approval.member_alias.as_deref().is_none_or(|a| {
+            (1..=64).contains(&a.len())
+                && a.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'.' | b'_' | b'-'))
+        });
+        if !alias_ok {
+            return Err(state_err("member alias does not match the contract"));
+        }
+        if approval.pricing_version.is_empty() || approval.pricing_version.len() > 64 {
+            return Err(state_err("pricing version must be 1..=64 characters"));
+        }
+        let now = now_text();
+        let tx =
+            crate::transaction::begin(&mut self.conn, rusqlite::TransactionBehavior::Immediate)?;
+        let st = read_state(&tx)?.state;
+        if !matches!(
+            st,
+            SyncLifecycle::EnrolledUnapproved | SyncLifecycle::PausedSchemaChange
+        ) {
+            return Err(state_err("approval needs an enrolled, unapproved sync"));
+        }
+        // The salt never leaves the ledger: both HMACs are computed here.
+        let salt: Vec<u8> = tx
+            .query_row("SELECT salt FROM sync_state WHERE singleton = 1", [], |r| {
+                r.get::<_, Option<Vec<u8>>>(0)
+            })?
+            .ok_or_else(|| state_err("enrolment has no salt"))?;
+        let pool_opaque_id = sync_record::opaque_id(&salt, &approval.local_pool_id);
+        let policy_fingerprint = sync_record::policy_fingerprint(&salt, &approval.canonical_policy);
+        let stale = tx.execute(
+            "INSERT INTO sync_dead_letter (record_id, local_task_id, revision, reason, dead_at, payload)
+             SELECT record_id, local_task_id, revision, 'schema_changed', ?1, payload
+             FROM sync_outbox WHERE field_set_digest != ?2",
+            params![now, current],
+        )?;
+        tx.execute(
+            "DELETE FROM sync_outbox WHERE field_set_digest != ?1",
+            [&current],
+        )?;
+        bump_gap(&tx, i64::try_from(stale).unwrap_or(i64::MAX), &now)?;
+        tx.execute(
+            "UPDATE sync_state SET approved_digest = ?1, pool_opaque_id = ?2,
+                    policy_fingerprint = ?3, member_alias = ?4, pricing_version = ?5
+             WHERE singleton = 1",
+            params![
+                current,
+                pool_opaque_id,
+                policy_fingerprint,
+                approval.member_alias,
+                approval.pricing_version
+            ],
+        )?;
+        set_state(&tx, SyncLifecycle::Active, None, &now)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// `active -> paused_by_operator`: stop enqueuing; queued rows are kept.
+    pub fn sync_pause(&mut self) -> Result<(), LedgerError> {
+        self.pause_with(SyncLifecycle::PausedByOperator, Some("operator"))
+    }
+
+    /// `active -> paused_delivery` with the D9 reason (never record content).
+    pub fn sync_pause_delivery(&mut self, reason: &str) -> Result<(), LedgerError> {
+        self.pause_with(SyncLifecycle::PausedDelivery, Some(reason))
+    }
+
+    fn pause_with(&mut self, to: SyncLifecycle, reason: Option<&str>) -> Result<(), LedgerError> {
+        let now = now_text();
+        let tx =
+            crate::transaction::begin(&mut self.conn, rusqlite::TransactionBehavior::Immediate)?;
+        if read_state(&tx)?.state != SyncLifecycle::Active {
+            return Err(state_err("only an active sync can be paused"));
+        }
+        set_state(&tx, to, reason, &now)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// `paused_by_operator | paused_delivery -> active`. A schema pause needs
+    /// a fresh approval instead.
+    pub fn sync_resume(&mut self) -> Result<(), LedgerError> {
+        let now = now_text();
+        let tx =
+            crate::transaction::begin(&mut self.conn, rusqlite::TransactionBehavior::Immediate)?;
+        let state = read_state(&tx)?;
+        if !matches!(
+            state.state,
+            SyncLifecycle::PausedByOperator | SyncLifecycle::PausedDelivery
+        ) {
+            return Err(state_err("nothing to resume"));
+        }
+        if state.approved_digest.as_deref() != Some(sync_record::field_set_digest().as_str()) {
+            set_state(
+                &tx,
+                SyncLifecycle::PausedSchemaChange,
+                Some("schema_changed"),
+                &now,
+            )?;
+            tx.commit()?;
+            return Err(state_err("field set changed; approve the new digest"));
+        }
+        tx.execute(
+            "UPDATE sync_state SET consecutive_failures = 0, next_retry_at = NULL
+             WHERE singleton = 1",
+            [],
+        )?;
+        set_state(&tx, SyncLifecycle::Active, None, &now)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Any enrolled state -> `disabled`: clears the outbox, the dead letters,
+    /// revisions, the approval and the salt. Idempotent.
+    pub fn sync_disable(&mut self) -> Result<(), LedgerError> {
+        let now = now_text();
+        let tx =
+            crate::transaction::begin(&mut self.conn, rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute_batch(
+            "DELETE FROM sync_outbox; DELETE FROM sync_dead_letter; DELETE FROM sync_task_revisions;",
+        )?;
+        tx.execute(
+            "UPDATE sync_state SET installation_id = NULL, salt = NULL, endpoint = NULL,
+                    allow_private_network = 0, approved_digest = NULL, pool_opaque_id = NULL,
+                    policy_fingerprint = NULL, member_alias = NULL, pricing_version = NULL,
+                    gap_count = 0, gap_since = NULL, consecutive_failures = 0,
+                    next_retry_at = NULL, last_ack_at = NULL, batch_conflict_count = 0,
+                    record_conflict_count = 0, duplicate_acked_count = 0
+             WHERE singleton = 1",
+            [],
+        )?;
+        let st = read_state(&tx)?.state;
+        if st != SyncLifecycle::NotEnrolled {
+            set_state(&tx, SyncLifecycle::Disabled, None, &now)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Keep the pricing version on queued records current. A no-op unless sync
+    /// is active and the value changed, so it costs nothing when sync is off.
+    pub fn sync_note_pricing_version(&mut self, pricing_version: &str) -> Result<(), LedgerError> {
+        // Read first so a sync-off installation takes no write lock.
+        let stale: bool = self.conn.query_row(
+            "SELECT state = 'active' AND (pricing_version IS NULL OR pricing_version != ?1)
+             FROM sync_state WHERE singleton = 1",
+            [pricing_version],
+            |r| r.get(0),
+        )?;
+        if stale {
+            self.conn.execute(
+                "UPDATE sync_state SET pricing_version = ?1
+                 WHERE singleton = 1 AND state = 'active'",
+                [pricing_version],
+            )?;
+        }
+        Ok(())
+    }
+}
+
+/// Called inside the receipt-insert transaction. Never returns an error: a
+/// failure rolls back only the enqueue and is counted as a lost record.
+pub(crate) fn after_receipt_recorded(conn: &Connection, task_id: &str) {
+    let state = match read_state(conn) {
+        Ok(s) => s,
+        Err(_) => return,
+    };
+    // Default off: nothing at all unless enrolled-and-active or paused.
+    if !state.state.is_paused() && state.state != SyncLifecycle::Active {
+        return;
+    }
+    let now = now_text();
+    if state.state.is_paused() {
+        let _ = bump_gap(conn, 1, &now);
+        return;
+    }
+    if conn.execute_batch("SAVEPOINT sync_enqueue").is_err() {
+        return;
+    }
+    match enqueue_active(conn, task_id, &now) {
+        Ok(()) => {
+            let _ = conn.execute_batch("RELEASE sync_enqueue");
+        }
+        Err(_) => {
+            let _ = conn.execute_batch("ROLLBACK TO sync_enqueue; RELEASE sync_enqueue");
+            let _ = bump_gap(conn, 1, &now);
+        }
+    }
+}
+
+/// The `sync_state` columns `enqueue_active` reads: approved digest, salt,
+/// installation id, pool opaque id, policy fingerprint, alias, pricing version.
+type ActiveStateColumns = (
+    Option<String>,
+    Option<Vec<u8>>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+/// `Ok(())` also covers "nothing to queue" (identical facts, or a digest pause).
+fn enqueue_active(conn: &Connection, task_id: &str, now: &str) -> Result<(), LedgerError> {
+    let current_digest = sync_record::field_set_digest();
+    let (approved, salt, installation, pool, policy, alias, pricing): ActiveStateColumns = conn
+        .query_row(
+            "SELECT approved_digest, salt, installation_id, pool_opaque_id, policy_fingerprint,
+                member_alias, pricing_version FROM sync_state WHERE singleton = 1",
+            [],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
+            },
+        )?;
+    // A changed field set pauses sync; this task is counted as lost.
+    if approved.as_deref() != Some(current_digest.as_str()) {
+        set_state(
+            conn,
+            SyncLifecycle::PausedSchemaChange,
+            Some("schema_changed"),
+            now,
+        )?;
+        return bump_gap(conn, 1, now);
+    }
+    let (Some(salt), Some(installation), Some(pool), Some(policy), Some(pricing)) =
+        (salt, installation, pool, policy, pricing)
+    else {
+        return Err(state_err("active sync is missing its approval"));
+    };
+    let installation_id =
+        Uuid::parse_str(&installation).map_err(|_| state_err("bad installation id"))?;
+
+    let row = LedgerStore::task_rows_on(
+        conn,
+        &DashboardTaskFilter {
+            limit: 1,
+            task_id: Some(task_id.to_string()),
+            ..Default::default()
+        },
+    )?
+    .into_iter()
+    .next()
+    .ok_or_else(|| state_err("task row missing"))?;
+    let view = task_facts_view(&row);
+    let Some(closed) = view.closed else {
+        return Err(state_err("task has no receipt"));
+    };
+    let closed_at = row
+        .receipt
+        .as_ref()
+        .map(|r| r.recorded_at.clone())
+        .unwrap_or_default();
+
+    let previous: Option<(i64, String)> = conn
+        .query_row(
+            "SELECT revision, facts_digest FROM sync_task_revisions WHERE local_task_id = ?1",
+            [task_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let revision = previous.as_ref().map_or(1, |(r, _)| r + 1);
+
+    let record = SyncTaskRecordV1::build(SyncRecordInputs {
+        installation_id,
+        revision: u64::try_from(revision).unwrap_or(1),
+        task_id_opaque: sync_record::opaque_id(&salt, task_id),
+        pool_id_opaque: pool,
+        started_at: row.created_at.clone(),
+        closed_at,
+        duration_ms: closed.duration_ms,
+        outcome_class: closed.outcome,
+        settled: view.settled,
+        held: view.held,
+        admission_p50: view.admission_p50,
+        admission_p90: view.admission_p90,
+        duration_p90_ms: view.duration_p90_ms,
+        // The ledger records no per-task guarantee; never guess a stronger one.
+        guarantee: SyncGuarantee::Unknown,
+        coverage: coverage(closed.coverage),
+        pricing_version: pricing,
+        policy_fingerprint: policy,
+        member_alias: alias,
+    })
+    .map_err(|_| state_err("record could not be built"))?;
+
+    let digest = facts_digest(&record);
+    if previous.as_ref().is_some_and(|(_, d)| *d == digest) {
+        return Ok(());
+    }
+    let payload = String::from_utf8(record.canonical_bytes())
+        .map_err(|_| state_err("record is not UTF-8"))?;
+    conn.execute(
+        "INSERT INTO sync_outbox (record_id, local_task_id, revision, field_set_digest, payload, enqueued_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            record.record_id.to_string(),
+            task_id,
+            revision,
+            current_digest,
+            payload,
+            now
+        ],
+    )?;
+    conn.execute(
+        "INSERT INTO sync_task_revisions (local_task_id, revision, facts_digest)
+         VALUES (?1, ?2, ?3)
+         ON CONFLICT(local_task_id) DO UPDATE SET
+            revision = excluded.revision, facts_digest = excluded.facts_digest",
+        params![task_id, revision, digest],
+    )?;
+
+    // Backpressure: drop the oldest unleased rows over the cap and count them.
+    let over: i64 = conn.query_row(
+        "SELECT COUNT(*) - ?1 FROM sync_outbox",
+        [SYNC_OUTBOX_ROW_CAP],
+        |r| r.get(0),
+    )?;
+    if over > 0 {
+        let dropped = conn.execute(
+            "DELETE FROM sync_outbox WHERE seq IN (
+                SELECT seq FROM sync_outbox WHERE batch_id IS NULL ORDER BY seq LIMIT ?1)",
+            [over],
+        )?;
+        bump_gap(conn, i64::try_from(dropped).unwrap_or(i64::MAX), now)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use libra_governor_domain::{
+        CompletionContract, CompletionCriterion, ExecutionOutcome, ExecutionPlan, ExecutionReceipt,
+        ResourceAmount, TaskIdentity,
+    };
+    use time::OffsetDateTime;
+
+    const SALT: [u8; 32] = [7; 32];
+
+    fn now() -> OffsetDateTime {
+        OffsetDateTime::UNIX_EPOCH
+    }
+
+    fn approval() -> SyncApproval {
+        SyncApproval {
+            local_pool_id: "metered:local-budget/monthly".into(),
+            canonical_policy: b"{\"cap\":1}".to_vec(),
+            member_alias: None,
+            pricing_version: "pricing-test".into(),
+        }
+    }
+
+    fn active_store() -> LedgerStore {
+        let mut s = LedgerStore::open_in_memory().unwrap();
+        s.sync_enroll(Uuid::new_v4(), SALT, "https://sync.example.test", false)
+            .unwrap();
+        s.sync_approve(&sync_record::field_set_digest(), &approval())
+            .unwrap();
+        s
+    }
+
+    /// One task with a plan; returns the task id and the plan to receipt.
+    fn seed_task(store: &mut LedgerStore) -> (TaskIdentity, ExecutionPlan, CompletionContract) {
+        let identity = TaskIdentity::new(None);
+        store.insert_task(&identity, now()).unwrap();
+        let contract = CompletionContract::first(vec![CompletionCriterion::required("c")]);
+        store
+            .insert_contract(identity.id, &contract, now())
+            .unwrap();
+        let plan = ExecutionPlan::new(identity.id, contract.revision, None, now());
+        store.insert_plan(&plan).unwrap();
+        (identity, plan, contract)
+    }
+
+    fn receipt(
+        id: &TaskIdentity,
+        plan: &ExecutionPlan,
+        c: &CompletionContract,
+        tokens: u64,
+    ) -> ExecutionReceipt {
+        ExecutionReceipt::new(
+            id.id,
+            c.revision,
+            plan.id,
+            60,
+            vec![ResourceAmount::Tokens(tokens)],
+            ExecutionOutcome::Unknown,
+            // Distinct, ordered times so "the newest receipt" is unambiguous.
+            now() + time::Duration::seconds(tokens as i64),
+        )
+        .with_provider(Some("claude-code".into()))
+    }
+
+    fn queued(store: &LedgerStore) -> Vec<serde_json::Value> {
+        store
+            .sync_outbox_payloads(1000)
+            .unwrap()
+            .iter()
+            .map(|p| serde_json::from_str(p).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn default_state_is_not_enrolled_and_a_receipt_queues_nothing() {
+        let mut s = LedgerStore::open_in_memory().unwrap();
+        assert_eq!(s.sync_state().unwrap().state, SyncLifecycle::NotEnrolled);
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        assert_eq!(s.sync_outbox_pending().unwrap(), 0);
+        assert_eq!(s.sync_state().unwrap().gap_count, 0);
+    }
+
+    #[test]
+    fn enrolled_but_unapproved_queues_nothing_and_approval_does_not_backfill() {
+        let mut s = LedgerStore::open_in_memory().unwrap();
+        let (id, plan, c) = seed_task(&mut s);
+        s.sync_enroll(Uuid::new_v4(), SALT, "https://sync.example.test", false)
+            .unwrap();
+        s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        s.sync_approve(&sync_record::field_set_digest(), &approval())
+            .unwrap();
+        assert_eq!(s.sync_outbox_pending().unwrap(), 0);
+        assert_eq!(s.sync_state().unwrap().gap_count, 0);
+    }
+
+    #[test]
+    fn an_active_close_queues_one_schema_valid_allowlisted_record() {
+        let mut s = active_store();
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        let rows = queued(&s);
+        assert_eq!(rows.len(), 1);
+        let schema: serde_json::Value =
+            serde_json::from_str(sync_record::TASK_RECORD_SCHEMA_JSON).unwrap();
+        let validator = jsonschema::validator_for(&schema).unwrap();
+        assert!(
+            validator.is_valid(&rows[0]),
+            "{:?}",
+            validator.validate(&rows[0])
+        );
+        assert_eq!(rows[0]["revision"], 1);
+        assert_eq!(rows[0]["settled"]["value"], 10);
+        assert_eq!(rows[0]["settled"]["source"], "hooks_transcript");
+        // Only opaque ids leave the ledger: the local task id never appears.
+        let payload = s.sync_outbox_payloads(10).unwrap().remove(0);
+        assert!(!payload.contains(&id.id.to_string()));
+        assert!(rows[0]["member_alias"].is_null());
+    }
+
+    #[test]
+    fn re_recording_identical_facts_is_idempotent_and_changed_facts_bump_the_revision() {
+        let mut s = active_store();
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        // A second plan's receipt with the same facts supersedes nothing.
+        let plan2 = ExecutionPlan::new(id.id, c.revision, None, now());
+        s.insert_plan(&plan2).unwrap();
+        s.insert_receipt(&receipt(&id, &plan2, &c, 10)).unwrap();
+        assert_eq!(s.sync_outbox_pending().unwrap(), 1);
+        // Changed facts: revision 2, a distinct deterministic record id.
+        let plan3 = ExecutionPlan::new(id.id, c.revision, None, now());
+        s.insert_plan(&plan3).unwrap();
+        s.insert_receipt(&receipt(&id, &plan3, &c, 99)).unwrap();
+        let rows = queued(&s);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["revision"], 1);
+        assert_eq!(rows[1]["revision"], 2);
+        assert_ne!(rows[0]["record_id"], rows[1]["record_id"]);
+        assert_eq!(rows[0]["task_id"], rows[1]["task_id"]);
+    }
+
+    #[test]
+    fn pause_counts_each_close_in_sync_gap_and_resume_restores_queueing() {
+        let mut s = active_store();
+        s.sync_pause().unwrap();
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        let st = s.sync_state().unwrap();
+        assert_eq!(st.state, SyncLifecycle::PausedByOperator);
+        assert_eq!((s.sync_outbox_pending().unwrap(), st.gap_count), (0, 1));
+        assert!(st.gap_since.is_some());
+        s.sync_resume().unwrap();
+        let (id2, plan2, c2) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id2, &plan2, &c2, 5)).unwrap();
+        assert_eq!(s.sync_outbox_pending().unwrap(), 1);
+    }
+
+    #[test]
+    fn a_changed_field_set_pauses_and_reapproval_dead_letters_old_rows() {
+        let mut s = active_store();
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        // Simulate a build whose digest differs from the approved one.
+        s.conn
+            .execute("UPDATE sync_state SET approved_digest = 'old'", [])
+            .unwrap();
+        s.conn
+            .execute("UPDATE sync_outbox SET field_set_digest = 'old'", [])
+            .unwrap();
+        let (id2, plan2, c2) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id2, &plan2, &c2, 5)).unwrap();
+        let st = s.sync_state().unwrap();
+        assert_eq!(st.state, SyncLifecycle::PausedSchemaChange);
+        assert_eq!(st.gap_count, 1);
+        // Resume is refused: a schema pause needs a fresh approval.
+        assert!(s.sync_resume().is_err());
+        s.sync_approve(&sync_record::field_set_digest(), &approval())
+            .unwrap();
+        assert_eq!(s.sync_outbox_pending().unwrap(), 0);
+        assert_eq!(
+            s.sync_dead_letter_counts().unwrap().get("schema_changed"),
+            Some(&1)
+        );
+        assert_eq!(s.sync_state().unwrap().gap_count, 2);
+        assert_eq!(s.sync_state().unwrap().state, SyncLifecycle::Active);
+    }
+
+    #[test]
+    fn approval_must_name_this_builds_digest() {
+        let mut s = LedgerStore::open_in_memory().unwrap();
+        s.sync_enroll(Uuid::new_v4(), SALT, "https://sync.example.test", false)
+            .unwrap();
+        assert!(s.sync_approve(&"0".repeat(64), &approval()).is_err());
+        assert_eq!(
+            s.sync_state().unwrap().state,
+            SyncLifecycle::EnrolledUnapproved
+        );
+        let mut bad = approval();
+        bad.local_pool_id = " ".into();
+        assert!(s
+            .sync_approve(&sync_record::field_set_digest(), &bad)
+            .is_err());
+    }
+
+    #[test]
+    fn disable_clears_the_outbox_and_the_approval() {
+        let mut s = active_store();
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        s.sync_disable().unwrap();
+        let st = s.sync_state().unwrap();
+        assert_eq!(st.state, SyncLifecycle::Disabled);
+        assert!(st.approved_digest.is_none() && st.installation_id.is_none());
+        assert_eq!(s.sync_outbox_pending().unwrap(), 0);
+        // Disabled behaves like not enrolled: nothing is queued or counted.
+        let (id2, plan2, c2) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id2, &plan2, &c2, 5)).unwrap();
+        assert_eq!(s.sync_outbox_pending().unwrap(), 0);
+        assert_eq!(s.sync_state().unwrap().gap_count, 0);
+    }
+
+    #[test]
+    fn overflow_drops_the_oldest_rows_and_counts_them() {
+        let mut s = active_store();
+        // Fill past the cap cheaply by inserting raw rows, then close one task.
+        s.conn
+            .execute_batch(&format!(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {SYNC_OUTBOX_ROW_CAP})
+                 INSERT INTO sync_outbox (record_id, local_task_id, revision, field_set_digest, payload, enqueued_at)
+                 SELECT 'r' || i, 't' || i, 1, 'd', '{{}}', 'x' FROM n;"
+            ))
+            .unwrap();
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        assert_eq!(s.sync_outbox_pending().unwrap(), SYNC_OUTBOX_ROW_CAP as u64);
+        assert_eq!(s.sync_state().unwrap().gap_count, 1);
+    }
+
+    #[test]
+    fn a_failing_enqueue_never_fails_the_receipt() {
+        let mut s = active_store();
+        // Break the approval so the enqueue errors.
+        s.conn
+            .execute("UPDATE sync_state SET salt = NULL", [])
+            .unwrap();
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        assert!(s.receipt_exists(id.id, plan.id).unwrap());
+        assert_eq!(s.sync_outbox_pending().unwrap(), 0);
+        assert_eq!(s.sync_state().unwrap().gap_count, 1);
+    }
+
+    #[test]
+    fn read_only_open_still_refuses_a_non_latest_schema_gracefully() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("l.sqlite3");
+        drop(LedgerStore::open(&path).unwrap());
+        {
+            let c = Connection::open(&path).unwrap();
+            c.execute("DELETE FROM schema_migrations WHERE version = 26", [])
+                .unwrap();
+        }
+        match LedgerStore::open_read_only(&path) {
+            Err(LedgerError::SchemaNotCurrent {
+                found: 25,
+                expected: 26,
+            }) => {}
+            other => panic!("unexpected: {:?}", other.map(|_| ())),
+        }
+    }
+
+    fn enrolled_store() -> LedgerStore {
+        let mut s = LedgerStore::open_in_memory().unwrap();
+        s.sync_enroll(Uuid::new_v4(), SALT, "https://sync.example.test", false)
+            .unwrap();
+        s
+    }
+
+    #[test]
+    fn approval_rejects_a_bad_alias_pricing_version_pool_or_fingerprint() {
+        let digest = sync_record::field_set_digest();
+        type Mutator = Box<dyn Fn(&mut SyncApproval)>;
+        let cases: Vec<(&str, Mutator)> = vec![
+            (
+                "alias with a slash",
+                Box::new(|a| a.member_alias = Some("a/b".into())),
+            ),
+            (
+                "empty alias",
+                Box::new(|a| a.member_alias = Some(String::new())),
+            ),
+            (
+                "65-char alias",
+                Box::new(|a| a.member_alias = Some("a".repeat(65))),
+            ),
+            (
+                "empty pricing",
+                Box::new(|a| a.pricing_version = String::new()),
+            ),
+            (
+                "65-char pricing",
+                Box::new(|a| a.pricing_version = "p".repeat(65)),
+            ),
+            ("blank pool id", Box::new(|a| a.local_pool_id = "  ".into())),
+            (
+                "oversize pool id",
+                Box::new(|a| a.local_pool_id = "p".repeat(257)),
+            ),
+            (
+                "empty policy",
+                Box::new(|a| a.canonical_policy = Vec::new()),
+            ),
+        ];
+        for (name, mutate) in cases {
+            let mut s = enrolled_store();
+            let mut a = approval();
+            mutate(&mut a);
+            assert!(s.sync_approve(&digest, &a).is_err(), "{name}");
+            assert_eq!(
+                s.sync_state().unwrap().state,
+                SyncLifecycle::EnrolledUnapproved,
+                "{name}: a refused approval changes nothing"
+            );
+        }
+    }
+
+    #[test]
+    fn approval_accepts_boundary_values() {
+        let mut s = enrolled_store();
+        let mut a = approval();
+        a.member_alias = Some("A".repeat(64));
+        a.pricing_version = "p".repeat(64);
+        s.sync_approve(&sync_record::field_set_digest(), &a)
+            .unwrap();
+        let st = s.sync_state().unwrap();
+        assert_eq!(st.state, SyncLifecycle::Active);
+        assert_eq!(st.member_alias.as_deref(), Some(&*"A".repeat(64)));
+    }
+
+    #[test]
+    fn approval_needs_an_enrolled_sync() {
+        let mut s = LedgerStore::open_in_memory().unwrap();
+        assert!(s
+            .sync_approve(&sync_record::field_set_digest(), &approval())
+            .is_err());
+        let mut active = active_store();
+        assert!(active
+            .sync_approve(&sync_record::field_set_digest(), &approval())
+            .is_err());
+    }
+
+    #[test]
+    fn pricing_note_is_inert_when_sync_is_off_and_applies_only_when_active_and_changed() {
+        let mut s = LedgerStore::open_in_memory().unwrap();
+        s.sync_note_pricing_version("p-1").unwrap();
+        assert_eq!(s.sync_state().unwrap().state, SyncLifecycle::NotEnrolled);
+        let pricing = |s: &LedgerStore| -> Option<String> {
+            s.conn
+                .query_row("SELECT pricing_version FROM sync_state", [], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(pricing(&s), None);
+        // Enrolled but unapproved: still inert.
+        let mut e = enrolled_store();
+        e.sync_note_pricing_version("p-1").unwrap();
+        assert_eq!(pricing(&e), None);
+        // Active: changes apply; an unchanged value is not rewritten.
+        let mut a = active_store();
+        assert_eq!(pricing(&a).as_deref(), Some("pricing-test"));
+        a.sync_note_pricing_version("p-2").unwrap();
+        assert_eq!(pricing(&a).as_deref(), Some("p-2"));
+        let before = a.sync_state().unwrap();
+        a.sync_note_pricing_version("p-2").unwrap();
+        assert_eq!(a.sync_state().unwrap(), before);
+    }
+
+    #[test]
+    fn re_enrolling_after_disable_restarts_revisions_under_the_new_salt() {
+        let mut s = active_store();
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        let first = queued(&s).remove(0);
+        s.sync_disable().unwrap();
+        // A second enrolment without disable is refused.
+        let mut other = [9u8; 32];
+        other[0] = 1;
+        s.sync_enroll(Uuid::new_v4(), other, "https://sync.example.test", false)
+            .unwrap();
+        assert!(s
+            .sync_enroll(Uuid::new_v4(), SALT, "https://sync.example.test", false)
+            .is_err());
+        s.sync_approve(&sync_record::field_set_digest(), &approval())
+            .unwrap();
+        // Same task, new facts: revision restarts at 1 and the opaque id differs.
+        let plan2 = ExecutionPlan::new(id.id, c.revision, None, now());
+        s.insert_plan(&plan2).unwrap();
+        s.insert_receipt(&receipt(&id, &plan2, &c, 20)).unwrap();
+        let rows = queued(&s);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["revision"], 1);
+        assert_ne!(rows[0]["task_id"], first["task_id"]);
+        assert_ne!(rows[0]["installation_id"], first["installation_id"]);
+    }
+
+    #[test]
+    fn the_sync_state_never_exposes_the_salt_or_a_credential() {
+        let s = active_store();
+        let dbg = format!("{:?}", s.sync_state().unwrap());
+        assert!(!dbg.to_lowercase().contains("salt"));
+        assert!(!dbg.to_lowercase().contains("credential"));
+    }
+
+    #[test]
+    fn pause_and_resume_need_the_right_state() {
+        let mut s = LedgerStore::open_in_memory().unwrap();
+        assert!(s.sync_pause().is_err());
+        assert!(s.sync_resume().is_err());
+        let mut a = active_store();
+        a.sync_pause_delivery("credential_rejected").unwrap();
+        let st = a.sync_state().unwrap();
+        assert_eq!(st.state, SyncLifecycle::PausedDelivery);
+        assert_eq!(st.pause_reason.as_deref(), Some("credential_rejected"));
+        a.sync_resume().unwrap();
+        assert_eq!(a.sync_state().unwrap().state, SyncLifecycle::Active);
+        assert!(a.sync_resume().is_err());
+    }
+
+    #[test]
+    fn disable_on_a_never_enrolled_ledger_stays_not_enrolled() {
+        let mut s = LedgerStore::open_in_memory().unwrap();
+        s.sync_disable().unwrap();
+        assert_eq!(s.sync_state().unwrap().state, SyncLifecycle::NotEnrolled);
+    }
+
+    #[test]
+    fn a_gap_since_is_set_once_and_kept_across_further_losses() {
+        let mut s = active_store();
+        s.sync_pause().unwrap();
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        let first = s.sync_state().unwrap().gap_since;
+        assert!(first.is_some());
+        let (id2, plan2, c2) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id2, &plan2, &c2, 20)).unwrap();
+        let st = s.sync_state().unwrap();
+        assert_eq!(st.gap_count, 2);
+        assert_eq!(st.gap_since, first);
+    }
+
+    #[test]
+    fn approval_derives_the_opaque_pool_id_and_fingerprint_with_the_enrolment_salt() {
+        let mut s = active_store();
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        let rec = queued(&s).remove(0);
+        assert_eq!(
+            rec["pool_id"],
+            sync_record::opaque_id(&SALT, "metered:local-budget/monthly")
+        );
+        assert_eq!(
+            rec["policy_fingerprint"],
+            sync_record::policy_fingerprint(&SALT, b"{\"cap\":1}")
+        );
+        // A different salt gives different identifiers for the same inputs.
+        let mut other = LedgerStore::open_in_memory().unwrap();
+        other
+            .sync_enroll(Uuid::new_v4(), [8; 32], "https://sync.example.test", false)
+            .unwrap();
+        other
+            .sync_approve(&sync_record::field_set_digest(), &approval())
+            .unwrap();
+        let (id2, plan2, c2) = seed_task(&mut other);
+        other
+            .insert_receipt(&receipt(&id2, &plan2, &c2, 10))
+            .unwrap();
+        let rec2 = queued(&other).remove(0);
+        assert_ne!(rec["pool_id"], rec2["pool_id"]);
+        assert_ne!(rec["policy_fingerprint"], rec2["policy_fingerprint"]);
+    }
+
+    #[test]
+    fn enrolment_accepts_only_plain_https_endpoints_and_never_echoes_a_rejected_one() {
+        let ok = [
+            "https://sync.example.test",
+            "https://sync.example.test:8443/v1",
+            "https://[2001:db8::1]:443/",
+            "http://127.0.0.1:8080",
+            "http://localhost/x",
+        ];
+        for e in ok {
+            let mut s = LedgerStore::open_in_memory().unwrap();
+            s.sync_enroll(Uuid::new_v4(), SALT, e, false)
+                .unwrap_or_else(|_| panic!("should accept {e}"));
+        }
+        let bad = [
+            "",
+            "ftp://sync.example.test",
+            "file:///etc/passwd",
+            "sync.example.test",
+            "http://sync.example.test",
+            "https://user:pw@sync.example.test",
+            "https://user@sync.example.test",
+            "https://sync.example.test/?token=abc",
+            "https://sync.example.test/#frag",
+            "https://",
+            "https://:443",
+            "https://sync.example.test:notaport",
+            "https://sync.example.test:123456",
+            "https://sync .example.test",
+            "https://sync.example.test\\evil",
+            "https://[::1",
+        ];
+        for e in bad {
+            let mut s = LedgerStore::open_in_memory().unwrap();
+            let err = s
+                .sync_enroll(Uuid::new_v4(), SALT, e, false)
+                .expect_err(e)
+                .to_string();
+            assert!(e.is_empty() || !err.contains(e), "error echoed {e}");
+            assert_eq!(s.sync_state().unwrap().state, SyncLifecycle::NotEnrolled);
+        }
+        let long = format!("https://{}.test", "a".repeat(600));
+        assert!(LedgerStore::open_in_memory()
+            .unwrap()
+            .sync_enroll(Uuid::new_v4(), SALT, &long, false)
+            .is_err());
+    }
+
+    #[test]
+    fn a_default_off_receipt_leaves_the_sync_state_row_byte_identical() {
+        let dump = |s: &LedgerStore| -> Vec<Option<String>> {
+            let mut stmt = s.conn.prepare("SELECT * FROM sync_state").unwrap();
+            let n = stmt.column_count();
+            stmt.query_row([], |r| {
+                (0..n)
+                    .map(|i| {
+                        Ok(match r.get_ref(i)? {
+                            rusqlite::types::ValueRef::Null => None,
+                            v => Some(format!("{v:?}")),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap()
+        };
+        let mut s = LedgerStore::open_in_memory().unwrap();
+        let seed = dump(&s);
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        s.sync_note_pricing_version("p-1").unwrap();
+        assert_eq!(dump(&s), seed);
+        for table in ["sync_outbox", "sync_dead_letter", "sync_task_revisions"] {
+            let n: i64 = s
+                .conn
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(n, 0, "{table}");
+        }
+    }
+}

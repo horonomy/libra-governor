@@ -64,6 +64,7 @@ mod reservation;
 mod resource_account;
 mod resource_amount;
 mod shared_pool;
+pub mod sync_record;
 mod task_features;
 mod task_identity;
 
