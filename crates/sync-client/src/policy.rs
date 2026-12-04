@@ -3,6 +3,58 @@
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
+/// Cloud instance-metadata endpoints (IPv4, /32 each). Checked FIRST, before
+/// loopback, private-range lifting or any allow flag: nothing the operator
+/// configures can make the client talk to one of these. 100.100.100.200 sits
+/// inside CGNAT and 192.0.0.192 inside the IETF-reserved /24, so the order
+/// matters; the table is the single place to extend.
+pub const METADATA_V4: &[([u8; 4], &str)] = &[
+    ([169, 254, 169, 254], "AWS, GCP and Azure IMDS"),
+    ([169, 254, 170, 2], "AWS ECS task metadata"),
+    ([100, 100, 100, 200], "Alibaba Cloud metadata"),
+    ([168, 63, 129, 16], "Azure wireserver"),
+    ([192, 0, 0, 192], "Oracle Cloud legacy metadata"),
+];
+
+/// IPv6 metadata prefixes (/64 each), as their first four 16-bit segments.
+pub const METADATA_V6_PREFIX64: &[([u16; 4], &str)] = &[
+    (
+        [0xfd00, 0x0ec2, 0, 0],
+        "AWS IPv6 IMDS (fd00:ec2::/64, incl. ::254)",
+    ),
+    ([0xfd20, 0x00ce, 0, 0], "GCP IPv6 metadata (fd20:ce::/64)"),
+    (
+        [0xfd00, 0x00c1, 0, 0],
+        "Oracle Cloud IPv6 metadata (fd00:c1::/64)",
+    ),
+];
+
+/// Cloud instance-metadata endpoints (IPv4, /32 each). Checked FIRST, before
+/// loopback, private-range lifting or any allow flag: nothing the operator
+/// configures can make the client talk to one of these. 100.100.100.200 sits
+/// inside CGNAT and 192.0.0.192 inside the IETF-reserved /24, so the order
+/// matters; the table is the single place to extend.
+pub const METADATA_V4: &[([u8; 4], &str)] = &[
+    ([169, 254, 169, 254], "AWS, GCP and Azure IMDS"),
+    ([169, 254, 170, 2], "AWS ECS task metadata"),
+    ([100, 100, 100, 200], "Alibaba Cloud metadata"),
+    ([168, 63, 129, 16], "Azure wireserver"),
+    ([192, 0, 0, 192], "Oracle Cloud legacy metadata"),
+];
+
+/// IPv6 metadata prefixes (/64 each), as their first four 16-bit segments.
+pub const METADATA_V6_PREFIX64: &[([u16; 4], &str)] = &[
+    (
+        [0xfd00, 0x0ec2, 0, 0],
+        "AWS IPv6 IMDS (fd00:ec2::/64, incl. ::254)",
+    ),
+    ([0xfd20, 0x00ce, 0, 0], "GCP IPv6 metadata (fd20:ce::/64)"),
+    (
+        [0xfd00, 0x00c1, 0, 0],
+        "Oracle Cloud IPv6 metadata (fd00:c1::/64)",
+    ),
+];
+
 /// Why an address is refused. Carries no address text (nothing to leak).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DenyReason {
@@ -62,7 +114,7 @@ impl DestinationPolicy {
         let o = a.octets();
         // Metadata endpoints first: no flag, and no range lifting below,
         // can ever allow them (100.100.100.200 sits inside CGNAT).
-        if matches!(o, [169, 254, 169, 254] | [100, 100, 100, 200]) {
+        if METADATA_V4.iter().any(|(m, _)| *m == o) {
             return Err(DenyReason::Metadata);
         }
         if a.is_loopback() {
@@ -115,9 +167,9 @@ impl DestinationPolicy {
 
     fn check_v6(&self, a: Ipv6Addr) -> Result<(), DenyReason> {
         let s = a.segments();
-        // AWS IPv6 instance metadata (fd00:ec2::/64, incl. fd00:ec2::254):
-        // first, so no flag and no private-range lifting can allow it.
-        if s[0] == 0xfd00 && s[1] == 0x0ec2 && s[2] == 0 && s[3] == 0 {
+        // IPv6 metadata prefixes: first, so no flag and no private-range
+        // lifting (they are all inside fc00::/7) can allow them.
+        if METADATA_V6_PREFIX64.iter().any(|(p, _)| s[..4] == *p) {
             return Err(DenyReason::Metadata);
         }
         if a.is_loopback() {
