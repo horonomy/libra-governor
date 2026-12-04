@@ -19,10 +19,8 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use libra_governor_domain::gj3::{
-    self, AmountUnit, CohortAggregator, CohortTask, CoverageFlag, OutcomeClass,
-};
-use libra_governor_domain::sync_record::{SyncAmount, SyncBasis, SyncSource};
+use libra_governor_domain::gj3::{self, CohortAggregator, CohortTask, CoverageFlag, OutcomeClass};
+use libra_governor_domain::sync_record::SyncAmount;
 use libra_governor_ledger::{
     task_facts_view, ClosedTaskFacts, DashboardTaskFilter, DashboardTaskRow, LedgerError,
     LedgerStore,
@@ -487,20 +485,19 @@ impl DashboardReadModel for LedgerReadModel {
 
 fn budget_amounts(status: &Value) -> Value {
     let a = &status["amounts_usd_cents"];
-    let fig = |key: &str, basis: SyncBasis| {
-        let value = a
-            .get(key)
-            .and_then(Value::as_i64)
-            .and_then(|v| u64::try_from(v).ok());
-        let amount = SyncAmount::new(value, AmountUnit::UsdCents, basis, SyncSource::Ledger)
-            .unwrap_or_else(|_| SyncAmount::unknown(AmountUnit::UsdCents));
-        amount_json(amount)
+    // Signed pass-through: `remaining` is `cap - used - reserved` and is
+    // negative when the budget is overdrawn. That is real information, so it is
+    // shown, not hidden (the contract's `value` has no minimum). Only the sync
+    // record path, whose amounts are unsigned, drops a negative value.
+    let fig = |key: &str, basis: &'static str| match a.get(key).and_then(Value::as_i64) {
+        Some(v) => json!({"value": v, "unit": "usd_cents", "basis": basis, "source": "ledger"}),
+        None => json!({"value": null, "unit": "usd_cents", "basis": "unknown", "source": "unknown"}),
     };
     json!({
-        "monthly_cap": fig("monthly_cap", SyncBasis::ListPriceEquivalentUsd),
-        "settled": fig("settled", SyncBasis::ListPriceEquivalentUsd),
-        "held": fig("held", SyncBasis::ReservationHold),
-        "remaining": fig("remaining", SyncBasis::ListPriceEquivalentUsd),
+        "monthly_cap": fig("monthly_cap", "list_price_equivalent_usd"),
+        "settled": fig("settled", "list_price_equivalent_usd"),
+        "held": fig("held", "reservation_hold"),
+        "remaining": fig("remaining", "list_price_equivalent_usd"),
     })
 }
 
