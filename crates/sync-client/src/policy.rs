@@ -15,6 +15,8 @@ pub enum DenyReason {
     Broadcast,
     Reserved,
     Documentation,
+    /// Cloud instance-metadata endpoints. Never allowable, whatever the flags.
+    Metadata,
     Nat64,
     SixToFour,
     Teredo,
@@ -58,6 +60,11 @@ impl DestinationPolicy {
 
     fn check_v4(&self, a: Ipv4Addr) -> Result<(), DenyReason> {
         let o = a.octets();
+        // Metadata endpoints first: no flag, and no range lifting below,
+        // can ever allow them (100.100.100.200 sits inside CGNAT).
+        if matches!(o, [169, 254, 169, 254] | [100, 100, 100, 200]) {
+            return Err(DenyReason::Metadata);
+        }
         if a.is_loopback() {
             return if self.allow_loopback {
                 Ok(())
@@ -86,9 +93,11 @@ impl DestinationPolicy {
         if a.is_documentation() {
             return Err(DenyReason::Documentation);
         }
-        // 240.0.0.0/4 (reserved), 192.0.0.0/24 (IETF), 198.18.0.0/15 (benchmarking).
+        // 240.0.0.0/4 (reserved), 192.0.0.0/24 (IETF), 192.88.99.0/24
+        // (deprecated 6to4 relay anycast), 198.18.0.0/15 (benchmarking).
         let reserved = o[0] >= 240
             || (o[0] == 192 && o[1] == 0 && o[2] == 0)
+            || (o[0] == 192 && o[1] == 88 && o[2] == 99)
             || (o[0] == 198 && (o[1] & 0xfe) == 18);
         if reserved {
             return Err(DenyReason::Reserved);
@@ -105,6 +114,12 @@ impl DestinationPolicy {
     }
 
     fn check_v6(&self, a: Ipv6Addr) -> Result<(), DenyReason> {
+        let s = a.segments();
+        // AWS IPv6 instance metadata (fd00:ec2::/64, incl. fd00:ec2::254):
+        // first, so no flag and no private-range lifting can allow it.
+        if s[0] == 0xfd00 && s[1] == 0x0ec2 && s[2] == 0 && s[3] == 0 {
+            return Err(DenyReason::Metadata);
+        }
         if a.is_loopback() {
             return if self.allow_loopback {
                 Ok(())
@@ -115,15 +130,26 @@ impl DestinationPolicy {
         if a.is_unspecified() {
             return Err(DenyReason::Unspecified);
         }
-        let s = a.segments();
-        // IPv4-mapped (::ffff:a.b.c.d) and IPv4-compatible (::a.b.c.d).
-        let mapped = s[..5] == [0, 0, 0, 0, 0] && s[5] == 0xffff;
-        let compatible = s[..6] == [0, 0, 0, 0, 0, 0];
-        if mapped || compatible {
+        // IPv4-mapped ::ffff:a.b.c.d: just that IPv4 address.
+        if s[..5] == [0, 0, 0, 0, 0] && s[5] == 0xffff {
             return self.check_v4(embedded_v4(&s[6..]));
+        }
+        // The rest of ::/96 (IPv4-compatible ::a.b.c.d) is refused whole.
+        if s[..6] == [0, 0, 0, 0, 0, 0] {
+            return Err(DenyReason::Reserved);
+        }
+        // SIIT-translated ::ffff:0:a.b.c.d (::ffff:0:0:0/96): check the
+        // embedded IPv4, then refuse the translation prefix itself.
+        if s[..4] == [0, 0, 0, 0] && s[4] == 0xffff && s[5] == 0 {
+            self.check_v4(embedded_v4(&s[6..]))?;
+            return Err(DenyReason::Nat64);
         }
         if (s[0] & 0xffc0) == 0xfe80 {
             return Err(DenyReason::LinkLocal);
+        }
+        // fec0::/10 (deprecated site-local) is private space nothing may reach.
+        if (s[0] & 0xffc0) == 0xfec0 {
+            return Err(DenyReason::Reserved);
         }
         if (s[0] & 0xfe00) == 0xfc00 {
             return self.private_or(DenyReason::Private);
@@ -131,13 +157,21 @@ impl DestinationPolicy {
         if (s[0] & 0xff00) == 0xff00 {
             return Err(DenyReason::Multicast);
         }
-        if s[0] == 0x2001 && s[1] == 0x0db8 {
+        // Documentation: 2001:db8::/32 and 3fff::/20.
+        if (s[0] == 0x2001 && s[1] == 0x0db8) || (s[0] == 0x3fff && (s[1] & 0xf000) == 0) {
             return Err(DenyReason::Documentation);
         }
-        // NAT64 64:ff9b::/96: refused outright, and its embedded IPv4 is
-        // checked too (the stricter of the two reasons wins).
-        if s[0] == 0x64 && s[1] == 0xff9b && s[2..6] == [0, 0, 0, 0] {
-            self.check_v4(embedded_v4(&s[6..]))?;
+        // 100::/64 discard-only prefix.
+        if s[0] == 0x0100 && s[1..4] == [0, 0, 0] {
+            return Err(DenyReason::Reserved);
+        }
+        // NAT64 64:ff9b::/96 and the local-use 64:ff9b:1::/48 (RFC 8215):
+        // refused outright; the /96's embedded IPv4 is checked first so the
+        // stricter reason wins.
+        if s[0] == 0x64 && s[1] == 0xff9b {
+            if s[2..6] == [0, 0, 0, 0] {
+                self.check_v4(embedded_v4(&s[6..]))?;
+            }
             return Err(DenyReason::Nat64);
         }
         // 6to4 2002::/16 embeds the IPv4 in bits 16..48.
@@ -145,11 +179,18 @@ impl DestinationPolicy {
             self.check_v4(embedded_v4(&s[1..3]))?;
             return Err(DenyReason::SixToFour);
         }
-        // Teredo 2001::/32 embeds the (bit-inverted) client IPv4 in the low 32 bits.
-        if s[0] == 0x2001 && s[1] == 0 {
-            let inverted = embedded_v4(&[!s[6], !s[7]]);
-            self.check_v4(inverted)?;
-            return Err(DenyReason::Teredo);
+        // 2001::/23 (IETF protocol assignments: Teredo, ORCHID, ...) is
+        // refused whole; Teredo (2001::/32) embeds a bit-inverted client IPv4.
+        if s[0] == 0x2001 && s[1] < 0x0200 {
+            if s[1] == 0 {
+                self.check_v4(embedded_v4(&[!s[6], !s[7]]))?;
+                return Err(DenyReason::Teredo);
+            }
+            return Err(DenyReason::Reserved);
+        }
+        // ISATAP interface ids (…:0:5efe:a.b.c.d / …:200:5efe:a.b.c.d).
+        if (s[4] & !0x0200) == 0 && s[5] == 0x5efe {
+            self.check_v4(embedded_v4(&s[6..]))?;
         }
         Ok(())
     }
@@ -304,5 +345,95 @@ mod tests {
     fn the_refusal_text_never_contains_an_address() {
         let msg = DenyReason::LinkLocal.to_string();
         assert!(!msg.contains("169"));
+    }
+
+    #[test]
+    fn metadata_endpoints_are_refused_first_whatever_the_flags() {
+        let lax = DestinationPolicy {
+            allow_private: true,
+            allow_loopback: true,
+        };
+        for addr in [
+            "169.254.169.254",
+            "100.100.100.200",
+            "fd00:ec2::254",
+            "fd00:ec2::1",
+            "fd00:ec2:0:0:1:2:3:4",
+            "::ffff:169.254.169.254",
+            "::ffff:100.100.100.200",
+        ] {
+            assert!(lax.check_ip(ip(addr)).is_err(), "lax {addr}");
+            assert!(STRICT.check_ip(ip(addr)).is_err(), "strict {addr}");
+        }
+        assert_eq!(
+            lax.check_ip(ip("100.100.100.200")),
+            Err(DenyReason::Metadata)
+        );
+        assert_eq!(lax.check_ip(ip("fd00:ec2::254")), Err(DenyReason::Metadata));
+        // The rest of CGNAT and fd00::/8 is still liftable by allow_private.
+        assert!(lax.check_ip(ip("100.100.100.201")).is_ok());
+        assert!(lax.check_ip(ip("fd00:ec3::1")).is_ok());
+    }
+
+    #[test]
+    fn the_translation_and_transition_prefixes_are_refused() {
+        for addr in [
+            // SIIT ::ffff:0:a.b.c.d, even around a public IPv4.
+            "::ffff:0:8.8.8.8",
+            "::ffff:0:10.0.0.1",
+            "::ffff:0:127.0.0.1",
+            // Local-use NAT64 64:ff9b:1::/48.
+            "64:ff9b:1::1",
+            "64:ff9b:1:ffff::8.8.8.8",
+            // Site-local, discard-only, documentation 3fff::/20.
+            "fec0::1",
+            "feff::1",
+            "100::1",
+            "100::ffff",
+            "3fff::1",
+            "3fff:0fff::1",
+            // IETF protocol assignments 2001::/23 beyond Teredo.
+            "2001:1::1",
+            "2001:10::1",
+            "2001:1ff::1",
+            // Deprecated 6to4 relay anycast.
+            "192.88.99.1",
+            // The whole IPv4-compatible ::/96.
+            "::8.8.8.8",
+            "::2",
+            "::ffff:0:0",
+        ] {
+            assert!(STRICT.check_ip(ip(addr)).is_err(), "strict {addr}");
+            assert!(
+                DestinationPolicy {
+                    allow_private: true,
+                    allow_loopback: true
+                }
+                .check_ip(ip(addr))
+                .is_err(),
+                "lax {addr}"
+            );
+        }
+        // Just outside those prefixes is ordinary public space.
+        for addr in ["2001:200::1", "100:1::1", "3ffe::1", "2a00:1450::1"] {
+            assert!(STRICT.check_ip(ip(addr)).is_ok(), "{addr}");
+        }
+    }
+
+    #[test]
+    fn isatap_addresses_have_their_embedded_ipv4_rechecked() {
+        for addr in [
+            "2606:4700::5efe:10.0.0.1",
+            "2606:4700::200:5efe:169.254.169.254",
+        ] {
+            assert!(STRICT.check_ip(ip(addr)).is_err(), "{addr}");
+        }
+        assert!(STRICT.check_ip(ip("2606:4700::5efe:8.8.8.8")).is_ok());
+        let p = DestinationPolicy {
+            allow_private: true,
+            allow_loopback: false,
+        };
+        assert!(p.check_ip(ip("2606:4700::5efe:10.0.0.1")).is_ok());
+        assert!(p.check_ip(ip("2606:4700::5efe:169.254.169.254")).is_err());
     }
 }
