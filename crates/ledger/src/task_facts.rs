@@ -234,6 +234,17 @@ mod tests {
     }
 
     #[test]
+    fn the_sync_path_never_emits_a_negative_amount() {
+        // A negative estimate is not representable in the unsigned sync amount:
+        // it becomes unknown (null value, basis and source `unknown`).
+        let a = estimate_amount(Some(&ResourceAmount::UsdCents(-5)), SyncBasis::EstimateP90);
+        assert_eq!(a, SyncAmount::unknown(AmountUnit::Tokens));
+        let ok = estimate_amount(Some(&ResourceAmount::UsdCents(5)), SyncBasis::EstimateP90);
+        assert_eq!(ok.value, Some(5));
+        assert_eq!(ok.unit, AmountUnit::UsdCents);
+    }
+
+    #[test]
     fn an_open_task_has_no_closed_facts() {
         assert!(task_facts_view(&row(None, None)).closed.is_none());
     }

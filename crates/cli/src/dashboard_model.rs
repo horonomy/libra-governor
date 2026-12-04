@@ -764,13 +764,23 @@ mod tests {
     }
 
     #[test]
-    fn negative_budget_amounts_render_unknown_never_a_negative_value() {
+    fn a_negative_remaining_renders_as_the_signed_overdrawn_figure() {
         let status = json!({"amounts_usd_cents": {
-            "monthly_cap": 1000, "settled": -5, "held": 20, "remaining": -1}});
+            "monthly_cap": 1000, "settled": 1100, "held": 20, "remaining": -120}});
         let a = budget_amounts(&status);
-        assert_eq!(a["monthly_cap"]["value"], 1000);
+        assert_eq!(a["remaining"]["value"], -120);
+        assert_eq!(a["remaining"]["unit"], "usd_cents");
+        assert_eq!(a["remaining"]["basis"], "list_price_equivalent_usd");
+        assert_eq!(a["remaining"]["source"], "ledger");
         assert_eq!(a["held"]["basis"], "reservation_hold");
-        for k in ["settled", "remaining"] {
+        assert_eq!(a["monthly_cap"]["value"], 1000);
+    }
+
+    #[test]
+    fn a_missing_budget_amount_is_unknown_not_zero() {
+        let a = budget_amounts(&json!({"amounts_usd_cents": {"monthly_cap": 1000}}));
+        assert_eq!(a["monthly_cap"]["value"], 1000);
+        for k in ["settled", "held", "remaining"] {
             assert!(a[k]["value"].is_null(), "{k}");
             assert_eq!(a[k]["basis"], "unknown");
             assert_eq!(a[k]["source"], "unknown");
