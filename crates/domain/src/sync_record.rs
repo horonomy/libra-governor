@@ -402,6 +402,19 @@ pub fn canonical_json(v: &Value) -> Vec<u8> {
     serde_json::to_vec(&sorted).expect("a Value always serializes")
 }
 
+/// The control plane's replay digest of a batch: SHA-256 (hex) of the
+/// canonical JSON of the `records` array. `payloads` are stored record texts;
+/// `None` when one is not valid JSON.
+pub fn records_digest(payloads: &[String]) -> Option<String> {
+    let records: Option<Vec<Value>> = payloads
+        .iter()
+        .map(|p| serde_json::from_str::<Value>(p).ok())
+        .collect();
+    Some(hex(&Sha256::digest(canonical_json(&Value::Array(
+        records?,
+    )))))
+}
+
 fn canonical_schema(node: &Value, names_are_keys: bool) -> Value {
     match node {
         Value::Object(m) => {
@@ -529,6 +542,19 @@ mod tests {
             field_set_digest(),
             "c2a9d3932b8904cfdc778e4b50341dd88bac231aba41bfc5739bb3d3912c3c40"
         );
+    }
+
+    #[test]
+    fn records_digest_is_the_hash_of_the_canonical_records_array() {
+        let a = vec![r#"{"b":1,"a":2}"#.to_string(), r#"{"c":3}"#.to_string()];
+        let b = vec![r#"{"a":2,"b":1}"#.to_string(), r#"{"c":3}"#.to_string()];
+        assert_eq!(records_digest(&a), records_digest(&b));
+        assert_eq!(
+            records_digest(&a).unwrap(),
+            hex(&Sha256::digest(br#"[{"a":2,"b":1},{"c":3}]"#))
+        );
+        assert_ne!(records_digest(&a), records_digest(&a[..1]));
+        assert_eq!(records_digest(&["{bad".to_string()]), None);
     }
 
     #[test]

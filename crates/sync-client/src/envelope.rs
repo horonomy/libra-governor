@@ -1,9 +1,8 @@
 //! The batch envelope (`schemas/sync/0.1/batch.schema.json`) and the replay
 //! digest the control plane compares (`sha256(canonical_json(records))`).
 
-use libra_governor_domain::sync_record::{canonical_json, hex};
+use libra_governor_domain::sync_record::{canonical_json, records_digest as digest_of};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 /// A batch holds 1..=100 records (schema, control plane, ADR).
@@ -58,7 +57,7 @@ pub fn build_batch(input: &EnvelopeInput<'_>) -> Result<BuiltBatch, EnvelopeErro
         .map(|p| serde_json::from_str::<Value>(p).map_err(|_| EnvelopeError::BadPayload))
         .collect::<Result<_, _>>()?;
     let records = Value::Array(records);
-    let records_digest = hex(&Sha256::digest(canonical_json(&records)));
+    let records_digest = digest_of(input.records).ok_or(EnvelopeError::BadPayload)?;
     let envelope = json!({
         "schema_version": "libra.sync.batch/0.1",
         "installation_id": input.installation_id.to_string(),
