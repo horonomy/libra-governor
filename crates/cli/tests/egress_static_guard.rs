@@ -231,6 +231,12 @@ const DEP_ALLOWLIST: &[DepAllow] = &[
     // (crates/extension/src/config.rs validate_surface, unit-tested there).
     ("extension", "*", "normal"),
     ("extension", "*", "dev"),
+    // sync-client: the opt-in metadata-sync client (ADR-0028 D4.6, HORO-2912).
+    // Same reviewed hyper/rustls/tokio stack as the gateway; destinations are
+    // pinned by the deny-list tests in crates/sync-client (policy.rs,
+    // tests/fake_ingest.rs). Dev-dependencies host only a loopback fake.
+    ("sync-client", "*", "normal"),
+    ("sync-client", "*", "dev"),
     // daemon dev-dependencies only: tests/extension_integration.rs hosts a
     // loopback fake provider. Dev-dependencies are not linked into the
     // shipped binary.
@@ -264,9 +270,9 @@ const FALSE_POSITIVE_EXCEPTIONS: &[(&str, &str)] = &[
     ),
 ];
 
-/// Crates exempt from the *source* scan. Exactly the two audited egress
+/// Crates exempt from the *source* scan. Exactly the audited egress
 /// crates; nothing else (the daemon's tests are scanned too and are clean).
-const SOURCE_ALLOWLIST: &[&str] = &["gateway", "extension"];
+const SOURCE_ALLOWLIST: &[&str] = &["gateway", "extension", "sync-client"];
 
 /// Workspace crates allowed to depend on gateway/extension (the host
 /// process that wires them in, and its CLI front end).
@@ -520,7 +526,9 @@ fn scan_workspace_with(
                     kind: dep.kind.to_string(),
                 });
             }
-            if (dep.name == "libra-governor-gateway" || dep.name == "libra-governor-extension")
+            if (dep.name == "libra-governor-gateway"
+                || dep.name == "libra-governor-extension"
+                || dep.name == "libra-governor-sync-client")
                 && !GATEWAY_EXTENSION_DEPENDENTS.contains(&krate)
                 && !SOURCE_ALLOWLIST.contains(&krate)
             {
@@ -728,6 +736,10 @@ fn the_real_scan_actually_reads_source_and_manifests() {
         .deps
         .iter()
         .any(|d| d.name == "hyper" && d.kind == "normal"));
+    assert!(find("sync-client")
+        .deps
+        .iter()
+        .any(|d| d.name == "hyper-rustls" && d.kind == "normal"));
     assert!(find("daemon")
         .deps
         .iter()
