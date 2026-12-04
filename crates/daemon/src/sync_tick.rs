@@ -28,6 +28,8 @@ const MAX_BATCHES_PER_PASS: u32 = 8;
 const CONFLICT_PAUSE_AFTER: u32 = 3;
 /// The credential file lives next to the ledger, in the `0700` state dir.
 const CREDENTIAL_RELATIVE: &str = "sync/credential";
+/// Largest credential file accepted.
+const MAX_CREDENTIAL_BYTES: u64 = 1024;
 
 /// Cadence and test switches of the tick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,7 +122,12 @@ fn backoff(
 }
 
 fn pause(ledger: &mut LedgerStore, reason: &str) -> Result<PassEnd, LedgerError> {
-    ledger.sync_pause_delivery(reason)?;
+    match ledger.sync_pause_delivery(reason) {
+        // The operator paused or disabled sync while the request was in
+        // flight: that decision stands, nothing to record.
+        Ok(()) | Err(LedgerError::SyncState(_)) => {}
+        Err(e) => return Err(e),
+    }
     Ok(PassEnd::Paused(reason.to_string()))
 }
 
@@ -154,8 +161,10 @@ pub fn run_pass(
             sent_at: &sent_at,
             field_set_digest: &ctx.approved_digest,
             records: &payloads,
-            gap_count: st.gap_count,
-            gap_since: st.gap_since.as_deref(),
+            // Exactly the delta fixed when the lease was created: the control
+            // plane keeps the first one it saw for a batch_id.
+            gap_count: batch.gap_count,
+            gap_since: batch.gap_since.as_deref(),
         }) {
             Ok(b) => b,
             Err(_) => return pause(ledger, "unexpected_response:envelope_invalid"),
@@ -164,6 +173,12 @@ pub fn run_pass(
             batch_id: batch.batch_id.to_string(),
             record_count: payloads.len(),
         };
+        if built.body.len() > sc::MAX_REQUEST_BYTES {
+            // Can never be sent as it is: dead-letter it (counted in the gap)
+            // so delivery moves on instead of looping on it.
+            ledger.sync_dead_letter_lease(&sent.batch_id, "request_too_large")?;
+            continue;
+        }
         match sender.send(built.body, &sent) {
             Ok(sc::BatchOutcome::Results(results)) => {
                 let pairs: Vec<(String, SyncDisposition)> = results
@@ -175,7 +190,7 @@ pub fn run_pass(
                             .map(|rec| (rec.record_id.clone(), disposition(r)))
                     })
                     .collect();
-                ledger.sync_ack_batch(&sent.batch_id, st.gap_count, &pairs)?;
+                ledger.sync_ack_batch(&sent.batch_id, &pairs)?;
                 state.conflict_streak = 0;
                 delivered += 1;
             }
@@ -212,6 +227,9 @@ pub fn run_pass(
                     "runtime",
                 );
             }
+            Err(sc::ClientError::RequestTooLarge) => {
+                ledger.sync_dead_letter_lease(&sent.batch_id, "request_too_large")?;
+            }
             Err(_) => return pause(ledger, "unexpected_response:client_error"),
         }
     }
@@ -226,21 +244,42 @@ pub enum CredentialProblem {
     Unusable,
 }
 
-/// Read `<state_dir>/sync/credential`: a regular file, mode `0600` or
-/// stricter, at most 1 KiB, trimmed. The value is only ever handed to the
-/// client; it is never logged or placed in an error.
+/// Read `<state_dir>/sync/credential`. The path is opened with `O_NOFOLLOW`
+/// and every check is on the OPEN descriptor (no check-then-open race): a
+/// regular file, owned by the daemon's effective user, mode `0600` or
+/// stricter, at most 1 KiB (an oversize file is rejected, not truncated). The
+/// value is only ever handed to the client; it is never logged or placed in an
+/// error.
 pub fn read_credential(path: &Path) -> Result<sc::Credential, CredentialProblem> {
-    let meta = std::fs::symlink_metadata(path).map_err(|_| CredentialProblem::Missing)?;
-    if !meta.file_type().is_file() {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                CredentialProblem::Missing
+            } else {
+                CredentialProblem::Unusable
+            }
+        })?;
+    let meta = file.metadata().map_err(|_| CredentialProblem::Unusable)?;
+    if !meta.file_type().is_file()
+        || meta.len() > MAX_CREDENTIAL_BYTES
+        || meta.uid() != rustix::process::geteuid().as_raw()
+    {
         return Err(CredentialProblem::Unusable);
     }
     if meta.mode() & 0o077 != 0 {
         return Err(CredentialProblem::InsecureMode);
     }
     let mut text = String::new();
-    std::fs::File::open(path)
-        .and_then(|f| f.take(1024).read_to_string(&mut text))
+    file.read_to_string(&mut text)
         .map_err(|_| CredentialProblem::Unusable)?;
+    if text.len() as u64 > MAX_CREDENTIAL_BYTES {
+        return Err(CredentialProblem::Unusable);
+    }
     sc::Credential::new(text.trim()).map_err(|_| CredentialProblem::Unusable)
 }
 
@@ -283,6 +322,11 @@ fn pass(
     let Some(ctx) = ledger.sync_delivery_due(now)? else {
         return Ok(());
     };
+    // Idle outbox: touch neither the credential nor the network stack, and
+    // leave the failure/backoff state alone.
+    if !ledger.sync_delivery_work_pending()? {
+        return Ok(());
+    }
     let note = |ledger: &mut LedgerStore, why: &'static str| -> Result<(), LedgerError> {
         log::append_line(&paths.log_path, &format!("sync: delivery deferred ({why})"));
         backoff(
@@ -351,15 +395,30 @@ fn run(paths: &TickPaths, tick: &SyncTickConfig, shutdown: &Receiver<()>) {
             shutdown.recv_timeout(tick.interval),
             Err(RecvTimeoutError::Timeout)
         ) {
+            log::append_line(&paths.log_path, "sync: tick stopped");
             return;
         }
         if ledger.is_none() {
             ledger = LedgerStore::open(&paths.ledger_path).ok();
         }
         let Some(l) = ledger.as_mut() else { continue };
-        if let Err(e) = pass(paths, tick, l, &mut state) {
-            log::append_line(&paths.log_path, &format!("sync: tick error ({e})"));
-            ledger = None;
+        // A panic in one pass must not end delivery for the life of the
+        // daemon: log a fixed line (never the payload, which could hold
+        // anything) and start over with a fresh connection and state.
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            pass(paths, tick, l, &mut state)
+        }));
+        match outcome {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                log::append_line(&paths.log_path, &format!("sync: tick error ({e})"));
+                ledger = None;
+            }
+            Err(_) => {
+                log::append_line(&paths.log_path, "sync: tick pass panicked; continuing");
+                ledger = None;
+                state = TickState::default();
+            }
         }
     }
 }
@@ -410,6 +469,27 @@ mod tests {
         OffsetDateTime::UNIX_EPOCH + time::Duration::seconds(secs)
     }
 
+    /// Close one new task with a receipt of `tokens` at second `secs`.
+    fn close_task(s: &mut LedgerStore, tokens: u64, secs: i64) {
+        let id = TaskIdentity::new(None);
+        s.insert_task(&id, at(0)).unwrap();
+        let c = CompletionContract::first(vec![CompletionCriterion::required("c")]);
+        s.insert_contract(id.id, &c, at(0)).unwrap();
+        let plan = ExecutionPlan::new(id.id, c.revision, None, at(0));
+        s.insert_plan(&plan).unwrap();
+        let r = ExecutionReceipt::new(
+            id.id,
+            c.revision,
+            plan.id,
+            60,
+            vec![ResourceAmount::Tokens(tokens)],
+            ExecutionOutcome::Unknown,
+            at(secs),
+        )
+        .with_provider(Some("claude-code".into()));
+        s.insert_receipt(&r).unwrap();
+    }
+
     fn store(n: u64) -> LedgerStore {
         let mut s = LedgerStore::open_in_memory().unwrap();
         s.sync_enroll(Uuid::new_v4(), [3; 32], "https://sync.example.test", false)
@@ -425,23 +505,7 @@ mod tests {
         )
         .unwrap();
         for i in 0..n {
-            let id = TaskIdentity::new(None);
-            s.insert_task(&id, at(0)).unwrap();
-            let c = CompletionContract::first(vec![CompletionCriterion::required("c")]);
-            s.insert_contract(id.id, &c, at(0)).unwrap();
-            let plan = ExecutionPlan::new(id.id, c.revision, None, at(0));
-            s.insert_plan(&plan).unwrap();
-            let r = ExecutionReceipt::new(
-                id.id,
-                c.revision,
-                plan.id,
-                60,
-                vec![ResourceAmount::Tokens(10 + i)],
-                ExecutionOutcome::Unknown,
-                at(i as i64),
-            )
-            .with_provider(Some("claude-code".into()));
-            s.insert_receipt(&r).unwrap();
+            close_task(&mut s, 10 + i, i as i64);
         }
         s
     }
@@ -522,25 +586,7 @@ mod tests {
         let st = s.sync_state().unwrap();
         assert_eq!((st.gap_count, st.record_conflict_count), (2, 1));
         // The loss is reported on the next batch and then cleared.
-        let (id, plan, c) = {
-            let id = TaskIdentity::new(None);
-            s.insert_task(&id, at(0)).unwrap();
-            let c = CompletionContract::first(vec![CompletionCriterion::required("c")]);
-            s.insert_contract(id.id, &c, at(0)).unwrap();
-            let plan = ExecutionPlan::new(id.id, c.revision, None, at(0));
-            s.insert_plan(&plan).unwrap();
-            (id, plan, c)
-        };
-        s.insert_receipt(&ExecutionReceipt::new(
-            id.id,
-            c.revision,
-            plan.id,
-            60,
-            vec![ResourceAmount::Tokens(5)],
-            ExecutionOutcome::Unknown,
-            at(9),
-        ))
-        .unwrap();
+        close_task(&mut s, 5, 9);
         let script = Script::new(vec![Ok(all(1, sc::RecordStatus::Accepted, None))]);
         run_once(&mut s, &script, &mut TickState::default());
         let body: serde_json::Value = serde_json::from_slice(&script.bodies.borrow()[0]).unwrap();
@@ -698,6 +744,10 @@ mod tests {
                 .sync_delivery_due(OffsetDateTime::now_utc())
                 .unwrap()
                 .is_none());
+            let gap_before = s.sync_state().unwrap().gap_count;
+            close_task(&mut s, 77, 50);
+            assert_eq!(s.sync_state().unwrap().gap_count, gap_before + 1);
+            assert_eq!(s.sync_outbox_pending().unwrap(), 2, "nothing new is queued");
         }
     }
 
@@ -714,9 +764,6 @@ mod tests {
 
     #[test]
     fn a_deep_backlog_is_split_into_batches_of_at_most_100() {
-        let mut s = store(0);
-        s.sync_enroll(Uuid::new_v4(), [1; 32], "https://x.test", false)
-            .ok();
         let mut s = store(150);
         let script = Script::new(vec![
             Ok(all(100, sc::RecordStatus::Accepted, None)),
@@ -793,5 +840,101 @@ mod tests {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         let err = read_credential(&path).unwrap_err();
         assert!(!format!("{err:?}").contains("secret-value"));
+    }
+
+    #[test]
+    fn an_idle_outbox_leaves_the_failure_state_and_credential_alone() {
+        // `pass` is private; its idle guard is the ledger check it relies on.
+        let mut s = store(0);
+        assert!(!s.sync_delivery_work_pending().unwrap());
+        let before = s.sync_state().unwrap();
+        let script = Script::new(vec![]);
+        assert_eq!(
+            run_once(&mut s, &script, &mut TickState::default()),
+            PassEnd::NothingQueued
+        );
+        assert_eq!(s.sync_state().unwrap(), before);
+    }
+
+    #[test]
+    fn a_replay_after_extra_losses_resends_the_first_gap() {
+        let mut s = store(1);
+        s.sync_pause().unwrap();
+        close_task(&mut s, 31, 40); // one loss while paused
+        s.sync_resume().unwrap();
+        let retry = sc::BatchOutcome::Retry {
+            reason: sc::RetryReason::ServerError,
+            retry_after: None,
+            detail: None,
+        };
+        let script = Script::new(vec![
+            Ok(retry),
+            Ok(all(1, sc::RecordStatus::Accepted, None)),
+        ]);
+        run_once(&mut s, &script, &mut TickState::default());
+        // Another loss before the retry.
+        s.sync_pause().unwrap();
+        close_task(&mut s, 32, 41);
+        s.sync_resume().unwrap();
+        s.sync_note_failure("1970-01-01T00:00:00Z").unwrap();
+        let c = s
+            .sync_delivery_due(OffsetDateTime::now_utc())
+            .unwrap()
+            .unwrap();
+        run_pass(
+            &mut s,
+            &script,
+            &mut TickState::default(),
+            &c,
+            OffsetDateTime::now_utc(),
+            1.0,
+        )
+        .unwrap();
+        let gap = |b: &Vec<u8>| {
+            serde_json::from_slice::<serde_json::Value>(b).unwrap()["sync_gap"]["count"].clone()
+        };
+        let bodies = script.bodies.borrow();
+        assert_eq!(gap(&bodies[0]), 1);
+        assert_eq!(gap(&bodies[1]), 1, "a replay resends the first gap");
+        assert_eq!(s.sync_state().unwrap().gap_count, 1, "the later loss stays");
+    }
+
+    #[test]
+    fn a_pause_response_after_the_operator_paused_does_not_error() {
+        let mut s = store(1);
+        s.sync_pause().unwrap();
+        // Simulates a request that was in flight when the operator paused.
+        let end = pause(&mut s, "credential_rejected").unwrap();
+        assert_eq!(end, PassEnd::Paused("credential_rejected".into()));
+        assert_eq!(
+            s.sync_state().unwrap().state,
+            SyncLifecycle::PausedByOperator
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_oversize_or_foreign_credential_file_is_rejected_not_truncated() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("credential");
+        std::fs::write(&path, "a".repeat(1025)).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(
+            read_credential(&path).unwrap_err(),
+            CredentialProblem::Unusable
+        );
+        std::fs::write(&path, "a".repeat(1024)).unwrap();
+        assert!(
+            read_credential(&path).is_err(),
+            "over the client's 512 limit"
+        );
+        std::fs::write(&path, "a".repeat(512)).unwrap();
+        assert!(read_credential(&path).is_ok());
+        // A directory is not a credential.
+        assert_eq!(
+            read_credential(dir.path()).unwrap_err(),
+            CredentialProblem::Unusable
+        );
     }
 }
