@@ -124,6 +124,51 @@ fn now_text() -> String {
         .unwrap_or_else(|_| "1970-01-01T00:00:00Z".to_string())
 }
 
+/// Structural endpoint check only; the resolved-address deny-list is the
+/// delivery lane's job (ADR-0028 D6). Strict on purpose: `https://host[:port][/path]`,
+/// or `http://` for a loopback literal (test use). No userinfo, query,
+/// fragment, whitespace or other scheme. The value is never echoed in errors.
+fn endpoint_is_acceptable(endpoint: &str) -> bool {
+    if endpoint.is_empty()
+        || endpoint.len() > 512
+        || endpoint
+            .bytes()
+            .any(|b| b.is_ascii_control() || matches!(b, b' ' | b'\\' | b'?' | b'#'))
+    {
+        return false;
+    }
+    let (https, rest) = match endpoint.strip_prefix("https://") {
+        Some(r) => (true, r),
+        None => match endpoint.strip_prefix("http://") {
+            Some(r) => (false, r),
+            None => return false,
+        },
+    };
+    let authority = rest.split('/').next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    let host = if let Some(v6) = authority.strip_prefix('[') {
+        match v6.split_once(']') {
+            Some((h, tail)) if tail.is_empty() || tail.starts_with(':') => format!("[{h}]"),
+            _ => return false,
+        }
+    } else {
+        authority.split(':').next().unwrap_or("").to_string()
+    };
+    if host.is_empty() || host == "[]" {
+        return false;
+    }
+    if let Some((_, port)) = authority.rsplit_once(':') {
+        if !authority.ends_with(']')
+            && !(port.len() <= 5 && !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
+        {
+            return false;
+        }
+    }
+    https || matches!(host.as_str(), "127.0.0.1" | "localhost" | "[::1]")
+}
+
 fn state_err(msg: &'static str) -> LedgerError {
     LedgerError::SyncState(msg)
 }
@@ -254,6 +299,9 @@ impl LedgerStore {
         endpoint: &str,
         allow_private_network: bool,
     ) -> Result<(), LedgerError> {
+        if !endpoint_is_acceptable(endpoint) {
+            return Err(state_err("endpoint is not an acceptable https URL"));
+        }
         let now = now_text();
         let tx =
             crate::transaction::begin(&mut self.conn, rusqlite::TransactionBehavior::Immediate)?;
@@ -1105,5 +1153,53 @@ mod tests {
         let rec2 = queued(&other).remove(0);
         assert_ne!(rec["pool_id"], rec2["pool_id"]);
         assert_ne!(rec["policy_fingerprint"], rec2["policy_fingerprint"]);
+    }
+
+    #[test]
+    fn enrolment_accepts_only_plain_https_endpoints_and_never_echoes_a_rejected_one() {
+        let ok = [
+            "https://sync.example.test",
+            "https://sync.example.test:8443/v1",
+            "https://[2001:db8::1]:443/",
+            "http://127.0.0.1:8080",
+            "http://localhost/x",
+        ];
+        for e in ok {
+            let mut s = LedgerStore::open_in_memory().unwrap();
+            s.sync_enroll(Uuid::new_v4(), SALT, e, false)
+                .unwrap_or_else(|_| panic!("should accept {e}"));
+        }
+        let bad = [
+            "",
+            "ftp://sync.example.test",
+            "file:///etc/passwd",
+            "sync.example.test",
+            "http://sync.example.test",
+            "https://user:pw@sync.example.test",
+            "https://user@sync.example.test",
+            "https://sync.example.test/?token=abc",
+            "https://sync.example.test/#frag",
+            "https://",
+            "https://:443",
+            "https://sync.example.test:notaport",
+            "https://sync.example.test:123456",
+            "https://sync .example.test",
+            "https://sync.example.test\\evil",
+            "https://[::1",
+        ];
+        for e in bad {
+            let mut s = LedgerStore::open_in_memory().unwrap();
+            let err = s
+                .sync_enroll(Uuid::new_v4(), SALT, e, false)
+                .expect_err(e)
+                .to_string();
+            assert!(e.is_empty() || !err.contains(e), "error echoed {e}");
+            assert_eq!(s.sync_state().unwrap().state, SyncLifecycle::NotEnrolled);
+        }
+        let long = format!("https://{}.test", "a".repeat(600));
+        assert!(LedgerStore::open_in_memory()
+            .unwrap()
+            .sync_enroll(Uuid::new_v4(), SALT, &long, false)
+            .is_err());
     }
 }
