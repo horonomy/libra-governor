@@ -262,6 +262,13 @@ shown as-is, with explicit empty/stale/unavailable states in the API.
   the batch that would be sent, from the same serializer), `sync pause`, `sync resume`,
   `sync disable` (disable also clears the outbox).
 
+> **v0.0.6 known limitation (implementation note, not a decision change):** the
+> outbox row is written when the task's receipt is recorded. An outcome attested
+> after the receipt does not create a new revision, so the task stays
+> `unattested` on the control plane until a later receipt changes its facts.
+> Founder-approved for v0.0.6 (HORO-2902 comment 31659); follow-up evaluation is
+> tracked as HORO-2904. See `docs/design/sync-delivery-b2-b3.md`.
+
 ### D7. Public egress claim
 
 The public claim changes from "one opt-in network client (the gateway)" to

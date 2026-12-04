@@ -214,3 +214,29 @@ libra-governor sync pause | resume | disable
   example a `sync new-installation-id` helper that prints a v4 UUID). Decision
   still open: add that helper or document the control-plane-first order only.
 - **D-8** `sync status` states that delivery happens only while the daemon runs.
+
+## v0.0.6 known limitation: receipt-only trigger (M2)
+
+A record is queued when the task's receipt is recorded (ADR-0028 D6 names no
+later trigger; founder-approved, HORO-2902 comment 31659). An outcome attested
+**after** the receipt does not create a new revision, so that task stays
+`unattested` on the control plane until a later receipt changes its facts.
+Follow-up evaluation is tracked as HORO-2904. Dashboards and the metrics built
+on `outcome_class` therefore under-count attested outcomes for late
+attestations; this is labelled, not corrected.
+
+## B2/B3 acceptance items from the static review (L2, L3, L4, L6)
+
+- **L2 unbounded tables:** `sync_dead_letter` and `sync_task_revisions` have no
+  cap. B2 must bound dead letters (oldest dropped and counted in `sync_gap`) and
+  decide a retention for `sync_task_revisions` rows of long-closed tasks.
+- **L3 dropped rows are never re-sent:** overflow drops, dead letters and
+  paused-time losses are counted in `sync_gap` only; there is no re-send path
+  and none is planned. `sync status` must say so.
+- **L4 best-effort gap invariant:** `sync_gap` counts one loss per event, not
+  per distinct record (for example repeat receipts while paused). The control
+  plane shows it as unknown coverage, never as an exact count of lost records.
+- **L6 secure delete and salt:** B3 must generate the 32-byte salt from the OS
+  RNG on every enrol; B2/B3 should consider `PRAGMA secure_delete` (or a
+  `VACUUM` on `sync disable`) so cleared payloads and the old salt are not left
+  in freed pages of the ledger file.
