@@ -488,4 +488,119 @@ mod tests {
         assert!(p.check_ip(ip("2606:4700::5efe:10.0.0.1")).is_ok());
         assert!(p.check_ip(ip("2606:4700::5efe:169.254.169.254")).is_err());
     }
+
+    fn every_flag_combination() -> [DestinationPolicy; 4] {
+        [
+            DestinationPolicy {
+                allow_private: false,
+                allow_loopback: false,
+            },
+            DestinationPolicy {
+                allow_private: true,
+                allow_loopback: false,
+            },
+            DestinationPolicy {
+                allow_private: false,
+                allow_loopback: true,
+            },
+            DestinationPolicy {
+                allow_private: true,
+                allow_loopback: true,
+            },
+        ]
+    }
+
+    #[test]
+    fn the_metadata_tables_name_every_required_endpoint() {
+        let v4: Vec<[u8; 4]> = METADATA_V4.iter().map(|(a, _)| *a).collect();
+        for required in [
+            [169, 254, 169, 254],
+            [169, 254, 170, 2],
+            [100, 100, 100, 200],
+            [168, 63, 129, 16],
+            [192, 0, 0, 192],
+        ] {
+            assert!(v4.contains(&required), "{required:?}");
+        }
+        let v6: Vec<[u16; 4]> = METADATA_V6_PREFIX64.iter().map(|(a, _)| *a).collect();
+        for required in [
+            [0xfd00, 0x0ec2, 0, 0],
+            [0xfd20, 0x00ce, 0, 0],
+            [0xfd00, 0x00c1, 0, 0],
+        ] {
+            assert!(v6.contains(&required), "{required:x?}");
+        }
+    }
+
+    #[test]
+    fn every_metadata_ipv4_entry_is_denied_under_every_flag_combination_and_embedding() {
+        for (o, name) in METADATA_V4 {
+            let (hi, lo) = (
+                (u16::from(o[0]) << 8) | u16::from(o[1]),
+                (u16::from(o[2]) << 8) | u16::from(o[3]),
+            );
+            let v4 = IpAddr::V4(Ipv4Addr::from(*o));
+            let embedded = [
+                ("v4-mapped", [0, 0, 0, 0, 0, 0xffff, hi, lo]),
+                ("NAT64", [0x64, 0xff9b, 0, 0, 0, 0, hi, lo]),
+                ("6to4", [0x2002, hi, lo, 0, 0, 0, 0, 1]),
+                ("SIIT", [0, 0, 0, 0, 0xffff, 0, hi, lo]),
+                ("Teredo", [0x2001, 0, 0, 0, 0, 0, !hi, !lo]),
+                ("ISATAP", [0x2606, 0x4700, 0, 0, 0, 0x5efe, hi, lo]),
+            ];
+            for policy in every_flag_combination() {
+                assert_eq!(policy.check_ip(v4), Err(DenyReason::Metadata), "{name}");
+                for (form, seg) in embedded {
+                    let a = IpAddr::V6(Ipv6Addr::from(seg));
+                    assert_eq!(
+                        policy.check_ip(a),
+                        Err(DenyReason::Metadata),
+                        "{name} as {form} with {policy:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_metadata_ipv6_prefix_is_denied_under_every_flag_combination() {
+        for (prefix, name) in METADATA_V6_PREFIX64 {
+            for tail in [
+                [0, 0, 0, 0],
+                [0, 0, 0, 1],
+                [0, 0, 0, 0x254],
+                [0xffff, 0xffff, 0xffff, 0xffff],
+                [1, 2, 3, 4],
+            ] {
+                let mut seg = [0u16; 8];
+                seg[..4].copy_from_slice(prefix);
+                seg[4..].copy_from_slice(&tail);
+                let a = IpAddr::V6(Ipv6Addr::from(seg));
+                for policy in every_flag_combination() {
+                    assert_eq!(
+                        policy.check_ip(a),
+                        Err(DenyReason::Metadata),
+                        "{name} {a} with {policy:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn neighbours_of_the_metadata_entries_are_not_swept_in() {
+        let lax = DestinationPolicy {
+            allow_private: true,
+            allow_loopback: true,
+        };
+        // Same /24 or /64 neighbours that are not metadata endpoints.
+        assert_eq!(lax.check_ip("100.100.100.201".parse().unwrap()), Ok(()));
+        assert_eq!(lax.check_ip("fd20:cf::1".parse().unwrap()), Ok(()));
+        assert_eq!(lax.check_ip("fd00:c2::1".parse().unwrap()), Ok(()));
+        assert_eq!(lax.check_ip("fd00:ec3::1".parse().unwrap()), Ok(()));
+        assert_ne!(
+            lax.check_ip("168.63.129.17".parse().unwrap()),
+            Err(DenyReason::Metadata)
+        );
+    }
 }
