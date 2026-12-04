@@ -219,9 +219,20 @@ async fn a_redirect_is_a_failed_delivery_and_is_never_followed() {
 async fn a_slow_server_times_out_and_backs_off() {
     let (body, sent, _) = batch(1);
     let mut r = canned(200, "{}");
-    r.delay = Duration::from_secs(5);
+    // The server answers after 4 s; the client gives up after 1 s.
+    r.delay = Duration::from_secs(4);
     let f = fake(VecDeque::from([r])).await;
-    let out = client(f.port).post_batch(body, &sent).await.unwrap();
+    let mut cfg = ClientConfig::new(
+        Endpoint::parse(&format!("http://127.0.0.1:{}", f.port), true).unwrap(),
+        Credential::new(TOKEN).unwrap(),
+    );
+    cfg.allow_loopback_dev = true;
+    cfg.request_timeout = Duration::from_secs(1);
+    let out = SyncClient::new(cfg)
+        .unwrap()
+        .post_batch(body, &sent)
+        .await
+        .unwrap();
     assert!(
         matches!(
             out,
