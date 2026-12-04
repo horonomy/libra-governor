@@ -123,6 +123,10 @@ const MIGRATIONS: &[Migration] = &[
         version: 26,
         sql: include_str!("../migrations/0026_sync_outbox.sql"),
     },
+    Migration {
+        version: 27,
+        sql: include_str!("../migrations/0027_sync_lease_gap.sql"),
+    },
 ];
 
 /// The highest migration version this build of the crate knows about
@@ -785,8 +789,7 @@ mod tests {
         for object in &before_schema {
             assert!(after_schema.contains(object), "changed: {object:?}");
         }
-        assert_eq!(applied_versions(&conn).last(), Some(&26));
-        assert_eq!(latest_known_version(), 26);
+        assert!(applied_versions(&conn).contains(&26));
         // Opt-in: the default state is `not_enrolled` and nothing is queued.
         let state: String = conn
             .query_row("SELECT state FROM sync_state", [], |r| r.get(0))
@@ -807,6 +810,40 @@ mod tests {
             .is_err());
         assert!(conn
             .execute("UPDATE sync_state SET state = 'on'", [])
+            .is_err());
+        apply_all(&mut conn).unwrap();
+    }
+
+    #[test]
+    fn migration_27_adds_the_lease_gap_columns_and_leaves_sync_state_unchanged() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        apply_known_through(&mut conn, 26);
+        conn.execute(
+            "UPDATE sync_state SET gap_count = 4, gap_since = '2026-12-04T00:00:00Z'",
+            [],
+        )
+        .unwrap();
+        let before_schema = schema_snapshot(&conn);
+        apply_all(&mut conn).unwrap();
+        let after_schema = schema_snapshot(&conn);
+        // `sync_state` itself gains columns; every other object is untouched.
+        for object in before_schema.iter().filter(|o| o.1 != "sync_state") {
+            assert!(after_schema.contains(object), "changed: {object:?}");
+        }
+        assert_eq!(applied_versions(&conn).last(), Some(&27));
+        assert_eq!(latest_known_version(), 27);
+        let (count, since, lease_count, lease_since): (i64, String, Option<i64>, Option<String>) =
+            conn.query_row(
+                "SELECT gap_count, gap_since, lease_gap_count, lease_gap_since FROM sync_state",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!((count, since.as_str()), (4, "2026-12-04T00:00:00Z"));
+        assert_eq!((lease_count, lease_since), (None, None));
+        assert!(conn
+            .execute("UPDATE sync_state SET lease_gap_count = -1", [])
             .is_err());
         apply_all(&mut conn).unwrap();
     }
