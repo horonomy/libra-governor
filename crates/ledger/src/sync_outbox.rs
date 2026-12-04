@@ -533,33 +533,38 @@ pub(crate) fn after_receipt_recorded(conn: &Connection, task_id: &str) {
     }
 }
 
+/// The `sync_state` columns `enqueue_active` reads: approved digest, salt,
+/// installation id, pool opaque id, policy fingerprint, alias, pricing version.
+type ActiveStateColumns = (
+    Option<String>,
+    Option<Vec<u8>>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
 /// `Ok(())` also covers "nothing to queue" (identical facts, or a digest pause).
 fn enqueue_active(conn: &Connection, task_id: &str, now: &str) -> Result<(), LedgerError> {
     let current_digest = sync_record::field_set_digest();
-    let (approved, salt, installation, pool, policy, alias, pricing): (
-        Option<String>,
-        Option<Vec<u8>>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-    ) = conn.query_row(
-        "SELECT approved_digest, salt, installation_id, pool_opaque_id, policy_fingerprint,
+    let (approved, salt, installation, pool, policy, alias, pricing): ActiveStateColumns = conn
+        .query_row(
+            "SELECT approved_digest, salt, installation_id, pool_opaque_id, policy_fingerprint,
                 member_alias, pricing_version FROM sync_state WHERE singleton = 1",
-        [],
-        |r| {
-            Ok((
-                r.get(0)?,
-                r.get(1)?,
-                r.get(2)?,
-                r.get(3)?,
-                r.get(4)?,
-                r.get(5)?,
-                r.get(6)?,
-            ))
-        },
-    )?;
+            [],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
+            },
+        )?;
     // A changed field set pauses sync; this task is counted as lost.
     if approved.as_deref() != Some(current_digest.as_str()) {
         set_state(
@@ -957,7 +962,8 @@ mod tests {
     #[test]
     fn approval_rejects_a_bad_alias_pricing_version_pool_or_fingerprint() {
         let digest = sync_record::field_set_digest();
-        let cases: Vec<(&str, Box<dyn Fn(&mut SyncApproval)>)> = vec![
+        type Mutator = Box<dyn Fn(&mut SyncApproval)>;
+        let cases: Vec<(&str, Mutator)> = vec![
             (
                 "alias with a slash",
                 Box::new(|a| a.member_alias = Some("a/b".into())),
