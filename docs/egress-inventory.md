@@ -6,9 +6,10 @@ Audited at `main` 7af0f89 across the Rust workspace, `providers/`, `scripts/`,
 
 ## Bottom line
 
-- **Libra's own runtime has exactly two network-capable crates**:
-  `crates/gateway` (opt-in, allowlisted LLM upstream) and `crates/extension`
-  (loopback-literal webhooks). Every other workspace crate has no network
+- **Libra's own runtime has exactly three network-capable crates**:
+  `crates/gateway` (opt-in, allowlisted LLM upstream), `crates/extension`
+  (loopback-literal webhooks) and `crates/sync-client` (opt-in metadata sync,
+  inert until the operator enrols; HORO-2912). Every other workspace crate has no network
   dependency and no client or socket-dial code, with one inbound-only
   exception: `crates/local-ui` (loopback dashboard listener, server-side
   `hyper`/`tokio` only, no client; source still scanned). A static test
@@ -32,9 +33,12 @@ Audited at `main` 7af0f89 across the Rust workspace, `providers/`, `scripts/`,
 > dashboard listener and a second opt-in network client (metadata sync). The
 > listener's HTTP layer (`crates/local-ui`) is started only by the foreground
 > `libra-governor dashboard` subcommand (loopback, read-only, per-run token,
-> stops on Ctrl-C or idle). The metadata sync client is still *planned* only, as is the
-> "two opt-in clients" claim in the next section. **Until the sync lane lands,
-> the current truth is: one opt-in network client (the gateway), no sync.**
+> stops on Ctrl-C or idle). The metadata sync client library and its daemon tick are
+> implemented (HORO-2912) but cannot be enabled by an operator until the B3
+> `sync enroll`/`approve` commands land; the "two opt-in clients" public claim
+> (D7) changes only when B3 and the README/ADR-0026/`doctor` wording updates
+> land. **Until then, the current truth is: one operator-enableable network
+> client (the gateway); the sync client exists but is inert (`not_enrolled`).**
 > Sync is **off by default** when it exists: nothing is sent unless an
 > operator enrols and approves the exact field set.
 
@@ -47,7 +51,7 @@ Audited at `main` 7af0f89 across the Rust workspace, `providers/`, `scripts/`,
 | Operator-run provider processes (`providers/`) calling Jira/GitHub | Outside Libra's runtime; started and configured by the operator, not by the daemon | Operator |
 | Telemetry, crash reports, update checks | **None exist** | n/a |
 | Ledger/evidence batch upload (manual or monthly) | **Does not exist**; refused at config load by the adapter | n/a |
-| *Planned:* privacy-filtered task-metadata sync (`crates/sync-client`) | **Planned, not implemented.** Off by default; HTTPS only; no prompts, source, tool output, secrets, paths, repo, branch, hostname or OS user | Operator enrols and approves the field-set digest; founder mandate in HORO-2820 (ADR-0028) |
+| Privacy-filtered task-metadata sync (`crates/sync-client`) | **Library and daemon tick implemented, not yet operator-enableable (B3).** Off by default; HTTPS only; no prompts, source, tool output, secrets, paths, repo, branch, hostname or OS user | Operator enrols and approves the field-set digest; founder mandate in HORO-2820 (ADR-0028) |
 | Local dashboard listener (`crates/local-ui`) | **Implemented** (`libra-governor dashboard`). Foreground, read-only, loopback literal, per-run token; inbound only | Operator runs `libra-governor dashboard` |
 
 ## Pathways
@@ -73,7 +77,7 @@ Audited at `main` 7af0f89 across the Rust workspace, `providers/`, `scripts/`,
 | 15 | `experiments/phase0` (Python) | `experiments/phase0/src/phase0/sources/swebench.py`, `s3_trajs.py` (dataset sources) | Workspace-excluded research code | Researcher | Not shipped | n/a |
 | 16 | CI/release workflows | `.github/workflows/*` | GitHub-hosted | Maintainers | Not part of the shipped runtime | n/a |
 | 17 | Dashboard listener (implemented in `crates/local-ui`, started by the `dashboard` subcommand) | `crates/local-ui` served from `crates/cli/src/dashboard_cmd.rs` | Literal `127.0.0.1` (optionally `[::1]`), ephemeral port, Host allowlist, bearer token, GET/HEAD only, no CORS (ADR-0028 D2) | Operator runs the subcommand; exits on Ctrl-C or 30 min idle | Inbound only; serves read-only ledger-derived metadata to the local browser; no client | `crates/local-ui` unit tests (loopback-only bind, Host/Origin/method gates, token, caps, idle exit); guard asserts `hyper`/`hyper-util` features exclude `client` and scans `local-ui` source |
-| 18 | *Planned, not implemented:* metadata sync client | `crates/sync-client`, driven from `crates/daemon/src/sync_tick.rs` (`SyncLease`/`SyncAck` over the daemon socket) | HTTPS only (loopback plaintext only behind an explicit test flag), host pinned at enrolment, no redirects, optional `--ca-file`; capped exponential backoff (15 min) | Operator `sync enroll` + approval of the field-set digest; **off by default** | Yes, by design: closed `SyncTaskRecordV1` metadata only (`schemas/sync/0.1`, `additionalProperties: false`). Never prompts, source, tool output, secrets, paths, repo, branch, hostname, OS user | planned: schema fixtures (`schemas/sync/0.1/validate.py`), destination-rule tests, guard allowlist entries |
+| 18 | Metadata sync client (HORO-2912, **library and tick implemented; not operator-enableable until the B3 `sync enroll`/`approve` commands land, so it is inert in this build**) | `crates/sync-client`, called in process by `crates/daemon/src/sync_tick.rs` (no `SyncLease`/`SyncAck` messages, no `PROTOCOL_VERSION` bump; ADR-0028 D6 amended) | HTTPS only (plaintext only to a loopback literal behind the dev flag, unreachable from the CLI), host pinned at enrolment, base URL + fixed `/v1/ingest/batches`, redirects never followed (any 3xx is a failed delivery), no proxy, **resolved-address deny-list checked at every connect** and the client connects to the checked address (loopback, unspecified, link-local incl. `169.254.169.254`, private, CGNAT, multicast, broadcast, reserved, documentation, NAT64, 6to4, Teredo, embedded IPv4), 512 KiB request / 256 KiB response caps, 10 s connect / 30 s request timeouts, capped exponential backoff with jitter (15 min ceiling) | Operator `sync enroll` + approval of the field-set digest (B3); **off by default** (`not_enrolled`: no row is queued and the tick is one `SELECT`) | Yes, by design: closed `SyncTaskRecordV1` metadata only (`schemas/sync/0.1`, `additionalProperties: false`). Never prompts, source, tool output, secrets, paths, repo, branch, hostname, OS user | `crates/sync-client/src/policy.rs` (every range), `src/client.rs` (endpoint, credential redaction), `tests/fake_ingest.rs` (loopback fake server: D9 table, redirect not followed, proxy env ignored, caps, no credential leak), `crates/daemon/src/sync_tick.rs` tests (every response action), `egress_static_guard.rs` |
 
 Checked and absent: `reqwest`, `ureq`, `curl`, `isahc`, `surf`, `attohttpc`,
 `tungstenite`, `native-tls`, `openssl` (none in `Cargo.lock`); `UdpSocket`,
@@ -128,13 +132,16 @@ Delivered with the `local-ui` crate (HORO-2822):
   sources, because the guard bans dialing sockets and `curl` subprocesses in
   `crates/cli/tests`; the guard was not relaxed for them.
 
-Still planned (sync lane; not made):
+Delivered with the sync client (HORO-2912):
 
-- `sync-client`: holds a real client, so it joins `DEP_ALLOWLIST` and
-  `SOURCE_ALLOWLIST` like `gateway`, with destination-rule tests as its pinning
-  tests; its entry point is allowlisted only in the daemon's `sync_tick.rs`.
-- Public claim after delivery: **two opt-in network clients** (gateway,
-  metadata sync), both default-off.
+- `sync-client`: holds a real client, so it is in `DEP_ALLOWLIST` (normal and
+  dev) **and** `SOURCE_ALLOWLIST`, like `gateway`; only `daemon` and `cli` may
+  depend on it. Its destination rules are pinned by its own tests (see row 18).
+- `libra_governor_sync_client` is in `ENTRY_POINTS`, allowlisted only in
+  `crates/daemon/src/sync_tick.rs`; a negative control proves any other file
+  naming it fails the guard.
+- Public claim after B3 and the wording updates: **two opt-in network clients**
+  (gateway, metadata sync), both default-off.
 
 ## What is NOT enforced
 
