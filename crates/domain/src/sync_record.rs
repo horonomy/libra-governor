@@ -336,8 +336,7 @@ impl SyncTaskRecordV1 {
     /// Canonical JSON bytes (sorted keys, no whitespace, UTF-8): the exact
     /// bytes stored in the outbox and sent, so a retry is byte-identical.
     pub fn canonical_bytes(&self) -> Vec<u8> {
-        // `Value` objects are BTreeMap-backed (serde_json `preserve_order` is
-        // not enabled), so serialization sorts keys.
+        // `canonical_json` sorts every object's keys explicitly.
         let v = serde_json::to_value(self).expect("a record always serializes");
         canonical_json(&v)
     }
@@ -393,8 +392,14 @@ pub fn policy_fingerprint(salt: &[u8], canonical_policy: &[u8]) -> String {
 /// non-ASCII text. Matches Python
 /// `json.dumps(sort_keys=True, separators=(",", ":"), ensure_ascii=False)`
 /// for the value types the schemas use (strings, integers, booleans, null).
+///
+/// Keys are sorted explicitly: serde_json's default map is already sorted, but
+/// another workspace member enabling `preserve_order` would silently change the
+/// digest and every record's bytes (feature unification is workspace-wide).
 pub fn canonical_json(v: &Value) -> Vec<u8> {
-    serde_json::to_vec(v).expect("a Value always serializes")
+    let mut sorted = v.clone();
+    sorted.sort_all_objects();
+    serde_json::to_vec(&sorted).expect("a Value always serializes")
 }
 
 fn canonical_schema(node: &Value, names_are_keys: bool) -> Value {
@@ -501,6 +506,27 @@ mod tests {
         let with_prop = field_set_digest_of(&s);
         s["description"] = json!("changed again");
         assert_eq!(field_set_digest_of(&s), with_prop);
+    }
+
+    #[test]
+    fn canonical_bytes_and_digest_do_not_depend_on_input_key_order() {
+        let a: Value = serde_json::from_str(r#"{"b":1,"a":{"z":null,"y":[{"q":1,"p":2}]}}"#).unwrap();
+        let b: Value = serde_json::from_str(r#"{"a":{"y":[{"p":2,"q":1}],"z":null},"b":1}"#).unwrap();
+        assert_eq!(canonical_json(&a), canonical_json(&b));
+        // The schema digest is stable under a rebuilt-in-reverse-order schema.
+        let schema = schema();
+        let mut reversed = serde_json::Map::new();
+        for (k, v) in schema.as_object().unwrap().iter().rev() {
+            reversed.insert(k.clone(), v.clone());
+        }
+        assert_eq!(
+            field_set_digest_of(&Value::Object(reversed)),
+            field_set_digest()
+        );
+        assert_eq!(
+            field_set_digest(),
+            "c2a9d3932b8904cfdc778e4b50341dd88bac231aba41bfc5739bb3d3912c3c40"
+        );
     }
 
     #[test]
