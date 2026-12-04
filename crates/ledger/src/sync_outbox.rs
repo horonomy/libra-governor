@@ -1202,4 +1202,36 @@ mod tests {
             .sync_enroll(Uuid::new_v4(), SALT, &long, false)
             .is_err());
     }
+
+    #[test]
+    fn a_default_off_receipt_leaves_the_sync_state_row_byte_identical() {
+        let dump = |s: &LedgerStore| -> Vec<Option<String>> {
+            let mut stmt = s.conn.prepare("SELECT * FROM sync_state").unwrap();
+            let n = stmt.column_count();
+            stmt.query_row([], |r| {
+                (0..n)
+                    .map(|i| {
+                        Ok(match r.get_ref(i)? {
+                            rusqlite::types::ValueRef::Null => None,
+                            v => Some(format!("{v:?}")),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap()
+        };
+        let mut s = LedgerStore::open_in_memory().unwrap();
+        let seed = dump(&s);
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        s.sync_note_pricing_version("p-1").unwrap();
+        assert_eq!(dump(&s), seed);
+        for table in ["sync_outbox", "sync_dead_letter", "sync_task_revisions"] {
+            let n: i64 = s
+                .conn
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(n, 0, "{table}");
+        }
+    }
 }
