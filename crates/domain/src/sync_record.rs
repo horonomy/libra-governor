@@ -510,8 +510,10 @@ mod tests {
 
     #[test]
     fn canonical_bytes_and_digest_do_not_depend_on_input_key_order() {
-        let a: Value = serde_json::from_str(r#"{"b":1,"a":{"z":null,"y":[{"q":1,"p":2}]}}"#).unwrap();
-        let b: Value = serde_json::from_str(r#"{"a":{"y":[{"p":2,"q":1}],"z":null},"b":1}"#).unwrap();
+        let a: Value =
+            serde_json::from_str(r#"{"b":1,"a":{"z":null,"y":[{"q":1,"p":2}]}}"#).unwrap();
+        let b: Value =
+            serde_json::from_str(r#"{"a":{"y":[{"p":2,"q":1}],"z":null},"b":1}"#).unwrap();
         assert_eq!(canonical_json(&a), canonical_json(&b));
         // The schema digest is stable under a rebuilt-in-reverse-order schema.
         let schema = schema();

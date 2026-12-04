@@ -491,7 +491,9 @@ fn budget_amounts(status: &Value) -> Value {
     // record path, whose amounts are unsigned, drops a negative value.
     let fig = |key: &str, basis: &'static str| match a.get(key).and_then(Value::as_i64) {
         Some(v) => json!({"value": v, "unit": "usd_cents", "basis": basis, "source": "ledger"}),
-        None => json!({"value": null, "unit": "usd_cents", "basis": "unknown", "source": "unknown"}),
+        None => {
+            json!({"value": null, "unit": "usd_cents", "basis": "unknown", "source": "unknown"})
+        }
     };
     json!({
         "monthly_cap": fig("monthly_cap", "list_price_equivalent_usd"),
