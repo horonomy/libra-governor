@@ -165,6 +165,9 @@ const ENTRY_POINTS: &[&str] = &[
     // dashboard subcommand (allowlisted below). local-ui itself refers to its
     // own module as `crate::serve`/`super::`, never by this external path.
     "libra_governor_local_ui::serve",
+    // The opt-in metadata-sync client (ADR-0028 D4.6): the whole crate path is
+    // an entry point, named only by the daemon's in-process sync tick.
+    "libra_governor_sync_client",
 ];
 const ENTRY_POINT_ALLOWLIST: &[(&str, &str)] = &[
     // The daemon is the one host process that wires the opt-in extension
@@ -173,6 +176,12 @@ const ENTRY_POINT_ALLOWLIST: &[(&str, &str)] = &[
     (
         "crates/daemon/src/server.rs",
         "libra_governor_gateway::server",
+    ),
+    // The daemon's in-process sync tick, the one caller of the sync client
+    // (HORO-2912). It runs off the accept loop and the admission path.
+    (
+        "crates/daemon/src/sync_tick.rs",
+        "libra_governor_sync_client",
     ),
     // The foreground, loopback-only dashboard subcommand (HORO-2822).
     (
@@ -1152,6 +1161,43 @@ fn negative_control_flags_the_local_ui_entry_point_everywhere_but_the_dashboard_
         vec![&(
             "crates/cli/src/dashboard_cmd.rs",
             "libra_governor_local_ui::serve"
+        )]
+    );
+}
+
+#[test]
+fn negative_control_flags_the_sync_client_entry_point_everywhere_but_the_sync_tick() {
+    let uses =
+        "use libra_governor_sync_client as sc;\npub fn f() { let _ = sc::MAX_REQUEST_BYTES; }\n";
+    let (dir, members) = workspace(&[
+        ("daemon", "", &[("src/sync_tick.rs", uses)]),
+        ("evil", "", &[("src/extra.rs", uses)]),
+    ]);
+    let v = scan_workspace(dir.path(), &members, None);
+    let is_entry = |x: &Violation, file_suffix: &str| {
+        matches!(
+            x,
+            Violation::EntryPoint { file, entry }
+                if file.ends_with(file_suffix) && entry == "libra_governor_sync_client"
+        )
+    };
+    assert!(
+        v.iter().any(|x| is_entry(x, "crates/evil/src/extra.rs")),
+        "{v:?}"
+    );
+    assert!(
+        !v.iter().any(|x| is_entry(x, "src/sync_tick.rs")),
+        "the sync tick is the one allowlisted file: {v:?}"
+    );
+    let rows: Vec<_> = ENTRY_POINT_ALLOWLIST
+        .iter()
+        .filter(|(_, e)| *e == "libra_governor_sync_client")
+        .collect();
+    assert_eq!(
+        rows,
+        vec![&(
+            "crates/daemon/src/sync_tick.rs",
+            "libra_governor_sync_client"
         )]
     );
 }

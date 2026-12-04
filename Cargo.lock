@@ -752,6 +752,7 @@ dependencies = [
  "libra-governor-gateway",
  "libra-governor-ledger",
  "libra-governor-protocol",
+ "libra-governor-sync-client",
  "num-cmp",
  "rusqlite",
  "rustix",
