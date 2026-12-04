@@ -359,7 +359,9 @@ impl LedgerStore {
         )?;
 
         // See `insert_plan`'s identical rationale: `dogfood_ingested_at`
-        // is stamped only after the receipt's own durable INSERT returns.
+        // is stamped only after the receipt's own INSERT returns. Both
+        // statements, and the sync outbox row, are in the one transaction
+        // opened above, so they commit or roll back together.
         let ingested_at = rfc3339(time::OffsetDateTime::now_utc())?;
         tx.execute(
             "UPDATE receipts SET dogfood_ingested_at = ?1 WHERE task_id = ?2 AND plan_id = ?3",
