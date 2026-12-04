@@ -928,6 +928,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "libra-governor-sync-client"
+version = "0.0.5"
+dependencies = [
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-rustls",
+ "hyper-util",
+ "libra-governor-domain",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "tokio",
+ "tower-service",
+ "uuid",
+]
+
+[[package]]
 name = "libra-governor-two-principal-harness"
 version = "0.0.5"
 dependencies = [
