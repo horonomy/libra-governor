@@ -938,7 +938,6 @@ dependencies = [
  "hyper-util",
  "libra-governor-domain",
  "serde_json",
- "sha2",
  "thiserror",
  "tokio",
  "tower-service",

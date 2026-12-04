@@ -27,8 +27,8 @@ mod policy;
 
 pub use backoff::{backoff_delay, jitter_unit, BACKOFF_BASE, BACKOFF_CAP};
 pub use client::{
-    ClientConfig, ClientError, Credential, Endpoint, SyncClient, CONNECT_TIMEOUT, INGEST_PATH,
-    MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, REQUEST_TIMEOUT,
+    BlockingSyncClient, ClientConfig, ClientError, Credential, Endpoint, SyncClient,
+    CONNECT_TIMEOUT, INGEST_PATH, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, REQUEST_TIMEOUT,
 };
 pub use envelope::{
     build_batch, fit_record_count, BuiltBatch, EnvelopeError, EnvelopeInput, MAX_BATCH_RECORDS,

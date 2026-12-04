@@ -42,6 +42,8 @@ pub enum ClientError {
     Credential,
     #[error("the request body is over the size cap")]
     RequestTooLarge,
+    #[error("the delivery runtime could not start")]
+    Runtime,
 }
 
 /// The bearer credential: redacted everywhere, never displayed.
@@ -418,6 +420,42 @@ impl SyncClient {
                 Ok(Ok(Fetched::BodyError)) => retry(RetryReason::NetworkUnreachable),
             },
         )
+    }
+}
+
+/// A [`SyncClient`] that owns a small single-thread runtime, for callers that
+/// are plain threads (the daemon's `sync_tick`) and have no async runtime of
+/// their own. Must not be used from inside another tokio runtime.
+pub struct BlockingSyncClient {
+    client: SyncClient,
+    runtime: tokio::runtime::Runtime,
+}
+
+impl std::fmt::Debug for BlockingSyncClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BlockingSyncClient")
+            .field("client", &self.client)
+            .finish_non_exhaustive()
+    }
+}
+
+impl BlockingSyncClient {
+    pub fn new(cfg: ClientConfig) -> Result<Self, ClientError> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|_| ClientError::Runtime)?;
+        // The client builds its connector inside the runtime context.
+        let client = {
+            let _guard = runtime.enter();
+            SyncClient::new(cfg)?
+        };
+        Ok(Self { client, runtime })
+    }
+
+    /// [`SyncClient::post_batch`], blocking the calling thread.
+    pub fn post_batch(&self, body: Vec<u8>, sent: &SentBatch) -> Result<BatchOutcome, ClientError> {
+        self.runtime.block_on(self.client.post_batch(body, sent))
     }
 }
 

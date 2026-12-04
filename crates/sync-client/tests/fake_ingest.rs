@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use libra_governor_sync_client::{
-    build_batch, BatchOutcome, ClientConfig, ClientError, Credential, Endpoint, EnvelopeInput,
-    PauseReason, RecordStatus, RetryReason, SentBatch, SyncClient,
+    build_batch, BatchOutcome, BlockingSyncClient, ClientConfig, ClientError, Credential, Endpoint,
+    EnvelopeInput, PauseReason, RecordStatus, RetryReason, SentBatch, SyncClient,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -559,4 +559,47 @@ async fn no_outcome_or_error_contains_the_credential() {
     }
     let too_big = c.post_batch(vec![0; 600 * 1024], &sent).await.unwrap_err();
     assert!(!format!("{too_big} {too_big:?}").contains(TOKEN));
+}
+
+fn sent_one() -> (Vec<u8>, SentBatch) {
+    let (body, sent, _) = batch(1);
+    (body, sent)
+}
+
+#[test]
+fn the_blocking_client_refuses_a_denied_literal_without_a_runtime_of_its_own_caller() {
+    let (body, sent) = sent_one();
+    let cfg = ClientConfig::new(
+        Endpoint::parse("https://169.254.169.254", false).unwrap(),
+        Credential::new(TOKEN).unwrap(),
+    );
+    let c = BlockingSyncClient::new(cfg).unwrap();
+    assert_eq!(
+        c.post_batch(body, &sent).unwrap(),
+        BatchOutcome::Pause(PauseReason::DestinationRefused)
+    );
+}
+
+#[test]
+fn the_blocking_client_reports_a_closed_port_as_network_unreachable() {
+    let port = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap().port()
+    };
+    let mut cfg = ClientConfig::new(
+        Endpoint::parse(&format!("http://127.0.0.1:{port}"), true).unwrap(),
+        Credential::new(TOKEN).unwrap(),
+    );
+    cfg.allow_loopback_dev = true;
+    cfg.connect_timeout = Duration::from_millis(300);
+    cfg.request_timeout = Duration::from_millis(300);
+    let c = BlockingSyncClient::new(cfg).unwrap();
+    let (body, sent) = sent_one();
+    assert!(matches!(
+        c.post_batch(body, &sent).unwrap(),
+        BatchOutcome::Retry {
+            reason: RetryReason::NetworkUnreachable,
+            ..
+        }
+    ));
 }

@@ -16,7 +16,6 @@ hyper-util = { version = "0.1", features = ["client", "client-legacy", "http1", 
 tokio = { version = "1", features = ["rt", "net", "time"] }
 tower-service = "0.3"
 serde_json.workspace = true
-sha2.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 
