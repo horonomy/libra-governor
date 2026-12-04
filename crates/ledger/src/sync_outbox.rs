@@ -323,8 +323,7 @@ impl LedgerStore {
             })?
             .ok_or_else(|| state_err("enrolment has no salt"))?;
         let pool_opaque_id = sync_record::opaque_id(&salt, &approval.local_pool_id);
-        let policy_fingerprint =
-            sync_record::policy_fingerprint(&salt, &approval.canonical_policy);
+        let policy_fingerprint = sync_record::policy_fingerprint(&salt, &approval.canonical_policy);
         let stale = tx.execute(
             "INSERT INTO sync_dead_letter (record_id, local_task_id, revision, reason, dead_at, payload)
              SELECT record_id, local_task_id, revision, 'schema_changed', ?1, payload
@@ -911,14 +910,35 @@ mod tests {
     fn approval_rejects_a_bad_alias_pricing_version_pool_or_fingerprint() {
         let digest = sync_record::field_set_digest();
         let cases: Vec<(&str, Box<dyn Fn(&mut SyncApproval)>)> = vec![
-            ("alias with a slash", Box::new(|a| a.member_alias = Some("a/b".into()))),
-            ("empty alias", Box::new(|a| a.member_alias = Some(String::new()))),
-            ("65-char alias", Box::new(|a| a.member_alias = Some("a".repeat(65)))),
-            ("empty pricing", Box::new(|a| a.pricing_version = String::new())),
-            ("65-char pricing", Box::new(|a| a.pricing_version = "p".repeat(65))),
+            (
+                "alias with a slash",
+                Box::new(|a| a.member_alias = Some("a/b".into())),
+            ),
+            (
+                "empty alias",
+                Box::new(|a| a.member_alias = Some(String::new())),
+            ),
+            (
+                "65-char alias",
+                Box::new(|a| a.member_alias = Some("a".repeat(65))),
+            ),
+            (
+                "empty pricing",
+                Box::new(|a| a.pricing_version = String::new()),
+            ),
+            (
+                "65-char pricing",
+                Box::new(|a| a.pricing_version = "p".repeat(65)),
+            ),
             ("blank pool id", Box::new(|a| a.local_pool_id = "  ".into())),
-            ("oversize pool id", Box::new(|a| a.local_pool_id = "p".repeat(257))),
-            ("empty policy", Box::new(|a| a.canonical_policy = Vec::new())),
+            (
+                "oversize pool id",
+                Box::new(|a| a.local_pool_id = "p".repeat(257)),
+            ),
+            (
+                "empty policy",
+                Box::new(|a| a.canonical_policy = Vec::new()),
+            ),
         ];
         for (name, mutate) in cases {
             let mut s = enrolled_store();
@@ -939,7 +959,8 @@ mod tests {
         let mut a = approval();
         a.member_alias = Some("A".repeat(64));
         a.pricing_version = "p".repeat(64);
-        s.sync_approve(&sync_record::field_set_digest(), &a).unwrap();
+        s.sync_approve(&sync_record::field_set_digest(), &a)
+            .unwrap();
         let st = s.sync_state().unwrap();
         assert_eq!(st.state, SyncLifecycle::Active);
         assert_eq!(st.member_alias.as_deref(), Some(&*"A".repeat(64)));
