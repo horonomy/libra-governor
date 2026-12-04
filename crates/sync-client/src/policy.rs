@@ -29,32 +29,6 @@ pub const METADATA_V6_PREFIX64: &[([u16; 4], &str)] = &[
     ),
 ];
 
-/// Cloud instance-metadata endpoints (IPv4, /32 each). Checked FIRST, before
-/// loopback, private-range lifting or any allow flag: nothing the operator
-/// configures can make the client talk to one of these. 100.100.100.200 sits
-/// inside CGNAT and 192.0.0.192 inside the IETF-reserved /24, so the order
-/// matters; the table is the single place to extend.
-pub const METADATA_V4: &[([u8; 4], &str)] = &[
-    ([169, 254, 169, 254], "AWS, GCP and Azure IMDS"),
-    ([169, 254, 170, 2], "AWS ECS task metadata"),
-    ([100, 100, 100, 200], "Alibaba Cloud metadata"),
-    ([168, 63, 129, 16], "Azure wireserver"),
-    ([192, 0, 0, 192], "Oracle Cloud legacy metadata"),
-];
-
-/// IPv6 metadata prefixes (/64 each), as their first four 16-bit segments.
-pub const METADATA_V6_PREFIX64: &[([u16; 4], &str)] = &[
-    (
-        [0xfd00, 0x0ec2, 0, 0],
-        "AWS IPv6 IMDS (fd00:ec2::/64, incl. ::254)",
-    ),
-    ([0xfd20, 0x00ce, 0, 0], "GCP IPv6 metadata (fd20:ce::/64)"),
-    (
-        [0xfd00, 0x00c1, 0, 0],
-        "Oracle Cloud IPv6 metadata (fd00:c1::/64)",
-    ),
-];
-
 /// Why an address is refused. Carries no address text (nothing to leak).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DenyReason {
