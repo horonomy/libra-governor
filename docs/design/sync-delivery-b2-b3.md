@@ -259,3 +259,14 @@ attestations; this is labelled, not corrected.
 - The client clamps `ClientConfig` limits to their ceilings (512 KiB request,
   256 KiB response, 10 s connect, 30 s total), so a caller can lower but never
   raise them.
+
+## B3 as built (HORO-2912)
+
+- Commands: `sync enroll | approve --expect <digest> | status [--json] | preview --json | pause | resume | disable --yes` (`crates/cli/src/sync_cmd.rs`, thin over the ledger state machine). The status document is shared with the dashboard (`sync_view.rs`).
+- `enroll` reads the credential from stdin only, validates and stores it via the daemon's `write_credential` (`<state dir>/sync/credential`, 0600, `O_NOFOLLOW` temp file renamed into place) and rolls the enrolment back if the file cannot be written. A fresh 32-byte salt comes from the OS random source on every enrolment.
+- **`--allow-private-network` needs `--confirm-private-network`** (decision recorded: an ordinary explicit flag was judged too easy to type by habit; the confirmation flag names what is being allowed and what stays refused). Neither flag exists without the other.
+- `approve --expect` must equal this build's field-set digest, which `sync preview --json` and `sync status` print first-class. The policy fingerprint input is the canonical JSON of `<state dir>/shared-budget.json`; **with no shared budget file it is the fixed marker `{"shared_budget":"not_configured"}`** (open decision: whether sync should require a configured shared budget). The pool id is the stable `metered:local-budget/monthly` (the `-YYYY-MM` suffix is stripped).
+- `preview --json` prints the field names (from the embedded schema), the digest, and the queued records exactly as stored (up to 100), plus the unreported `sync_gap`. Before approval nothing is queued, so `records` is empty; there is no synthetic sample.
+- `disable --yes` clears the queue and dead letters and deletes the stored credential.
+- Not added: a `sync new-installation-id` helper (D-7 stays open); the installation UUID is passed to `enroll` (control-plane-first order).
+
