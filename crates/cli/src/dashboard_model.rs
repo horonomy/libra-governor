@@ -786,4 +786,51 @@ mod tests {
             assert_eq!(a[k]["source"], "unknown");
         }
     }
+
+    #[test]
+    fn the_sync_page_shows_the_real_state_without_secrets() {
+        use libra_governor_ledger::SyncApproval;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ledger.sqlite3");
+        let mut store = LedgerStore::open(&path).unwrap();
+        store
+            .sync_enroll(
+                uuid::Uuid::new_v4(),
+                [9; 32],
+                "https://sync.example.test/private/path",
+                false,
+            )
+            .unwrap();
+        let m = model_with(Some(path.clone()), json!({}));
+        let enrolled = m.sync_status().unwrap();
+        assert_eq!(enrolled["sync_state"], "enrolled_unapproved");
+        assert_eq!(enrolled["outbox_pending"], 0);
+        let digest = libra_governor_domain::sync_record::field_set_digest();
+        assert_eq!(enrolled["field_set_digest"], digest);
+        store
+            .sync_approve(
+                &digest,
+                &SyncApproval {
+                    local_pool_id: "metered:local-budget/monthly".into(),
+                    canonical_policy: b"{}".to_vec(),
+                    member_alias: None,
+                    pricing_version: "p".into(),
+                },
+            )
+            .unwrap();
+        store
+            .sync_pause_delivery("unexpected_response:records_count_invalid")
+            .unwrap();
+        drop(store);
+        let paused = m.sync_status().unwrap();
+        assert_eq!(paused["sync_state"], "paused_delivery");
+        assert_eq!(paused["approved_field_set_digest"], digest);
+        assert_eq!(paused["pause_reason"], "unexpected_response");
+        assert_eq!(paused["pause_detail"], "records_count_invalid");
+        // Counts and codes only: no endpoint, salt or credential anywhere.
+        let text = paused.to_string().to_lowercase();
+        for forbidden in ["sync.example.test", "private/path", "salt", "credential"] {
+            assert!(!text.contains(forbidden), "{forbidden}");
+        }
+    }
 }
