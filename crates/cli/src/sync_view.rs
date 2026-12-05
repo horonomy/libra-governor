@@ -87,3 +87,50 @@ pub fn not_enrolled() -> Map<String, Value> {
     }
     m
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stored_reason_splits_into_reason_and_detail() {
+        assert_eq!(split_reason(None), (None, None));
+        assert_eq!(
+            split_reason(Some("operator")),
+            (Some("operator".into()), None)
+        );
+        assert_eq!(
+            split_reason(Some("unexpected_response:records_count_invalid")),
+            (
+                Some("unexpected_response".into()),
+                Some("records_count_invalid".into())
+            )
+        );
+    }
+
+    #[test]
+    fn the_default_document_is_off_and_carries_the_build_digest() {
+        let m = not_enrolled();
+        assert_eq!(m["sync_state"], "not_enrolled");
+        assert_eq!(m["outbox_pending"], 0);
+        assert_eq!(m["field_set_digest"], sync_record::field_set_digest());
+        assert!(m["approved_field_set_digest"].is_null());
+    }
+
+    #[test]
+    fn a_fresh_ledger_reports_the_same_document_as_no_ledger() {
+        let store = LedgerStore::open_in_memory().unwrap();
+        assert_eq!(load(&store).unwrap(), not_enrolled());
+    }
+
+    #[test]
+    fn the_document_has_no_secret_or_record_content_keys() {
+        let store = LedgerStore::open_in_memory().unwrap();
+        let text = serde_json::to_string(&load(&store).unwrap())
+            .unwrap()
+            .to_lowercase();
+        for forbidden in ["salt", "credential", "token", "payload", "endpoint"] {
+            assert!(!text.contains(forbidden), "{forbidden}");
+        }
+    }
+}

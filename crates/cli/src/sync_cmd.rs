@@ -543,3 +543,152 @@ fn disable(args: &[String]) -> Outcome<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn a(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn flags_parse_values_and_switches_and_reject_the_rest() {
+        let f = Flags::parse(&a(&["--endpoint", "x", "--json"]), &["endpoint"], &["json"]).unwrap();
+        assert_eq!(f.value("endpoint"), Some("x"));
+        assert!(f.has("json"));
+        for bad in [
+            a(&["--nope"]),
+            a(&["positional"]),
+            a(&["--endpoint"]),
+            a(&["--endpoint", "a", "--endpoint", "b"]),
+            a(&["--json", "--json"]),
+        ] {
+            assert!(
+                Flags::parse(&bad, &["endpoint"], &["json"]).is_err(),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_month_suffix_is_stripped_to_the_stable_pool_id() {
+        assert_eq!(
+            strip_month_suffix("metered:local-budget/monthly-2026-12"),
+            "metered:local-budget/monthly"
+        );
+        assert_eq!(stable_pool_id(), "metered:local-budget/monthly");
+        // Not a month suffix: left alone.
+        assert_eq!(strip_month_suffix("metered:x/y"), "metered:x/y");
+        assert_eq!(strip_month_suffix("a-20x6-12"), "a-20x6-12");
+        assert_eq!(strip_month_suffix(""), "");
+    }
+
+    #[test]
+    fn installation_ids_must_be_canonical() {
+        let ok = "5b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8";
+        assert!(parse_installation_id(ok).is_ok());
+        for bad in [
+            "",
+            "not-a-uuid",
+            "5B1C2D3E-4F50-4A61-8B72-93A4B5C6D7E8",
+            "5b1c2d3e4f504a618b7293a4b5c6d7e8",
+            "{5b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8}",
+        ] {
+            assert!(parse_installation_id(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_stdin_credential_is_trimmed_bounded_and_never_empty() {
+        assert_eq!(
+            read_credential_stdin("tok-1\n".as_bytes()).unwrap(),
+            "tok-1"
+        );
+        assert!(read_credential_stdin("".as_bytes()).is_err());
+        assert!(read_credential_stdin("  \n".as_bytes()).is_err());
+        assert!(read_credential_stdin("x".repeat(1024).as_bytes()).is_ok());
+        assert!(read_credential_stdin("x".repeat(1025).as_bytes()).is_err());
+        let err = read_credential_stdin("x".repeat(2000).as_bytes())
+            .err()
+            .unwrap();
+        assert!(!err.message.contains("xxxx"));
+    }
+
+    #[test]
+    fn salts_are_fresh_each_time() {
+        assert_ne!(fresh_salt(), fresh_salt());
+        assert_ne!(fresh_salt(), [0u8; 32]);
+    }
+
+    #[test]
+    fn the_endpoint_host_never_includes_the_path() {
+        assert_eq!(
+            endpoint_host("https://sync.example.test:8443/cp/v1"),
+            Some("sync.example.test:8443".into())
+        );
+        assert_eq!(endpoint_host("ftp://x"), None);
+    }
+
+    #[test]
+    fn the_field_names_come_from_the_schema_without_the_fixture_marker() {
+        let names = field_names();
+        assert!(names.contains(&"task_id".to_string()));
+        assert!(names.contains(&"gj3".to_string()));
+        assert!(!names.contains(&"synthetic".to_string()));
+        for forbidden in ["prompt", "path", "repository", "branch", "hostname"] {
+            assert!(!names.iter().any(|n| n == forbidden), "{forbidden}");
+        }
+    }
+
+    #[test]
+    fn the_policy_is_the_canonical_json_of_the_shared_budget_file_or_a_fixed_marker() {
+        let dir = tempfile::tempdir().unwrap();
+        let none = canonical_policy(dir.path()).unwrap();
+        assert_eq!(none, br#"{"shared_budget":"not_configured"}"#.to_vec());
+        std::fs::write(
+            dir.path().join("shared-budget.json"),
+            br#"{ "b": 1, "a": [2, 3] }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            canonical_policy(dir.path()).unwrap(),
+            br#"{"a":[2,3],"b":1}"#.to_vec()
+        );
+        std::fs::write(dir.path().join("shared-budget.json"), b"{not json").unwrap();
+        assert!(canonical_policy(dir.path()).is_err());
+    }
+
+    #[test]
+    fn private_network_needs_an_explicit_confirmation_and_nothing_is_read() {
+        // Both refusals happen before stdin is read or any state is touched.
+        let base = [
+            "--endpoint",
+            "https://sync.example.test",
+            "--installation-id",
+            "5b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8",
+            "--credential-stdin",
+        ];
+        let mut unconfirmed = a(&base);
+        unconfirmed.push("--allow-private-network".into());
+        assert_eq!(enroll(&unconfirmed).err().unwrap().code, USAGE_ERROR);
+        let mut orphan = a(&base);
+        orphan.push("--confirm-private-network".into());
+        assert_eq!(enroll(&orphan).err().unwrap().code, USAGE_ERROR);
+        // Missing pieces are usage errors too.
+        assert_eq!(
+            enroll(&a(&["--endpoint", "https://x.test"]))
+                .err()
+                .unwrap()
+                .code,
+            USAGE_ERROR
+        );
+        assert_eq!(
+            dispatch(&a(&["frobnicate"])).err().unwrap().code,
+            USAGE_ERROR
+        );
+        assert_eq!(dispatch(&a(&["disable"])).err().unwrap().code, USAGE_ERROR);
+        assert_eq!(dispatch(&a(&["preview"])).err().unwrap().code, USAGE_ERROR);
+        assert_eq!(dispatch(&a(&["approve"])).err().unwrap().code, USAGE_ERROR);
+    }
+}
