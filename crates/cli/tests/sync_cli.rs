@@ -210,7 +210,7 @@ fn enrolling_twice_is_refused_and_keeps_the_first_credential() {
 }
 
 #[test]
-fn enrol_refusals_leave_no_state_and_never_echo_the_credential() {
+fn enrol_refusals_store_no_credential_and_never_echo_the_credential() {
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path().join("state");
     let base = [
@@ -262,9 +262,37 @@ fn enrol_refusals_leave_no_state_and_never_echo_the_credential() {
     let r = run(with(&["--credential-stdin"]), &long);
     assert_eq!(r.code, 1);
     assert!(!r.stderr.contains("xxxxxxxx"));
-    // Nothing was stored by any refusal.
+    // No refusal stored a credential or enrolled anything. (The http refusal
+    // comes from the ledger, so the state directory itself may exist by now.)
     assert!(!state.join("sync").join("credential").exists());
     assert_eq!(status_json(&state)["sync_state"], "not_enrolled");
+}
+
+#[test]
+fn an_invalid_credential_is_refused_before_any_state_is_created() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    let too_long = "x".repeat(513);
+    for bad in ["has an inner space", too_long.as_str(), "caf\u{e9}"] {
+        let r = sync(
+            &state,
+            &[
+                "enroll",
+                "--endpoint",
+                ENDPOINT,
+                "--installation-id",
+                INSTALLATION,
+                "--credential-stdin",
+            ],
+            Some(bad),
+        );
+        assert_eq!(r.code, 1, "{bad:?}");
+        assert!(!r.stderr.contains("inner space") && !r.stderr.contains("xxxxxxxx"));
+    }
+    assert!(
+        !state.exists(),
+        "no ledger or state directory may be created"
+    );
 }
 
 #[test]
@@ -277,6 +305,50 @@ fn transitions_before_enrolment_fail_cleanly() {
     }
     let r = sync(&state, &["approve", "--expect", &"a".repeat(64)], None);
     assert_eq!(r.code, 1);
+    assert!(r.stderr.contains("not enrolled"), "{}", r.stderr);
+    // None of them creates a ledger or state directory on a fresh install.
+    assert!(!state.exists());
+    // Disable is idempotent: nothing to clear, nothing created.
+    let r = sync(&state, &["disable", "--yes"], None);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert!(!state.exists());
+}
+
+#[test]
+fn approve_passes_the_ledgers_own_refusal_through_and_warns_without_a_credential() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    assert_eq!(enroll(&state).code, 0);
+    // A wrong digest is refused with the ledger's message, not a blanket one.
+    let wrong = sync(&state, &["approve", "--expect", &"0".repeat(64)], None);
+    assert_eq!(wrong.code, 1);
+    assert!(
+        !wrong.stderr.contains("or sync is not enrolled"),
+        "{}",
+        wrong.stderr
+    );
+    // With the credential file gone, approval still succeeds but warns.
+    std::fs::remove_file(state.join("sync").join("credential")).unwrap();
+    let d = digest(&state);
+    let ok = sync(&state, &["approve", "--expect", &d], None);
+    assert_eq!(ok.code, 0, "{}", ok.stderr);
+    assert!(ok.stderr.contains("warning"), "{}", ok.stderr);
+    assert_eq!(status_json(&state)["sync_state"], "active");
+}
+
+#[test]
+fn disable_that_cannot_remove_the_credential_keeps_the_enrolment() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    assert_eq!(enroll(&state).code, 0);
+    let cred = state.join("sync").join("credential");
+    // Replace the file with a non-empty directory: remove_file fails on it.
+    std::fs::remove_file(&cred).unwrap();
+    std::fs::create_dir_all(cred.join("blocker")).unwrap();
+    let r = sync(&state, &["disable", "--yes"], None);
+    assert_eq!(r.code, 1);
+    assert!(!r.stdout.contains("sync disabled"), "{}", r.stdout);
+    assert_eq!(status_json(&state)["sync_state"], "enrolled_unapproved");
 }
 
 #[test]
