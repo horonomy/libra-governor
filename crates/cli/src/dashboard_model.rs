@@ -450,8 +450,8 @@ impl DashboardReadModel for LedgerReadModel {
                     "gateway": cov(&a.coverage.gateway),
                     "codex": cov(&a.coverage.codex),
                 },
-                // No sync client exists in this build, so no record can have
-                // been dropped before delivery.
+                // This local aggregation is never fed sync batches, so the count
+                // is 0 here; the ledger's own gap count is in the `sync` status.
                 "sync_gap_count": a.sync_gap_count,
             }),
         ))
