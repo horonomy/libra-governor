@@ -291,12 +291,74 @@ struct TickPaths {
     log_path: PathBuf,
 }
 
-fn credential_path(paths: &TickPaths) -> PathBuf {
-    paths
-        .ledger_path
+/// Where the sync credential lives for the ledger at `ledger_path`:
+/// `<state dir>/sync/credential`.
+pub fn credential_path_for(ledger_path: &Path) -> PathBuf {
+    ledger_path
         .parent()
         .unwrap_or_else(|| Path::new("."))
         .join(CREDENTIAL_RELATIVE)
+}
+
+fn credential_path(paths: &TickPaths) -> PathBuf {
+    credential_path_for(&paths.ledger_path)
+}
+
+/// Why a credential could not be stored. Never carries the value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CredentialWriteError {
+    /// Not visible ASCII without whitespace, or empty or over 512 bytes.
+    Invalid,
+    Io,
+}
+
+/// Store the credential for the ledger at `ledger_path`: the `sync` directory
+/// is `0700`, the file is created exclusively as a temporary `0600` file with
+/// `O_NOFOLLOW` and renamed into place, so a reader never sees a partial or
+/// loosely permissioned file. The value is never logged or placed in an error.
+pub fn write_credential(ledger_path: &Path, value: &str) -> Result<(), CredentialWriteError> {
+    use std::io::Write;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+
+    sc::Credential::new(value).map_err(|_| CredentialWriteError::Invalid)?;
+    let path = credential_path_for(ledger_path);
+    let dir = path.parent().ok_or(CredentialWriteError::Io)?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+        .and_then(|()| std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)))
+        .map_err(|_| CredentialWriteError::Io)?;
+    let tmp = dir.join(format!(".credential.{}.tmp", uuid::Uuid::new_v4().simple()));
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&tmp)
+        .and_then(|mut f| {
+            f.write_all(value.as_bytes())?;
+            f.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&tmp, &path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(CredentialWriteError::Io);
+    }
+    Ok(())
+}
+
+/// Delete the stored credential (idempotent: absent is success).
+pub fn remove_credential(ledger_path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(credential_path_for(ledger_path)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// Whether a credential file exists (nothing about its content is read).
+pub fn credential_present(ledger_path: &Path) -> bool {
+    std::fs::symlink_metadata(credential_path_for(ledger_path)).is_ok()
 }
 
 fn build_sender(
