@@ -594,11 +594,17 @@ Truthful, matching the actual implementation — not aspirational copy:
   request/response bodies at any level; there is deliberately no debug
   body-dump switch anywhere in the code.
 - **What is never uploaded automatically:** everything. There is no
-  telemetry code path anywhere in this repository — nothing runs on a
-  schedule, in the background, or without your explicit invocation — and
-  no Team Alpha / cross-machine sync exists yet — `libra-governor
-  doctor`'s telemetry finding reflects this as a real, observed absence,
-  not an aspiration. The one exception is `libra-governor evidence-report`
+  telemetry code path anywhere in this repository, and nothing is uploaded
+  unless you explicitly turn it on. The one upload path is the **opt-in
+  metadata sync** (off by default; `libra-governor sync enroll`, then
+  `sync approve --expect <digest>` after reading `sync preview --json`): it
+  sends only the closed, versioned task-metadata record described in
+  `schemas/sync/0.1` (never prompts, source, tool output, secrets, file paths,
+  repository, branch, hostname or OS user), only for tasks closed after you
+  approve, to the endpoint you enrolled, and only while the daemon runs. If
+  you never enrol, nothing is queued or sent — `libra-governor doctor`'s
+  telemetry finding reflects the absence of any telemetry code path as a real,
+  observed fact, not an aspiration. The one exception is `libra-governor evidence-report`
   (see "Evidence export" above): a manual, opt-in-gated command you run
   yourself, that writes a local file and makes no network call of its
   own — it is a self-report export tool, not telemetry, and it never
@@ -606,12 +612,13 @@ Truthful, matching the actual implementation — not aspirational copy:
 - **Egress inventory:** [`docs/egress-inventory.md`](docs/egress-inventory.md)
   lists every outbound pathway in this repository. In short: only
   `crates/gateway` (opt-in, allowlisted upstream, default
-  `api.anthropic.com`) and `crates/extension` (loopback-literal webhooks)
-  hold network clients, and a test in `cargo test` fails if any other crate
+  `api.anthropic.com`), `crates/extension` (loopback-literal webhooks) and
+  `crates/sync-client` (the opt-in metadata sync; off by default, HTTPS only,
+  resolved addresses checked against a deny-list) hold network clients, and a test in `cargo test` fails if any other crate
   gains a network dependency or socket/client code. Evidence export refuses
   every transport except local-only for every profile; the corporate/personal
-  profile is a data stamp, not a network switch. There is no telemetry, update
-  check, or upload. Not enforced by Libra: Claude Code's own telemetry and
+  profile is a data stamp, not a network switch. There is no telemetry or update
+  check, and no upload unless you enrol the opt-in metadata sync. Not enforced by Libra: Claude Code's own telemetry and
   WebFetch (including `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`) are host
   traffic that Libra does not control; `doctor` only reports whether
   `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` is set (a non-empty process value or a `settings.json` key; the value is
@@ -742,8 +749,10 @@ Run `libra-governor doctor` afterward to confirm — it will report
   [`integrations/claude-code/README.md`](integrations/claude-code/README.md#known-limitation-the-session-binding-header-is-unverified).
 - **No automated Completion Contract verification** — a task is never
   inferred "done" merely because the model stopped talking (MVP scope).
-- **No cross-machine sync or telemetry** — every install's history is
-  local to that machine.
+- **No telemetry, and no cross-machine sync unless you opt in** — every
+  install's history is local to that machine; the opt-in metadata sync
+  (`libra-governor sync`) sends only privacy-filtered task metadata to the
+  endpoint you enrol, and is off until you enrol and approve it.
 - Further limitations (task classification, cross-session merge, MCP
   surface, Contract correction UX) are listed in
   [`integrations/claude-code/README.md`](integrations/claude-code/README.md#what-this-integration-intentionally-does-not-do-yet).

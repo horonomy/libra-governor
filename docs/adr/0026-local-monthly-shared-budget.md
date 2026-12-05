@@ -910,6 +910,10 @@ The full pathway table, what is enforced and what is not, is in
 Foundation only: prune closed rows of **ended** periods, with an audit count,
 and a **local-only** export with no upload. Monthly automated remote upload is
 a **separate, versioned workstream and is not delivered** by this ADR.
+*(Update, ADR-0028 / HORO-2912: that workstream is the opt-in, versioned,
+privacy-filtered metadata sync (`libra-governor sync`, off by default; nothing
+is sent unless the operator enrols and approves the exact field set). The
+export in this section remains local-only and unchanged.)*
 
 **Implementation status (S10, HORO-2219).** Implemented:
 `libra-governor shared-budget prune` and `shared-budget export`.
@@ -936,8 +940,10 @@ a **separate, versioned workstream and is not delivered** by this ADR.
   for low-entropy ids; linkable across exports); this is not anonymisation
   and a redacted export is not safe to publish. `--raw-ids` opts out.
 
-Upload is **not built**: no transport, retry, resume or de-duplicated
-delivery exists; that remains the separate, versioned workstream above.
+Upload is **not built by this ADR**: no transport, retry, resume or
+de-duplicated delivery exists in the export path; the separate, versioned
+workstream above is the opt-in metadata sync of ADR-0028, which does not read
+or send the export.
 
 ### Founder version-scope decision (HORO-2261, 2026-10-27)
 

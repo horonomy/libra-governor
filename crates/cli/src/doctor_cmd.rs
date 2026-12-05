@@ -2047,7 +2047,8 @@ fn daemon_findings(daemon: &Option<Result<DoctorResult, String>>) -> Vec<Finding
                 } else {
                     Severity::Ok
                 },
-                message: "telemetry: off (local-only; no telemetry code path exists)".to_string(),
+                message: "telemetry: off (no telemetry code path exists; the opt-in metadata sync is separate and sends nothing unless you enrol and approve it)"
+                    .to_string(),
             });
         }
     }
