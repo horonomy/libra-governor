@@ -34,7 +34,6 @@ use time::OffsetDateTime;
 const LIVE_CACHE_FLOOR: Duration = Duration::from_secs(2);
 /// Page size used when scanning tasks for metrics or for a filtered list.
 const SCAN_PAGE: u32 = 500;
-const SYNC_SCHEMA_VERSION: &str = "libra.sync.task-record/0.1";
 
 /// Where the live budget document comes from. The real source asks the
 /// daemon read-only; tests inject a fixed document.
@@ -459,27 +458,26 @@ impl DashboardReadModel for LedgerReadModel {
     }
 
     fn sync_status(&self) -> Result<Value, ReadError> {
-        // The metadata-sync client is a later lane (ADR-0028 D6); nothing is
-        // enrolled, queued or sent by this build.
-        Ok(with(
-            view("ok", None),
-            json!({
-                "sync_state": "not_enrolled",
-                "schema_version": SYNC_SCHEMA_VERSION,
-                "field_set_digest": Value::Null,
-                "approved_field_set_digest": Value::Null,
-                "outbox_pending": 0,
-                "sync_gap_count": 0,
-                "pause_reason": Value::Null,
-                "record_conflict": 0,
-                "dead_lettered": {},
-                "batch_conflict": 0,
-                "pause_detail": Value::Null,
-                "consecutive_failures": 0,
-                "last_ack_at": Value::Null,
-                "next_retry_at": Value::Null,
-            }),
-        ))
+        // The same document `libra-governor sync status` prints: states,
+        // counts and fixed reason codes only (never record content, the salt
+        // or the credential). Read-only; the dashboard cannot enrol, pause or
+        // send.
+        let (state, doc) = match self.open_ledger()? {
+            LedgerOpen::Ready(store) => match crate::sync_view::load(&store) {
+                Ok(doc) => (view("ok", None), doc),
+                Err(_) => (
+                    view("unavailable", Some("the sync state could not be read")),
+                    crate::sync_view::not_enrolled(),
+                ),
+            },
+            // No ledger yet: sync is off.
+            LedgerOpen::Missing => (view("ok", None), crate::sync_view::not_enrolled()),
+            LedgerOpen::Unavailable(reason) => (
+                view("unavailable", Some(&reason)),
+                crate::sync_view::not_enrolled(),
+            ),
+        };
+        Ok(with(state, Value::Object(doc)))
     }
 }
 
