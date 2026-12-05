@@ -999,4 +999,53 @@ mod tests {
             CredentialProblem::Unusable
         );
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_credential_stores_a_private_file_the_reader_accepts() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = dir.path().join("ledger.sqlite3");
+        assert!(!credential_present(&ledger));
+        write_credential(&ledger, "tok-abc-123").unwrap();
+        assert!(credential_present(&ledger));
+        let path = credential_path_for(&ledger);
+        assert_eq!(path, dir.path().join("sync").join("credential"));
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&path), 0o600);
+        assert_eq!(mode(path.parent().unwrap()), 0o700);
+        assert!(read_credential(&path).is_ok());
+        // Overwriting replaces it, and no temporary file is left behind.
+        write_credential(&ledger, "tok-def-456").unwrap();
+        let leftovers: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(leftovers.len(), 1, "{leftovers:?}");
+    }
+
+    #[test]
+    fn write_credential_refuses_an_unusable_value_and_creates_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = dir.path().join("ledger.sqlite3");
+        for bad in ["", "has space", "line\nbreak", &"x".repeat(513)] {
+            assert_eq!(
+                write_credential(&ledger, bad).unwrap_err(),
+                CredentialWriteError::Invalid
+            );
+        }
+        assert!(!credential_present(&ledger));
+        assert!(!dir.path().join("sync").exists());
+    }
+
+    #[test]
+    fn remove_credential_is_idempotent() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = dir.path().join("ledger.sqlite3");
+        remove_credential(&ledger).unwrap();
+        write_credential(&ledger, "tok").unwrap();
+        remove_credential(&ledger).unwrap();
+        assert!(!credential_present(&ledger));
+        remove_credential(&ledger).unwrap();
+    }
 }
