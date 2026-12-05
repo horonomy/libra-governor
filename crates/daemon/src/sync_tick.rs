@@ -1075,4 +1075,54 @@ mod tests {
         assert!(!credential_present(&ledger));
         remove_credential(&ledger).unwrap();
     }
+
+    #[test]
+    fn credential_present_applies_the_readers_file_checks() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = dir.path().join("ledger.sqlite3");
+        let path = credential_path_for(&ledger);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+
+        // A private regular file counts.
+        std::fs::write(&path, "tok").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(credential_present(&ledger));
+
+        // A group/world-readable file is not usable.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(!credential_present(&ledger));
+
+        // An oversize file is not usable.
+        std::fs::write(&path, "x".repeat(1025)).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(!credential_present(&ledger));
+        std::fs::remove_file(&path).unwrap();
+
+        // A symlink (even to a good file) is not followed.
+        let target = dir.path().join("elsewhere");
+        std::fs::write(&target, "tok").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        assert!(!credential_present(&ledger));
+        std::fs::remove_file(&path).unwrap();
+
+        // A directory is not a credential.
+        std::fs::create_dir(&path).unwrap();
+        assert!(!credential_present(&ledger));
+    }
+
+    #[test]
+    fn validate_credential_matches_what_write_credential_accepts() {
+        assert!(validate_credential("tok-1").is_ok());
+        for bad in ["", "has space", "tab\there", "new\nline", "caf\u{e9}"] {
+            assert_eq!(
+                validate_credential(bad).unwrap_err(),
+                CredentialWriteError::Invalid,
+                "{bad:?}"
+            );
+        }
+        assert!(validate_credential(&"x".repeat(512)).is_ok());
+        assert!(validate_credential(&"x".repeat(513)).is_err());
+    }
 }
