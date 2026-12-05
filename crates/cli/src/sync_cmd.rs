@@ -13,7 +13,7 @@
 //! - `--allow-private-network` is refused without `--confirm-private-network`;
 //! - `disable` (which clears the queue) needs `--yes`.
 
-use std::io::Read;
+use std::io::{IsTerminal, Read};
 use std::path::PathBuf;
 
 use libra_governor_domain::sync_record::{self, canonical_json};
@@ -46,6 +46,7 @@ const FAILED: i32 = 1;
 /// Exit status 2: the arguments were wrong.
 const USAGE_ERROR: i32 = 2;
 
+#[derive(Debug)]
 struct Fail {
     code: i32,
     message: String,
@@ -188,6 +189,19 @@ fn open_writable() -> Outcome<(LedgerStore, PathBuf)> {
     Ok((store, path))
 }
 
+/// Open an existing ledger for writing without creating anything: a command that
+/// only changes an enrolment has nothing to do on a fresh install.
+fn open_existing_writable() -> Outcome<(LedgerStore, PathBuf)> {
+    let path = ledger_path()?;
+    if !path.exists() {
+        return Err(failed(
+            "sync is not enrolled; run `libra-governor sync enroll` first",
+        ));
+    }
+    let store = LedgerStore::open(&path).map_err(ledger_fail)?;
+    Ok((store, path))
+}
+
 /// Open read-only; `None` when no ledger exists yet.
 fn open_read_only() -> Outcome<Option<LedgerStore>> {
     let path = ledger_path()?;
@@ -201,8 +215,9 @@ fn open_read_only() -> Outcome<Option<LedgerStore>> {
 
 // ---- enroll -----------------------------------------------------------------
 
-/// A 32-byte installation salt from the OS random source (two v4 UUIDs, which
-/// are generated from the OS CSPRNG). Fresh on every enrolment.
+/// A 32-byte installation salt made of two v4 UUIDs drawn from the OS CSPRNG
+/// (so 244 random bits, not 256: the UUID version and variant bits are fixed).
+/// Fresh on every enrolment.
 fn fresh_salt() -> [u8; 32] {
     let mut salt = [0u8; 32];
     salt[..16].copy_from_slice(Uuid::new_v4().as_bytes());
@@ -274,7 +289,21 @@ fn enroll(args: &[String]) -> Outcome<()> {
             "--confirm-private-network only goes with --allow-private-network",
         ));
     }
+    if std::io::stdin().is_terminal() {
+        return Err(failed(
+            "the credential must be piped on standard input, not typed; for example: \
+             printf %s \"$TOKEN\" | libra-governor sync enroll ... --credential-stdin",
+        ));
+    }
     let credential = read_credential_stdin(std::io::stdin())?;
+    // Same rules as the daemon and the sync client apply, checked before any
+    // ledger state is touched so a bad value leaves nothing behind.
+    libra_governor_daemon::sync_tick::validate_credential(&credential).map_err(|_| {
+        failed(
+            "the credential is not acceptable: it must be visible ASCII without whitespace \
+             and at most 512 bytes",
+        )
+    })?;
     let (mut ledger, ledger_path) = open_writable()?;
     ledger
         .sync_enroll(installation_id, fresh_salt(), endpoint, allow_private)
@@ -353,16 +382,16 @@ fn approve(args: &[String]) -> Outcome<()> {
         member_alias: flags.value("member-alias").map(str::to_string),
         pricing_version: libra_governor_gateway::pricing::PRICING_VERSION.to_string(),
     };
-    let (mut ledger, _) = open_writable()?;
+    let (mut ledger, ledger_path) = open_existing_writable()?;
     ledger
         .sync_approve(expect, &approval)
-        .map_err(|e| match e {
-            LedgerError::SyncState(_) => failed(
-                "the digest does not match this build, or sync is not enrolled; run \
-             `libra-governor sync preview --json` for the digest to approve",
-            ),
-            other => ledger_fail(other),
-        })?;
+        .map_err(ledger_fail)?;
+    if !libra_governor_daemon::sync_tick::credential_present(&ledger_path) {
+        eprintln!(
+            "libra-governor sync: warning: no usable credential is stored; delivery will pause \
+             until it is restored (run `sync enroll` again after `sync disable --yes`)"
+        );
+    }
     println!("sync approved: records for tasks closed from now on are queued.");
     println!("Nothing already closed is uploaded. Delivery runs only while the daemon runs.");
     Ok(())
@@ -513,14 +542,14 @@ fn preview(args: &[String]) -> Outcome<()> {
 // ---- pause / resume / disable -----------------------------------------------
 
 fn pause() -> Outcome<()> {
-    let (mut ledger, _) = open_writable()?;
+    let (mut ledger, _) = open_existing_writable()?;
     ledger.sync_pause().map_err(ledger_fail)?;
     println!("sync paused: queued records are kept; tasks closed meanwhile count toward sync_gap.");
     Ok(())
 }
 
 fn resume() -> Outcome<()> {
-    let (mut ledger, _) = open_writable()?;
+    let (mut ledger, _) = open_existing_writable()?;
     ledger.sync_resume().map_err(ledger_fail)?;
     println!("sync resumed.");
     Ok(())
@@ -533,14 +562,24 @@ fn disable(args: &[String]) -> Outcome<()> {
             "sync disable clears the queue, the dead letters and the stored credential; add --yes to confirm",
         ));
     }
-    let (mut ledger, path) = open_writable()?;
-    ledger.sync_disable().map_err(ledger_fail)?;
-    let removed = libra_governor_daemon::sync_tick::remove_credential(&path).is_ok();
-    println!("sync disabled: the queue and dead letters are cleared.");
-    if !removed {
-        eprintln!("libra-governor sync: the stored credential could not be removed; delete <state dir>/sync/credential by hand");
-        return Err(failed("credential not removed"));
+    let path = ledger_path()?;
+    // Credential first (idempotent), then the ledger state: if the credential
+    // cannot be removed the enrolment is left as it was and the operator is told.
+    if libra_governor_daemon::sync_tick::remove_credential(&path).is_err() {
+        return Err(failed(
+            "the stored credential could not be removed, so sync state was left unchanged; \
+             delete <state dir>/sync/credential by hand and run disable again",
+        ));
     }
+    if !path.exists() {
+        println!("sync is not enrolled: nothing to disable.");
+        return Ok(());
+    }
+    let (mut ledger, _) = open_existing_writable()?;
+    ledger.sync_disable().map_err(ledger_fail)?;
+    println!(
+        "sync disabled: the queue and dead letters are cleared and the credential is removed."
+    );
     Ok(())
 }
 
