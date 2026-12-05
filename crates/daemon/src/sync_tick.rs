@@ -356,9 +356,36 @@ pub fn remove_credential(ledger_path: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Whether a credential file exists (nothing about its content is read).
+/// Whether a credential the daemon could use is stored: the same file checks
+/// as [`read_credential`] (not a symlink, a regular file, owned by the
+/// effective user, mode `0600` or stricter, at most 1 KiB) without reading the
+/// value. `O_NONBLOCK` keeps a FIFO planted at the path from blocking the open.
 pub fn credential_present(ledger_path: &Path) -> bool {
-    std::fs::symlink_metadata(credential_path_for(ledger_path)).is_ok()
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let Ok(file) = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(credential_path_for(ledger_path))
+    else {
+        return false;
+    };
+    let Ok(meta) = file.metadata() else {
+        return false;
+    };
+    meta.file_type().is_file()
+        && meta.len() <= MAX_CREDENTIAL_BYTES
+        && meta.uid() == rustix::process::geteuid().as_raw()
+        && meta.mode() & 0o077 == 0
+}
+
+/// Check a credential value against the rules the sync client applies (visible
+/// ASCII, no whitespace, at most 512 bytes) without storing or logging it, so
+/// a caller can refuse a bad value before touching any other state.
+pub fn validate_credential(value: &str) -> Result<(), CredentialWriteError> {
+    sc::Credential::new(value)
+        .map(|_| ())
+        .map_err(|_| CredentialWriteError::Invalid)
 }
 
 fn build_sender(
