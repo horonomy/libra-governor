@@ -157,6 +157,8 @@ mod shared_budget_cmd;
 mod shared_budget_view;
 mod statusline;
 mod statusline_provider;
+mod sync_cmd;
+mod sync_view;
 #[cfg(feature = "trusted-principal")]
 mod trusted_client;
 mod uninstall_cmd;
@@ -215,6 +217,7 @@ Usage:
   libra-governor shared-budget export --period <YYYY-MM> [--out <file>] [--time-zone <IANA>] [--raw-ids] [--overwrite]
   libra-governor dashboard [--ipv6] [--idle-minutes <n>]
   libra-governor corporate-budget <register|approve|list|show|enable|disable|test|rotate-installation-id> (see `corporate-budget --help`)
+  libra-governor sync <enroll|approve|status|preview|pause|resume|disable> (opt-in metadata sync, off by default; see `sync --help`)
 
 Global options:
   -h, --help     Print this help and exit
@@ -304,6 +307,7 @@ fn main() {
         ["shared-budget", ..] => std::process::exit(shared_budget_cmd::run(&args[1..])),
         ["dashboard", ..] => std::process::exit(dashboard_cmd::run(&args[1..])),
         ["corporate-budget", ..] => std::process::exit(corporate_budget_cmd::run(&args[1..])),
+        ["sync", ..] => std::process::exit(sync_cmd::run(&args[1..])),
         ["economics", "explain", sel, value]
             if matches!(
                 *sel,

@@ -1,0 +1,545 @@
+//! `libra-governor sync ...`: the operator surface of the opt-in metadata sync
+//! (ADR-0028 D6, HORO-2912). Thin by design: every rule (state machine,
+//! digest check, endpoint validation, outbox) lives in the ledger, the
+//! credential file helpers in the daemon, and the status document in
+//! [`crate::sync_view`]. This file parses arguments, reads the credential from
+//! stdin, and prints.
+//!
+//! Safety rules enforced here:
+//! - nothing is sent or queued by any of these commands; sync stays off until
+//!   `enroll` and then `approve --expect <digest>`;
+//! - the credential is read from stdin only (never an argument), written to a
+//!   `0600` file, and is never printed, logged or put in an error;
+//! - `--allow-private-network` is refused without `--confirm-private-network`;
+//! - `disable` (which clears the queue) needs `--yes`.
+
+use std::io::Read;
+use std::path::PathBuf;
+
+use libra_governor_domain::sync_record::{self, canonical_json};
+use libra_governor_ledger::{LedgerError, LedgerStore, SyncApproval};
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+const USAGE: &str = "\
+Usage:
+  libra-governor sync enroll --endpoint <https-url> --installation-id <uuid> --credential-stdin
+                             [--allow-private-network --confirm-private-network]
+  libra-governor sync approve --expect <field-set-digest> [--member-alias <alias>]
+  libra-governor sync status [--json]
+  libra-governor sync preview --json
+  libra-governor sync pause
+  libra-governor sync resume
+  libra-governor sync disable --yes
+
+Metadata sync is OFF by default. Nothing is queued or sent until you run
+`enroll` and then `approve`. Run `sync preview --json` first: it prints the
+field-set digest of this build and the exact records that would be sent;
+`approve --expect` must be given that digest. Records contain task metadata
+only (never prompts, source, tool output, secrets, paths, repository, branch,
+hostname or OS user). Delivery happens only while the daemon runs.
+The credential is read from standard input only and stored in
+<state dir>/sync/credential (mode 0600); it is never printed.";
+
+/// Exit status 1: the command ran and could not do what was asked.
+const FAILED: i32 = 1;
+/// Exit status 2: the arguments were wrong.
+const USAGE_ERROR: i32 = 2;
+
+struct Fail {
+    code: i32,
+    message: String,
+}
+
+fn usage(message: impl Into<String>) -> Fail {
+    Fail {
+        code: USAGE_ERROR,
+        message: message.into(),
+    }
+}
+
+fn failed(message: impl Into<String>) -> Fail {
+    Fail {
+        code: FAILED,
+        message: message.into(),
+    }
+}
+
+/// A ledger error as text. `SyncState` carries only fixed strings; any other
+/// error is reported by kind, never with record content.
+fn ledger_fail(e: LedgerError) -> Fail {
+    match e {
+        LedgerError::SyncState(msg) => failed(msg),
+        LedgerError::SchemaNotCurrent { .. } => {
+            failed("the ledger schema is not current; run the daemon or a writing command once")
+        }
+        _ => failed("the ledger could not be used"),
+    }
+}
+
+type Outcome<T> = Result<T, Fail>;
+
+/// Entry point; returns the process exit code.
+pub fn run(args: &[String]) -> i32 {
+    match dispatch(args) {
+        Ok(()) => 0,
+        Err(f) => {
+            eprintln!("libra-governor sync: {}", f.message);
+            f.code
+        }
+    }
+}
+
+fn dispatch(args: &[String]) -> Outcome<()> {
+    let (cmd, rest) = match args.split_first() {
+        None => return Err(usage(USAGE)),
+        Some((c, r)) => (c.as_str(), r),
+    };
+    if matches!(cmd, "-h" | "--help") {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    // `<subcommand> --help` prints help and never reaches a handler.
+    if rest.iter().any(|a| a == "-h" || a == "--help") {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    match cmd {
+        "enroll" => enroll(rest),
+        "approve" => approve(rest),
+        "status" => status(rest),
+        "preview" => preview(rest),
+        "pause" => no_args(rest, "pause").and_then(|()| pause()),
+        "resume" => no_args(rest, "resume").and_then(|()| resume()),
+        "disable" => disable(rest),
+        other => Err(usage(format!("unknown sync command {other}\n\n{USAGE}"))),
+    }
+}
+
+fn no_args(rest: &[String], name: &str) -> Outcome<()> {
+    if rest.is_empty() {
+        Ok(())
+    } else {
+        Err(usage(format!("sync {name} takes no arguments")))
+    }
+}
+
+/// Flags: `valued` take one value, `switches` take none. Unknown flags and
+/// positional arguments are errors; a repeated flag is an error.
+struct Flags {
+    values: Vec<(String, String)>,
+    switches: Vec<String>,
+}
+
+impl Flags {
+    fn parse(args: &[String], valued: &[&str], switches: &[&str]) -> Outcome<Self> {
+        let mut out = Self {
+            values: Vec::new(),
+            switches: Vec::new(),
+        };
+        let mut it = args.iter();
+        while let Some(a) = it.next() {
+            let name = a
+                .strip_prefix("--")
+                .ok_or_else(|| usage("unexpected argument"))?;
+            if valued.contains(&name) {
+                let v = it
+                    .next()
+                    .ok_or_else(|| usage(format!("--{name} needs a value")))?;
+                if out.values.iter().any(|(k, _)| k == name) {
+                    return Err(usage(format!("--{name} given twice")));
+                }
+                out.values.push((name.to_string(), v.clone()));
+            } else if switches.contains(&name) {
+                if out.switches.iter().any(|k| k == name) {
+                    return Err(usage(format!("--{name} given twice")));
+                }
+                out.switches.push(name.to_string());
+            } else {
+                return Err(usage(format!("unknown argument --{name}")));
+            }
+        }
+        Ok(out)
+    }
+
+    fn value(&self, name: &str) -> Option<&str> {
+        self.values
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+    }
+
+    fn has(&self, name: &str) -> bool {
+        self.switches.iter().any(|k| k == name)
+    }
+}
+
+fn ledger_path() -> Outcome<PathBuf> {
+    libra_governor_daemon::paths::ledger_path()
+        .map_err(|_| failed("the state directory could not be resolved"))
+}
+
+/// Open for writing (creates the state directory and the ledger if needed).
+fn open_writable() -> Outcome<(LedgerStore, PathBuf)> {
+    libra_governor_daemon::paths::ensure_state_dir()
+        .map_err(|_| failed("the state directory could not be created"))?;
+    let path = ledger_path()?;
+    let store = LedgerStore::open(&path).map_err(ledger_fail)?;
+    Ok((store, path))
+}
+
+/// Open read-only; `None` when no ledger exists yet.
+fn open_read_only() -> Outcome<Option<LedgerStore>> {
+    let path = ledger_path()?;
+    if !path.exists() {
+        return Ok(None);
+    }
+    LedgerStore::open_read_only(&path)
+        .map(Some)
+        .map_err(ledger_fail)
+}
+
+// ---- enroll -----------------------------------------------------------------
+
+/// A 32-byte installation salt from the OS random source (two v4 UUIDs, which
+/// are generated from the OS CSPRNG). Fresh on every enrolment.
+fn fresh_salt() -> [u8; 32] {
+    let mut salt = [0u8; 32];
+    salt[..16].copy_from_slice(Uuid::new_v4().as_bytes());
+    salt[16..].copy_from_slice(Uuid::new_v4().as_bytes());
+    salt
+}
+
+/// The installation id must be the canonical lower-case hyphenated UUID text
+/// the control plane accepts.
+fn parse_installation_id(raw: &str) -> Outcome<Uuid> {
+    Uuid::parse_str(raw)
+        .ok()
+        .filter(|u| u.hyphenated().to_string() == raw)
+        .ok_or_else(|| usage("--installation-id must be a lower-case hyphenated UUID"))
+}
+
+/// Read the credential from stdin: at most 1 KiB, trimmed, never echoed.
+fn read_credential_stdin(mut input: impl Read) -> Outcome<String> {
+    let mut text = String::new();
+    input
+        .by_ref()
+        .take(1025)
+        .read_to_string(&mut text)
+        .map_err(|_| failed("the credential on standard input could not be read"))?;
+    if text.len() > 1024 {
+        return Err(failed("the credential on standard input is too long"));
+    }
+    let value = text.trim().to_string();
+    if value.is_empty() {
+        return Err(failed("no credential was given on standard input"));
+    }
+    Ok(value)
+}
+
+fn enroll(args: &[String]) -> Outcome<()> {
+    let flags = Flags::parse(
+        args,
+        &["endpoint", "installation-id"],
+        &[
+            "credential-stdin",
+            "allow-private-network",
+            "confirm-private-network",
+        ],
+    )?;
+    let endpoint = flags
+        .value("endpoint")
+        .ok_or_else(|| usage("--endpoint <https-url> is required"))?;
+    let installation_id = parse_installation_id(
+        flags
+            .value("installation-id")
+            .ok_or_else(|| usage("--installation-id <uuid> is required"))?,
+    )?;
+    if !flags.has("credential-stdin") {
+        return Err(usage(
+            "--credential-stdin is required: the credential is read from standard input only",
+        ));
+    }
+    let allow_private = flags.has("allow-private-network");
+    if allow_private && !flags.has("confirm-private-network") {
+        return Err(usage(
+            "--allow-private-network lets this installation send metadata to a private-network \
+             address (10/8, 172.16/12, 192.168/16, fc00::/7, 100.64/10). Link-local, loopback \
+             and cloud-metadata addresses stay refused. Add --confirm-private-network to \
+             confirm that the endpoint is yours",
+        ));
+    }
+    if flags.has("confirm-private-network") && !allow_private {
+        return Err(usage(
+            "--confirm-private-network only goes with --allow-private-network",
+        ));
+    }
+    let credential = read_credential_stdin(std::io::stdin())?;
+    let (mut ledger, ledger_path) = open_writable()?;
+    ledger
+        .sync_enroll(installation_id, fresh_salt(), endpoint, allow_private)
+        .map_err(ledger_fail)?;
+    if libra_governor_daemon::sync_tick::write_credential(&ledger_path, &credential).is_err() {
+        // Do not leave an enrolment without its credential behind.
+        let _ = ledger.sync_disable();
+        return Err(failed(
+            "the credential could not be stored; nothing was enrolled",
+        ));
+    }
+    println!("sync enrolled (not yet approved): nothing is queued or sent.");
+    println!("Next: libra-governor sync preview --json, then sync approve --expect <digest>.");
+    Ok(())
+}
+
+// ---- approve ----------------------------------------------------------------
+
+/// Strip a trailing `-YYYY-MM` window suffix from a pool id, giving the
+/// installation-level pool id that does not change month to month.
+fn strip_month_suffix(pool_id: &str) -> &str {
+    let bytes = pool_id.as_bytes();
+    let n = bytes.len();
+    if n >= 8 {
+        let tail = &bytes[n - 8..];
+        let ok = tail[0] == b'-'
+            && tail[1..5].iter().all(u8::is_ascii_digit)
+            && tail[5] == b'-'
+            && tail[6..8].iter().all(u8::is_ascii_digit);
+        if ok {
+            return &pool_id[..n - 8];
+        }
+    }
+    pool_id
+}
+
+/// The stable local pool id of the monthly shared budget:
+/// `metered:local-budget/monthly` (the budget's own pool id,
+/// `metered:local-budget/monthly-YYYY-MM`, is month-scoped).
+fn stable_pool_id() -> String {
+    let month_scoped = format!(
+        "{}{}/monthly-0000-00",
+        libra_governor_domain::METERED_POOL_PREFIX,
+        libra_governor_domain::LOCAL_BUDGET_OWNER
+    );
+    strip_month_suffix(&month_scoped).to_string()
+}
+
+/// Canonical JSON bytes of the approved policy: `<state dir>/shared-budget.json`
+/// when it exists, else the fixed marker for "no shared budget configured".
+fn canonical_policy(state_dir: &std::path::Path) -> Outcome<Vec<u8>> {
+    let path = state_dir.join(libra_governor_daemon::shared_budget_file::SHARED_BUDGET_FILE_NAME);
+    match std::fs::read(&path) {
+        Ok(bytes) => {
+            let value: Value = serde_json::from_slice(&bytes)
+                .map_err(|_| failed("the shared budget file is not valid JSON"))?;
+            Ok(canonical_json(&value))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Ok(canonical_json(&json!({"shared_budget": "not_configured"})))
+        }
+        Err(_) => Err(failed("the shared budget file could not be read")),
+    }
+}
+
+fn approve(args: &[String]) -> Outcome<()> {
+    let flags = Flags::parse(args, &["expect", "member-alias"], &[])?;
+    let expect = flags.value("expect").ok_or_else(|| {
+        usage("--expect <field-set-digest> is required (see `sync preview --json`)")
+    })?;
+    let state_dir = libra_governor_daemon::paths::state_dir()
+        .map_err(|_| failed("the state directory could not be resolved"))?;
+    let approval = SyncApproval {
+        local_pool_id: stable_pool_id(),
+        canonical_policy: canonical_policy(&state_dir)?,
+        member_alias: flags.value("member-alias").map(str::to_string),
+        pricing_version: libra_governor_gateway::pricing::PRICING_VERSION.to_string(),
+    };
+    let (mut ledger, _) = open_writable()?;
+    ledger
+        .sync_approve(expect, &approval)
+        .map_err(|e| match e {
+            LedgerError::SyncState(_) => failed(
+                "the digest does not match this build, or sync is not enrolled; run \
+             `libra-governor sync preview --json` for the digest to approve",
+            ),
+            other => ledger_fail(other),
+        })?;
+    println!("sync approved: records for tasks closed from now on are queued.");
+    println!("Nothing already closed is uploaded. Delivery runs only while the daemon runs.");
+    Ok(())
+}
+
+// ---- status / preview -------------------------------------------------------
+
+/// `host[:port]` of an enrolled endpoint (never the path or credentials).
+fn endpoint_host(endpoint: &str) -> Option<String> {
+    let rest = endpoint
+        .strip_prefix("https://")
+        .or_else(|| endpoint.strip_prefix("http://"))?;
+    Some(rest.split('/').next()?.to_string())
+}
+
+fn status(args: &[String]) -> Outcome<()> {
+    let flags = Flags::parse(args, &[], &["json"])?;
+    let as_json = flags.has("json");
+    let store = open_read_only()?;
+    let (mut doc, extras) = match &store {
+        Some(store) => {
+            let st = store.sync_state().map_err(ledger_fail)?;
+            let extras = json!({
+                "endpoint_host": st.endpoint.as_deref().and_then(endpoint_host),
+                "allow_private_network": st.allow_private_network,
+                "member_alias": st.member_alias,
+                "sync_gap_since": st.gap_since,
+                "duplicate_acked": st.duplicate_acked_count,
+            });
+            (crate::sync_view::load(store).map_err(ledger_fail)?, extras)
+        }
+        None => (
+            crate::sync_view::not_enrolled(),
+            json!({
+                "endpoint_host": null,
+                "allow_private_network": false,
+                "member_alias": null,
+                "sync_gap_since": null,
+                "duplicate_acked": 0,
+            }),
+        ),
+    };
+    let credential_present = ledger_path()
+        .map(|p| libra_governor_daemon::sync_tick::credential_present(&p))
+        .unwrap_or(false);
+    if let Value::Object(extra) = extras {
+        doc.extend(extra);
+    }
+    doc.insert("credential_present".into(), json!(credential_present));
+    doc.insert(
+        "delivery_note".into(),
+        json!("delivery runs only while the daemon runs; records dropped before delivery are counted in sync_gap and never re-sent"),
+    );
+    if as_json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&Value::Object(doc)).unwrap_or_default()
+        );
+        return Ok(());
+    }
+    let s = |k: &str| match &doc[k] {
+        Value::Null => "-".to_string(),
+        Value::String(t) => t.clone(),
+        other => other.to_string(),
+    };
+    println!("sync state:        {}", s("sync_state"));
+    println!("pause reason:      {}", s("pause_reason"));
+    if !doc["pause_detail"].is_null() {
+        println!("pause detail:      {}", s("pause_detail"));
+    }
+    println!("endpoint host:     {}", s("endpoint_host"));
+    println!("private network:   {}", s("allow_private_network"));
+    println!("credential stored: {}", s("credential_present"));
+    println!("this build digest: {}", s("field_set_digest"));
+    println!("approved digest:   {}", s("approved_field_set_digest"));
+    println!("queued records:    {}", s("outbox_pending"));
+    println!("dead-lettered:     {}", s("dead_lettered"));
+    println!(
+        "sync gap (unreported losses, unknown coverage): {}",
+        s("sync_gap_count")
+    );
+    println!("last ack:          {}", s("last_ack_at"));
+    println!("next retry:        {}", s("next_retry_at"));
+    println!("consecutive fails: {}", s("consecutive_failures"));
+    println!("note: {}", s("delivery_note"));
+    Ok(())
+}
+
+/// Names of the fields a record can carry, from the embedded schema (the
+/// same schema the digest is computed over).
+fn field_names() -> Vec<String> {
+    serde_json::from_str::<Value>(sync_record::TASK_RECORD_SCHEMA_JSON)
+        .ok()
+        .and_then(|v| v.get("properties").and_then(Value::as_object).cloned())
+        .map(|props| {
+            props
+                .keys()
+                .filter(|k| *k != "synthetic")
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn preview(args: &[String]) -> Outcome<()> {
+    let flags = Flags::parse(args, &[], &["json"])?;
+    if !flags.has("json") {
+        return Err(usage("sync preview needs --json"));
+    }
+    let (state, approved, records, gap) = match open_read_only()? {
+        Some(store) => {
+            let st = store.sync_state().map_err(ledger_fail)?;
+            let records: Vec<Value> = store
+                .sync_outbox_payloads(100)
+                .map_err(ledger_fail)?
+                .iter()
+                .filter_map(|p| serde_json::from_str(p).ok())
+                .collect();
+            (
+                st.state.as_str().to_string(),
+                st.approved_digest.clone(),
+                records,
+                json!({"count": st.gap_count, "since": st.gap_since}),
+            )
+        }
+        None => (
+            "not_enrolled".to_string(),
+            None,
+            Vec::new(),
+            json!({"count": 0, "since": null}),
+        ),
+    };
+    let doc = json!({
+        "sync_state": state,
+        "field_set_digest": sync_record::field_set_digest(),
+        "approved_field_set_digest": approved,
+        "fields": field_names(),
+        // The records exactly as stored (and as they would be sent): the
+        // closed SyncTaskRecordV1, metadata only.
+        "records": records,
+        "sync_gap": gap,
+        "note": "no batch_id or sent_at yet (assigned at send). Records are queued only for tasks closed after approval; nothing already closed is uploaded.",
+    });
+    println!("{}", serde_json::to_string_pretty(&doc).unwrap_or_default());
+    Ok(())
+}
+
+// ---- pause / resume / disable -----------------------------------------------
+
+fn pause() -> Outcome<()> {
+    let (mut ledger, _) = open_writable()?;
+    ledger.sync_pause().map_err(ledger_fail)?;
+    println!("sync paused: queued records are kept; tasks closed meanwhile count toward sync_gap.");
+    Ok(())
+}
+
+fn resume() -> Outcome<()> {
+    let (mut ledger, _) = open_writable()?;
+    ledger.sync_resume().map_err(ledger_fail)?;
+    println!("sync resumed.");
+    Ok(())
+}
+
+fn disable(args: &[String]) -> Outcome<()> {
+    let flags = Flags::parse(args, &[], &["yes"])?;
+    if !flags.has("yes") {
+        return Err(usage(
+            "sync disable clears the queue, the dead letters and the stored credential; add --yes to confirm",
+        ));
+    }
+    let (mut ledger, path) = open_writable()?;
+    ledger.sync_disable().map_err(ledger_fail)?;
+    let removed = libra_governor_daemon::sync_tick::remove_credential(&path).is_ok();
+    println!("sync disabled: the queue and dead letters are cleared.");
+    if !removed {
+        eprintln!("libra-governor sync: the stored credential could not be removed; delete <state dir>/sync/credential by hand");
+        return Err(failed("credential not removed"));
+    }
+    Ok(())
+}
