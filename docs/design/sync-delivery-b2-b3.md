@@ -273,8 +273,8 @@ attestations; this is labelled, not corrected.
 
 ### B3 follow-ups (not done in this slice)
 
-- Review item 8: skipped by coordinator decision; see the B3 static review of 7829feb.
-- Review item 9: skipped by coordinator decision; see the B3 static review of 7829feb.
-- Review item 10: skipped by coordinator decision; see the B3 static review of 7829feb.
+- `canonical_policy` reads `shared-budget.json` unbounded and follows symlinks. Local-only and the content is only HMAC'd in the ledger, so low risk; bound the read and refuse symlinks.
+- Credential `write_credential` calls `set_permissions` on the `sync/` directory, which follows a symlink if `sync` is one, and does not fsync the parent directory after the rename. Both minor (user-owned state dir).
+- `fresh_salt` uses two v4 UUIDs, which is 244 random bits (12 are fixed version/variant), adequate for HMAC keying; keep the wording "OS random source" accurate or draw 32 bytes directly.
 - `sync_tick::write_credential` calls `set_permissions` on the credential directory by path, which follows a symlink; and the parent directory is not fsynced after the rename.
 - The monthly pool id suffix is rebuilt in `sync_cmd.rs`; the daemon's `shared_budget.rs` keeps its own private `POOL_PREFIX`. A shared domain constant would remove the duplicate.
