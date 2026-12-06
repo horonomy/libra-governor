@@ -727,6 +727,52 @@ pub fn is_claude_provider(provider: Option<&str>) -> bool {
     matches!(provider, None | Some(CLAUDE_PROVIDER))
 }
 
+/// The sync record's `guarantee` for a task of `provider` finishing now: the
+/// label the shared-budget status document would emit for the mode actually
+/// running, passed through and never upgraded (ADR-0028 D5).
+///
+/// - no valid shared-budget file (absent or invalid): `unknown`, nothing is
+///   being admitted against a budget;
+/// - hooks enforcement: the cooperative label, never a hard-cap one;
+/// - gateway enforcement for a Claude task: the gateway label only while a
+///   `governor_held` gateway runs, else `unknown` (never the gateway label for
+///   a gateway that is not holding the budget);
+/// - gateway enforcement for another provider (Codex): the gateway never sees
+///   that traffic, so the hooks label applies.
+pub fn running_sync_guarantee(
+    rt: &SharedBudgetRuntime,
+    provider: Option<&str>,
+) -> libra_governor_domain::sync_record::SyncGuarantee {
+    let effective = rt.effective();
+    let SharedBudgetFileState::Valid(cfg) = &effective.state else {
+        return libra_governor_domain::sync_record::SyncGuarantee::Unknown;
+    };
+    sync_guarantee_for_mode(
+        cfg.enforcement,
+        rt.gateway_run(),
+        is_claude_provider(provider),
+    )
+}
+
+/// Pure mapping behind [`running_sync_guarantee`].
+fn sync_guarantee_for_mode(
+    enforcement: Enforcement,
+    gateway: GatewayRun,
+    claude_task: bool,
+) -> libra_governor_domain::sync_record::SyncGuarantee {
+    let label = match (enforcement, claude_task) {
+        (Enforcement::Gateway, true) => {
+            if gateway == GatewayRun::GovernorHeld {
+                SHARED_BUDGET_GUARANTEE_GATEWAY
+            } else {
+                return libra_governor_domain::sync_record::SyncGuarantee::Unknown;
+            }
+        }
+        _ => SHARED_BUDGET_GUARANTEE,
+    };
+    libra_governor_protocol::sync_guarantee_for_label(label)
+}
+
 /// The budget lane session key for a wire `(provider, session_id)`.
 ///
 /// `None` or `"claude-code"` keep the raw session id, so existing rows and

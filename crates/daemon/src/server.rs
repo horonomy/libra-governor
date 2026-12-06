@@ -2600,6 +2600,8 @@ pub(crate) fn finalize_with_usage(
         return Ok(FinalizeOutcome::NoActiveTask);
     };
 
+    let sync_guarantee =
+        crate::shared_budget::running_sync_guarantee(&config.shared_budget, provider.as_deref());
     let now = time::OffsetDateTime::now_utc();
     // Anchored to the start of *this plan's lineage*, not to the start of
     // the session (HORO-1723). `session_tasks.created_at` is written
@@ -2741,7 +2743,7 @@ pub(crate) fn finalize_with_usage(
     // Keep the opt-in metadata sync's pricing version current (a no-op unless
     // sync is active). Sync state never decides whether the receipt is written.
     let _ = ledger.sync_note_pricing_version(libra_governor_gateway::pricing::PRICING_VERSION);
-    ledger.insert_receipt(&receipt)?;
+    ledger.insert_receipt_with_sync_guarantee(&receipt, sync_guarantee)?;
 
     // Event delivery (HORO-1174): an `outcome` event reflecting the
     // receipt's outcome at finalize time. Source is `governor_local` —
