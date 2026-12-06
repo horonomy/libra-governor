@@ -422,8 +422,9 @@ HORO-2936. Contract only in this slice: Rust emission is slice G2.
   - no shared-budget file gives `none`; an invalid file, unavailable status or
     an unrecognised label gives `unknown`. No hard-cap label is produced in
     hooks mode.
-  `claude-code` and `claude_code` (the execution-identity spelling) are both the
-  Claude provider. The enum is unchanged, so the digest is unchanged. The
+  For this label only, `claude-code` and `claude_code` (the execution-identity
+  spelling) are both the Claude provider; settlement, heartbeat and lane
+  handling are unchanged and still match `claude-code` alone. The enum is unchanged, so the digest is unchanged. The
   enterprise slug `admission_bounded_cooperative_authority_reserved` is mapped
   in the protocol helper but never emitted by the daemon in this slice:
   enterprise-registered tasks in hooks mode get plain cooperative.
