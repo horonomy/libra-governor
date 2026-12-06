@@ -99,8 +99,6 @@ const RESERVED_SESSION_PREFIX: &str = "execution-owner-v1:";
 pub const PROVIDER_LANE_PREFIX: &str = "shared-budget-provider-v1:";
 /// The provider whose lane keys are the raw session id, byte for byte.
 const CLAUDE_PROVIDER: &str = "claude-code";
-/// The same provider as spelled by `ExecutionIdentity::tool_provider()`.
-const CLAUDE_PROVIDER_IDENTITY: &str = "claude_code";
 /// The one other provider the budget derives a lane for.
 const CODEX_PROVIDER: &str = "codex";
 /// The file whose presence in the state directory enrols Codex in the budget
@@ -722,16 +720,12 @@ fn gateway_enforced(state: &SharedBudgetFileState) -> bool {
     matches!(state, SharedBudgetFileState::Valid(cfg) if cfg.enforcement == Enforcement::Gateway)
 }
 
-/// Whether a request's provider is the Claude Code lane: absent, `"claude-code"`
-/// (the hook wire spelling) or `"claude_code"` (the execution-identity
-/// `tool_provider()` spelling). The Claude settlement and subagent sweep read
+/// Whether a request's provider is the Claude Code lane (absent or
+/// `"claude-code"`). The Claude settlement and subagent sweep read
 /// Claude transcripts and must never run for another provider's request
 /// (HORO-2281).
 pub fn is_claude_provider(provider: Option<&str>) -> bool {
-    matches!(
-        provider,
-        None | Some(CLAUDE_PROVIDER) | Some(CLAUDE_PROVIDER_IDENTITY)
-    )
+    matches!(provider, None | Some(CLAUDE_PROVIDER))
 }
 
 /// The sync record's `guarantee` for a task of `provider` finishing now on the
@@ -817,7 +811,7 @@ pub fn budget_lane(
     provider: Option<&str>,
 ) -> Result<String, SharedBudgetRefusal> {
     match provider {
-        p if is_claude_provider(p) => Ok(session_id.to_string()),
+        None | Some(CLAUDE_PROVIDER) => Ok(session_id.to_string()),
         Some(CODEX_PROVIDER) => {
             let tuple = serde_json::to_string(&[CODEX_PROVIDER, session_id])
                 .map_err(|_| SharedBudgetRefusal::UnsupportedProvider)?;
