@@ -731,8 +731,8 @@ pub fn is_claude_provider(provider: Option<&str>) -> bool {
 /// label the shared-budget status document would emit for the mode actually
 /// running, passed through and never upgraded (ADR-0028 D5).
 ///
-/// - no valid shared-budget file (absent or invalid): `unknown`, nothing is
-///   being admitted against a budget;
+/// - no shared-budget file: `none` (no shared budget configured);
+/// - an invalid shared-budget file: `unknown` (not established);
 /// - hooks enforcement: the cooperative label, never a hard-cap one;
 /// - gateway enforcement for a Claude task: the gateway label only while a
 ///   `governor_held` gateway runs, else `unknown` (never the gateway label for
@@ -743,18 +743,30 @@ pub fn running_sync_guarantee(
     rt: &SharedBudgetRuntime,
     provider: Option<&str>,
 ) -> libra_governor_domain::sync_record::SyncGuarantee {
-    let effective = rt.effective();
-    let SharedBudgetFileState::Valid(cfg) = &effective.state else {
-        return libra_governor_domain::sync_record::SyncGuarantee::Unknown;
-    };
-    sync_guarantee_for_mode(
-        cfg.enforcement,
+    sync_guarantee_for_state(
+        &rt.effective().state,
         rt.gateway_run(),
         is_claude_provider(provider),
     )
 }
 
 /// Pure mapping behind [`running_sync_guarantee`].
+fn sync_guarantee_for_state(
+    state: &SharedBudgetFileState,
+    gateway: GatewayRun,
+    claude_task: bool,
+) -> libra_governor_domain::sync_record::SyncGuarantee {
+    use libra_governor_domain::sync_record::SyncGuarantee;
+    match state {
+        SharedBudgetFileState::Absent => SyncGuarantee::None,
+        SharedBudgetFileState::Invalid(_) => SyncGuarantee::Unknown,
+        SharedBudgetFileState::Valid(cfg) => {
+            sync_guarantee_for_mode(cfg.enforcement, gateway, claude_task)
+        }
+    }
+}
+
+/// The mode half of the mapping, for a valid shared-budget file.
 fn sync_guarantee_for_mode(
     enforcement: Enforcement,
     gateway: GatewayRun,
