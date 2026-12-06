@@ -165,6 +165,9 @@ const ENTRY_POINTS: &[&str] = &[
     // dashboard subcommand (allowlisted below). local-ui itself refers to its
     // own module as `crate::serve`/`super::`, never by this external path.
     "libra_governor_local_ui::serve",
+    // The opt-in metadata-sync client (ADR-0028 D4.6): the whole crate path is
+    // an entry point, named only by the daemon's in-process sync tick.
+    "libra_governor_sync_client",
 ];
 const ENTRY_POINT_ALLOWLIST: &[(&str, &str)] = &[
     // The daemon is the one host process that wires the opt-in extension
@@ -173,6 +176,12 @@ const ENTRY_POINT_ALLOWLIST: &[(&str, &str)] = &[
     (
         "crates/daemon/src/server.rs",
         "libra_governor_gateway::server",
+    ),
+    // The daemon's in-process sync tick, the one caller of the sync client
+    // (HORO-2912). It runs off the accept loop and the admission path.
+    (
+        "crates/daemon/src/sync_tick.rs",
+        "libra_governor_sync_client",
     ),
     // The foreground, loopback-only dashboard subcommand (HORO-2822).
     (
@@ -231,6 +240,18 @@ const DEP_ALLOWLIST: &[DepAllow] = &[
     // (crates/extension/src/config.rs validate_surface, unit-tested there).
     ("extension", "*", "normal"),
     ("extension", "*", "dev"),
+    // sync-client: the opt-in metadata-sync client (ADR-0028 D4.6, HORO-2912).
+    // The reviewed hyper/rustls/tokio stack of the gateway, listed per
+    // dependency (no `*`) so a new network crate here is a reviewed change.
+    // Destinations are pinned by the deny-list tests in crates/sync-client
+    // (policy.rs, tests/fake_ingest.rs, tests/resolve_pin.rs). The one
+    // dev-dependency hosts only a loopback fake. `sync_client_rows_match_the_manifest`
+    // fails if a row here stops matching a real dependency.
+    ("sync-client", "hyper", "normal"),
+    ("sync-client", "hyper-util", "normal"),
+    ("sync-client", "hyper-rustls", "normal"),
+    ("sync-client", "tokio", "normal"),
+    ("sync-client", "tokio", "dev"),
     // daemon dev-dependencies only: tests/extension_integration.rs hosts a
     // loopback fake provider. Dev-dependencies are not linked into the
     // shipped binary.
@@ -264,13 +285,18 @@ const FALSE_POSITIVE_EXCEPTIONS: &[(&str, &str)] = &[
     ),
 ];
 
-/// Crates exempt from the *source* scan. Exactly the two audited egress
+/// Crates exempt from the *source* scan. Exactly the audited egress
 /// crates; nothing else (the daemon's tests are scanned too and are clean).
-const SOURCE_ALLOWLIST: &[&str] = &["gateway", "extension"];
+const SOURCE_ALLOWLIST: &[&str] = &["gateway", "extension", "sync-client"];
 
 /// Workspace crates allowed to depend on gateway/extension (the host
 /// process that wires them in, and its CLI front end).
 const GATEWAY_EXTENSION_DEPENDENTS: &[&str] = &["daemon", "cli"];
+
+/// Workspace crates allowed to depend on `sync-client`: only the daemon, whose
+/// `sync_tick` is the one caller. (The B3 CLI talks to the ledger, not the
+/// network; if it ever needs the client, add it here as a reviewed change.)
+const SYNC_CLIENT_DEPENDENTS: &[&str] = &["daemon"];
 
 /// Server-only network crates whose `client` features must stay off in
 /// `local-ui` (ADR-0028 D4.2). `full` enables the client in `hyper`.
@@ -529,6 +555,13 @@ fn scan_workspace_with(
                     on: dep.name.clone(),
                 });
             }
+            if dep.name == "libra-governor-sync-client" && !SYNC_CLIENT_DEPENDENTS.contains(&krate)
+            {
+                violations.insert(Violation::UnexpectedDependent {
+                    krate: krate.to_string(),
+                    on: dep.name.clone(),
+                });
+            }
         }
 
         if SOURCE_ALLOWLIST.contains(&krate) {
@@ -728,6 +761,10 @@ fn the_real_scan_actually_reads_source_and_manifests() {
         .deps
         .iter()
         .any(|d| d.name == "hyper" && d.kind == "normal"));
+    assert!(find("sync-client")
+        .deps
+        .iter()
+        .any(|d| d.name == "hyper-rustls" && d.kind == "normal"));
     assert!(find("daemon")
         .deps
         .iter()
@@ -1142,4 +1179,93 @@ fn negative_control_flags_the_local_ui_entry_point_everywhere_but_the_dashboard_
             "libra_governor_local_ui::serve"
         )]
     );
+}
+
+#[test]
+fn negative_control_flags_the_sync_client_entry_point_everywhere_but_the_sync_tick() {
+    let uses =
+        "use libra_governor_sync_client as sc;\npub fn f() { let _ = sc::MAX_REQUEST_BYTES; }\n";
+    let (dir, members) = workspace(&[
+        ("daemon", "", &[("src/sync_tick.rs", uses)]),
+        ("evil", "", &[("src/extra.rs", uses)]),
+    ]);
+    let v = scan_workspace(dir.path(), &members, None);
+    let is_entry = |x: &Violation, file_suffix: &str| {
+        matches!(
+            x,
+            Violation::EntryPoint { file, entry }
+                if file.ends_with(file_suffix) && entry == "libra_governor_sync_client"
+        )
+    };
+    assert!(
+        v.iter().any(|x| is_entry(x, "crates/evil/src/extra.rs")),
+        "{v:?}"
+    );
+    assert!(
+        !v.iter().any(|x| is_entry(x, "src/sync_tick.rs")),
+        "the sync tick is the one allowlisted file: {v:?}"
+    );
+    let rows: Vec<_> = ENTRY_POINT_ALLOWLIST
+        .iter()
+        .filter(|(_, e)| *e == "libra_governor_sync_client")
+        .collect();
+    assert_eq!(
+        rows,
+        vec![&(
+            "crates/daemon/src/sync_tick.rs",
+            "libra_governor_sync_client"
+        )]
+    );
+}
+
+#[test]
+fn sync_client_rows_match_the_manifest() {
+    // Every allowlist row naming sync-client must match a real dependency
+    // (a stale row would silently widen what the crate may add later), every
+    // network dependency it has must be listed, its source row must be live,
+    // and its allowed dependents must really depend on it.
+    let members = load_members(&workspace_root());
+    let find = |name: &str| members.iter().find(|m| m.krate == name).expect(name);
+    let sync = find("sync-client");
+    for (krate, dep, kind) in DEP_ALLOWLIST.iter().filter(|(c, _, _)| *c == "sync-client") {
+        assert_ne!(*dep, "*", "sync-client rows are per dependency");
+        assert!(
+            sync.deps.iter().any(|d| d.name == *dep && d.kind == *kind),
+            "stale DEP_ALLOWLIST row: {krate} {dep} {kind}"
+        );
+    }
+    for d in sync.deps.iter().filter(|d| is_network_dep(d)) {
+        assert!(
+            dep_allowed("sync-client", &d.name, d.kind),
+            "unlisted network dependency: {} {}",
+            d.name,
+            d.kind
+        );
+    }
+    assert!(SOURCE_ALLOWLIST.contains(&"sync-client"));
+    assert!(
+        sync.dir.join("src").is_dir(),
+        "the source row names a live crate"
+    );
+    for dependent in SYNC_CLIENT_DEPENDENTS {
+        assert!(
+            find(dependent)
+                .deps
+                .iter()
+                .any(|d| d.name == "libra-governor-sync-client"),
+            "stale SYNC_CLIENT_DEPENDENTS entry: {dependent}"
+        );
+    }
+    // And nobody else depends on it.
+    for m in &members {
+        if !SYNC_CLIENT_DEPENDENTS.contains(&m.krate.as_str()) {
+            assert!(
+                m.deps
+                    .iter()
+                    .all(|d| d.name != "libra-governor-sync-client"),
+                "{} must not depend on the sync client",
+                m.krate
+            );
+        }
+    }
 }

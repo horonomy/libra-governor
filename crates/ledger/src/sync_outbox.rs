@@ -309,6 +309,13 @@ impl LedgerStore {
         if !matches!(st, SyncLifecycle::NotEnrolled | SyncLifecycle::Disabled) {
             return Err(state_err("already enrolled; disable first to re-enrol"));
         }
+        // A fresh enrolment starts with no delivery history from an earlier one.
+        tx.execute(
+            "UPDATE sync_state SET consecutive_failures = 0, next_retry_at = NULL,
+                    last_ack_at = NULL, lease_gap_count = NULL, lease_gap_since = NULL
+             WHERE singleton = 1",
+            [],
+        )?;
         tx.execute(
             "UPDATE sync_state SET installation_id = ?1, salt = ?2, endpoint = ?3,
                     allow_private_network = ?4 WHERE singleton = 1",
@@ -385,7 +392,8 @@ impl LedgerStore {
         bump_gap(&tx, i64::try_from(stale).unwrap_or(i64::MAX), &now)?;
         tx.execute(
             "UPDATE sync_state SET approved_digest = ?1, pool_opaque_id = ?2,
-                    policy_fingerprint = ?3, member_alias = ?4, pricing_version = ?5
+                    policy_fingerprint = ?3, member_alias = ?4, pricing_version = ?5,
+                    consecutive_failures = 0, next_retry_at = NULL
              WHERE singleton = 1",
             params![
                 current,
@@ -470,7 +478,8 @@ impl LedgerStore {
                     policy_fingerprint = NULL, member_alias = NULL, pricing_version = NULL,
                     gap_count = 0, gap_since = NULL, consecutive_failures = 0,
                     next_retry_at = NULL, last_ack_at = NULL, batch_conflict_count = 0,
-                    record_conflict_count = 0, duplicate_acked_count = 0
+                    record_conflict_count = 0, duplicate_acked_count = 0,
+                    lease_gap_count = NULL, lease_gap_since = NULL
              WHERE singleton = 1",
             [],
         )?;
@@ -501,6 +510,415 @@ impl LedgerStore {
         }
         Ok(())
     }
+}
+
+/// Room left for the batch envelope when sizing a batch by payload bytes.
+const BATCH_ENVELOPE_OVERHEAD: usize = 1024;
+
+/// Dead letters kept (oldest dropped past this; they are already counted in
+/// `sync_gap`, so dropping one loses no honesty, only the stored copy).
+pub const SYNC_DEAD_LETTER_ROW_CAP: i64 = 1_000;
+
+/// What delivery needs to know while sync is `active` and due.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncDeliveryContext {
+    pub installation_id: Uuid,
+    /// The enrolled base URL (never the credential).
+    pub endpoint: String,
+    pub allow_private_network: bool,
+    pub approved_digest: String,
+    /// The `sync_gap` delta to report with the next batch.
+    pub gap_count: u64,
+    pub gap_since: Option<String>,
+    pub consecutive_failures: u64,
+}
+
+/// One queued record as it is sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncLeasedRecord {
+    pub record_id: String,
+    /// The canonical JSON stored at enqueue time, byte for byte.
+    pub payload: String,
+}
+
+/// A leased batch: the same `batch_id` and records until acknowledged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncLeasedBatch {
+    pub batch_id: Uuid,
+    pub records_digest: String,
+    /// The `sync_gap` delta fixed when the lease was created. A replay of the
+    /// same `batch_id` resends exactly this (the control plane keeps the first).
+    pub gap_count: u64,
+    pub gap_since: Option<String>,
+    pub records: Vec<SyncLeasedRecord>,
+}
+
+/// What the control plane said about one record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SyncDisposition {
+    Accepted,
+    Duplicate,
+    /// Dead-letter with the server's fixed reason code.
+    Rejected(String),
+    /// Same `record_id`, different digest already stored.
+    Conflict,
+}
+
+impl LedgerStore {
+    /// The delivery context when sync is `active` and no backoff is pending.
+    pub fn sync_delivery_due(
+        &self,
+        now: time::OffsetDateTime,
+    ) -> Result<Option<SyncDeliveryContext>, LedgerError> {
+        let st = read_state(&self.conn)?;
+        if st.state != SyncLifecycle::Active {
+            return Ok(None);
+        }
+        let waiting = st
+            .next_retry_at
+            .as_deref()
+            .and_then(|t| time::OffsetDateTime::parse(t, &Rfc3339).ok())
+            .is_some_and(|next| next > now);
+        if waiting {
+            return Ok(None);
+        }
+        let (Some(installation_id), Some(endpoint), Some(approved_digest)) =
+            (st.installation_id, st.endpoint, st.approved_digest)
+        else {
+            return Ok(None);
+        };
+        Ok(Some(SyncDeliveryContext {
+            installation_id,
+            endpoint,
+            allow_private_network: st.allow_private_network,
+            approved_digest,
+            gap_count: st.gap_count,
+            gap_since: st.gap_since,
+            consecutive_failures: st.consecutive_failures,
+        }))
+    }
+
+    /// Whether anything is waiting to be delivered under the approved digest
+    /// (an open lease or unleased rows). A cheap read-only check, so an idle
+    /// tick touches neither the credential nor the network stack.
+    pub fn sync_delivery_work_pending(&self) -> Result<bool, LedgerError> {
+        let st = read_state(&self.conn)?;
+        let (SyncLifecycle::Active, Some(approved)) = (st.state, st.approved_digest) else {
+            return Ok(false);
+        };
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sync_outbox
+                           WHERE batch_id IS NOT NULL OR field_set_digest = ?1)",
+            [approved],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// Lease the next batch. An unacknowledged lease is resumed unchanged
+    /// (same `batch_id`, same records, same reported `sync_gap`), so a retry
+    /// replays byte-identically. Otherwise the oldest unleased rows under the
+    /// approved digest, at most `max_records` and `max_payload_bytes` (always
+    /// at least one), get a fresh `batch_id` persisted before anything is sent,
+    /// together with the `sync_gap` delta that goes with it. `None` when
+    /// nothing waits.
+    pub fn sync_lease_batch(
+        &mut self,
+        max_records: usize,
+        max_payload_bytes: usize,
+    ) -> Result<Option<SyncLeasedBatch>, LedgerError> {
+        // Read-only first: no write transaction unless there is work.
+        if !self.sync_delivery_work_pending()? {
+            return Ok(None);
+        }
+        let tx =
+            crate::transaction::begin(&mut self.conn, rusqlite::TransactionBehavior::Immediate)?;
+        let state = read_state(&tx)?;
+        let (SyncLifecycle::Active, Some(approved)) = (state.state, state.approved_digest) else {
+            return Ok(None);
+        };
+        let existing: Option<String> = tx
+            .query_row(
+                "SELECT batch_id FROM sync_outbox WHERE batch_id IS NOT NULL
+                 ORDER BY seq LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let pairs = |sql: &str,
+                     arg: rusqlite::types::Value|
+         -> Result<Vec<(String, String)>, LedgerError> {
+            let mut stmt = tx.prepare(sql)?;
+            let rows = stmt
+                .query_map([arg], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        };
+        let (batch_id, fresh, mut rows) = match &existing {
+            Some(id) => {
+                let rows = pairs(
+                    "SELECT record_id, payload FROM sync_outbox WHERE batch_id = ?1 ORDER BY seq",
+                    id.clone().into(),
+                )?;
+                (
+                    Uuid::parse_str(id).map_err(|_| state_err("bad batch id"))?,
+                    false,
+                    rows,
+                )
+            }
+            None => {
+                let rows = pairs(
+                    &format!(
+                        "SELECT record_id, payload FROM sync_outbox
+                         WHERE batch_id IS NULL AND field_set_digest = ?1
+                         ORDER BY seq LIMIT {}",
+                        max_records.max(1)
+                    ),
+                    approved.into(),
+                )?;
+                (Uuid::new_v4(), true, rows)
+            }
+        };
+        if fresh {
+            let budget = max_payload_bytes.saturating_sub(BATCH_ENVELOPE_OVERHEAD);
+            let mut used = 0usize;
+            let mut keep = 0usize;
+            for (_, payload) in &rows {
+                used = used.saturating_add(payload.len() + 1);
+                if keep > 0 && used > budget {
+                    break;
+                }
+                keep += 1;
+            }
+            rows.truncate(keep);
+        }
+        if rows.is_empty() {
+            return Ok(None);
+        }
+        let payloads: Vec<String> = rows.iter().map(|(_, p)| p.clone()).collect();
+        let records_digest = sync_record::records_digest(&payloads)
+            .ok_or_else(|| state_err("a stored record is not valid JSON"))?;
+        if !fresh {
+            // A resumed lease must still be exactly what was persisted: a
+            // stored digest that no longer matches the rows is tampering, and
+            // such a batch is never sent.
+            let stored: Option<String> = tx
+                .query_row(
+                    "SELECT batch_records_digest FROM sync_outbox WHERE batch_id = ?1 LIMIT 1",
+                    [batch_id.to_string()],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .flatten();
+            if stored.as_deref() != Some(records_digest.as_str()) {
+                let now = now_text();
+                dead_letter_lease(&tx, &batch_id.to_string(), "lease_digest_mismatch", &now)?;
+                tx.commit()?;
+                return Ok(None);
+            }
+        }
+        let (gap_count, gap_since) = if fresh {
+            for (record_id, _) in &rows {
+                tx.execute(
+                    "UPDATE sync_outbox SET batch_id = ?1, batch_records_digest = ?2
+                     WHERE record_id = ?3",
+                    params![batch_id.to_string(), records_digest, record_id],
+                )?;
+            }
+            // Fix the delta reported with this batch; a replay resends it.
+            tx.execute(
+                "UPDATE sync_state SET lease_gap_count = gap_count, lease_gap_since = gap_since
+                 WHERE singleton = 1",
+                [],
+            )?;
+            (state.gap_count, state.gap_since)
+        } else {
+            tx.query_row(
+                "SELECT COALESCE(lease_gap_count, 0), lease_gap_since
+                 FROM sync_state WHERE singleton = 1",
+                [],
+                |r| Ok((sql_u64(r.get(0)?), r.get::<_, Option<String>>(1)?)),
+            )?
+        };
+        tx.execute(
+            "UPDATE sync_outbox SET attempts = attempts + 1 WHERE batch_id = ?1",
+            [batch_id.to_string()],
+        )?;
+        tx.commit()?;
+        Ok(Some(SyncLeasedBatch {
+            batch_id,
+            records_digest,
+            gap_count,
+            gap_since,
+            records: rows
+                .into_iter()
+                .map(|(record_id, payload)| SyncLeasedRecord { record_id, payload })
+                .collect(),
+        }))
+    }
+
+    /// Apply a `200` response to a leased batch: delete accepted and duplicate
+    /// rows, dead-letter rejected and conflicting ones (counted in the next
+    /// `sync_gap` delta), subtract exactly the delta that was reported with
+    /// this lease, and clear the failure/backoff state. A late call for a
+    /// batch that no longer exists (disabled or re-enrolled meanwhile) changes
+    /// nothing.
+    pub fn sync_ack_batch(
+        &mut self,
+        batch_id: &str,
+        dispositions: &[(String, SyncDisposition)],
+    ) -> Result<(), LedgerError> {
+        let now = now_text();
+        let tx =
+            crate::transaction::begin(&mut self.conn, rusqlite::TransactionBehavior::Immediate)?;
+        let (mut duplicates, mut conflicts, mut losses) = (0i64, 0i64, 0i64);
+        let mut found_any = false;
+        for (record_id, disposition) in dispositions {
+            let row: Option<(String, i64, String)> = tx
+                .query_row(
+                    "SELECT local_task_id, revision, payload FROM sync_outbox
+                     WHERE record_id = ?1 AND batch_id = ?2",
+                    params![record_id, batch_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?;
+            let Some((local_task_id, revision, payload)) = row else {
+                continue;
+            };
+            found_any = true;
+            let dead_reason = match disposition {
+                SyncDisposition::Accepted => None,
+                SyncDisposition::Duplicate => {
+                    duplicates += 1;
+                    None
+                }
+                SyncDisposition::Rejected(reason) => Some(reason.as_str()),
+                SyncDisposition::Conflict => {
+                    conflicts += 1;
+                    Some("record_conflict")
+                }
+            };
+            if let Some(reason) = dead_reason {
+                tx.execute(
+                    "INSERT INTO sync_dead_letter
+                       (record_id, local_task_id, revision, reason, dead_at, payload)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![record_id, local_task_id, revision, reason, now, payload],
+                )?;
+                losses += 1;
+            }
+            tx.execute("DELETE FROM sync_outbox WHERE record_id = ?1", [record_id])?;
+        }
+        if !found_any {
+            // Nothing of this batch is left: it was cleared meanwhile.
+            return Ok(());
+        }
+        // The reported delta is delivered: subtract exactly it (losses that
+        // happened while the batch was in flight stay), then add this batch's
+        // own. Only an enrolled sync is touched.
+        tx.execute(
+            "UPDATE sync_state SET
+                gap_since = CASE WHEN gap_count <= COALESCE(lease_gap_count, 0)
+                                 THEN NULL ELSE gap_since END,
+                gap_count = MAX(gap_count - COALESCE(lease_gap_count, 0), 0),
+                lease_gap_count = NULL, lease_gap_since = NULL,
+                duplicate_acked_count = duplicate_acked_count + ?1,
+                record_conflict_count = record_conflict_count + ?2,
+                last_ack_at = ?3, consecutive_failures = 0, next_retry_at = NULL
+             WHERE singleton = 1
+               AND state IN ('active', 'paused_by_operator', 'paused_delivery',
+                             'paused_schema_change')",
+            params![duplicates, conflicts, now],
+        )?;
+        bump_gap(&tx, losses, &now)?;
+        tx.execute(
+            "DELETE FROM sync_dead_letter WHERE id IN (
+                SELECT id FROM sync_dead_letter ORDER BY id DESC LIMIT -1 OFFSET ?1)",
+            [SYNC_DEAD_LETTER_ROW_CAP],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Give up on a lease that can never be sent as it is (for example a
+    /// request over the size cap): dead-letter every row of it with `reason`,
+    /// counted in the next `sync_gap` delta, so delivery moves on instead of
+    /// looping on it.
+    pub fn sync_dead_letter_lease(
+        &mut self,
+        batch_id: &str,
+        reason: &str,
+    ) -> Result<(), LedgerError> {
+        let now = now_text();
+        let tx =
+            crate::transaction::begin(&mut self.conn, rusqlite::TransactionBehavior::Immediate)?;
+        dead_letter_lease(&tx, batch_id, reason, &now)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// After a `409`: give the same rows up for re-batching under a fresh
+    /// `batch_id` (safe: `record_id` dedup makes redelivery idempotent).
+    pub fn sync_rebatch_after_conflict(&mut self, batch_id: &str) -> Result<(), LedgerError> {
+        let tx =
+            crate::transaction::begin(&mut self.conn, rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute(
+            "UPDATE sync_outbox SET batch_id = NULL, batch_records_digest = NULL
+             WHERE batch_id = ?1",
+            [batch_id],
+        )?;
+        // The next lease takes a fresh snapshot of the gap delta.
+        tx.execute(
+            "UPDATE sync_state SET batch_conflict_count = batch_conflict_count + 1,
+                    lease_gap_count = NULL, lease_gap_since = NULL
+             WHERE singleton = 1",
+            [],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// A retryable failure: keep every row and wait until `next_retry_at`.
+    pub fn sync_note_failure(&mut self, next_retry_at: &str) -> Result<(), LedgerError> {
+        // Only while active: a failure that lands after the operator paused or
+        // disabled sync must not write a retry time into that state.
+        self.conn.execute(
+            "UPDATE sync_state SET consecutive_failures = consecutive_failures + 1,
+                    next_retry_at = ?1 WHERE singleton = 1 AND state = 'active'",
+            [next_retry_at],
+        )?;
+        Ok(())
+    }
+}
+
+/// Move every row of a lease to the dead letters under `reason` and count
+/// them in the next `sync_gap` delta; clears the lease's reported gap.
+fn dead_letter_lease(
+    conn: &Connection,
+    batch_id: &str,
+    reason: &str,
+    now: &str,
+) -> Result<(), LedgerError> {
+    let moved = conn.execute(
+        "INSERT INTO sync_dead_letter (record_id, local_task_id, revision, reason, dead_at, payload)
+         SELECT record_id, local_task_id, revision, ?2, ?3, payload
+         FROM sync_outbox WHERE batch_id = ?1",
+        params![batch_id, reason, now],
+    )?;
+    conn.execute("DELETE FROM sync_outbox WHERE batch_id = ?1", [batch_id])?;
+    conn.execute(
+        "UPDATE sync_state SET lease_gap_count = NULL, lease_gap_since = NULL
+         WHERE singleton = 1",
+        [],
+    )?;
+    bump_gap(conn, i64::try_from(moved).unwrap_or(i64::MAX), now)?;
+    conn.execute(
+        "DELETE FROM sync_dead_letter WHERE id IN (
+            SELECT id FROM sync_dead_letter ORDER BY id DESC LIMIT -1 OFFSET ?1)",
+        [SYNC_DEAD_LETTER_ROW_CAP],
+    )?;
+    Ok(())
 }
 
 /// Called inside the receipt-insert transaction. Never returns an error: a
@@ -940,14 +1358,14 @@ mod tests {
         drop(LedgerStore::open(&path).unwrap());
         {
             let c = Connection::open(&path).unwrap();
-            c.execute("DELETE FROM schema_migrations WHERE version = 26", [])
+            let latest = crate::latest_known_version();
+            c.execute("DELETE FROM schema_migrations WHERE version = ?1", [latest])
                 .unwrap();
         }
+        let latest = crate::latest_known_version();
         match LedgerStore::open_read_only(&path) {
-            Err(LedgerError::SchemaNotCurrent {
-                found: 25,
-                expected: 26,
-            }) => {}
+            Err(LedgerError::SchemaNotCurrent { found, expected })
+                if found == latest - 1 && expected == latest => {}
             other => panic!("unexpected: {:?}", other.map(|_| ())),
         }
     }
@@ -1239,5 +1657,433 @@ mod tests {
                 .unwrap();
             assert_eq!(n, 0, "{table}");
         }
+    }
+
+    // ---- delivery: lease, ack, dead-letter, retry (HORO-2912) ----------------
+
+    /// An active store with `n` distinct closed tasks queued.
+    fn queued_store(n: u64) -> LedgerStore {
+        let mut s = active_store();
+        for i in 0..n {
+            let (id, plan, c) = seed_task(&mut s);
+            s.insert_receipt(&receipt(&id, &plan, &c, 10 + i)).unwrap();
+        }
+        assert_eq!(s.sync_outbox_pending().unwrap(), n);
+        s
+    }
+
+    fn dispositions(
+        b: &SyncLeasedBatch,
+        kinds: Vec<SyncDisposition>,
+    ) -> Vec<(String, SyncDisposition)> {
+        b.records
+            .iter()
+            .map(|r| r.record_id.clone())
+            .zip(kinds)
+            .collect()
+    }
+
+    #[test]
+    fn lease_takes_the_oldest_rows_and_persists_the_batch_before_any_send() {
+        let mut s = queued_store(5);
+        let b = s.sync_lease_batch(3, usize::MAX).unwrap().unwrap();
+        assert_eq!(b.records.len(), 3);
+        let oldest: Vec<String> = s.sync_outbox_payloads(3).unwrap();
+        let leased: Vec<String> = b.records.iter().map(|r| r.payload.clone()).collect();
+        assert_eq!(leased, oldest);
+        assert_eq!(
+            b.records_digest,
+            sync_record::records_digest(&leased).unwrap()
+        );
+        let persisted: i64 = s
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM sync_outbox WHERE batch_id = ?1 AND batch_records_digest = ?2",
+                params![b.batch_id.to_string(), b.records_digest],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(persisted, 3);
+    }
+
+    #[test]
+    fn an_unacknowledged_lease_is_resumed_byte_identically() {
+        let mut s = queued_store(4);
+        let first = s.sync_lease_batch(2, usize::MAX).unwrap().unwrap();
+        // More rows arrive meanwhile; the open lease still wins.
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id, &plan, &c, 99)).unwrap();
+        let again = s.sync_lease_batch(100, usize::MAX).unwrap().unwrap();
+        assert_eq!(again, first);
+        let attempts: i64 = s
+            .conn
+            .query_row(
+                "SELECT MAX(attempts) FROM sync_outbox WHERE batch_id = ?1",
+                [first.batch_id.to_string()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(attempts, 2);
+    }
+
+    #[test]
+    fn lease_respects_the_record_and_byte_caps_but_always_takes_one() {
+        let mut s = queued_store(5);
+        let one = s.sync_lease_batch(100, 1).unwrap().unwrap();
+        assert_eq!(one.records.len(), 1);
+        let mut s = queued_store(5);
+        let len = s.sync_outbox_payloads(1).unwrap()[0].len();
+        let b = s
+            .sync_lease_batch(100, BATCH_ENVELOPE_OVERHEAD + 2 * (len + 1))
+            .unwrap()
+            .unwrap();
+        assert!((1..=2).contains(&b.records.len()), "{}", b.records.len());
+        let mut s = queued_store(5);
+        assert_eq!(
+            s.sync_lease_batch(2, usize::MAX)
+                .unwrap()
+                .unwrap()
+                .records
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn nothing_is_leased_unless_sync_is_active_and_rows_wait() {
+        let mut s = LedgerStore::open_in_memory().unwrap();
+        assert!(s.sync_lease_batch(10, usize::MAX).unwrap().is_none());
+        let mut a = active_store();
+        assert!(a.sync_lease_batch(10, usize::MAX).unwrap().is_none());
+        let mut q = queued_store(1);
+        q.sync_pause().unwrap();
+        assert!(q.sync_lease_batch(10, usize::MAX).unwrap().is_none());
+        assert!(q
+            .sync_delivery_due(OffsetDateTime::now_utc())
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn ack_applies_each_disposition() {
+        let mut s = queued_store(4);
+        let b = s.sync_lease_batch(4, usize::MAX).unwrap().unwrap();
+        let d = dispositions(
+            &b,
+            vec![
+                SyncDisposition::Accepted,
+                SyncDisposition::Duplicate,
+                SyncDisposition::Rejected("gj3_mismatch".into()),
+                SyncDisposition::Conflict,
+            ],
+        );
+        s.sync_ack_batch(&b.batch_id.to_string(), &d).unwrap();
+        assert_eq!(s.sync_outbox_pending().unwrap(), 0);
+        let dead = s.sync_dead_letter_counts().unwrap();
+        assert_eq!(dead.get("gj3_mismatch"), Some(&1));
+        assert_eq!(dead.get("record_conflict"), Some(&1));
+        let st = s.sync_state().unwrap();
+        assert_eq!(st.duplicate_acked_count, 1);
+        assert_eq!(st.record_conflict_count, 1);
+        // Both dead letters count toward the next sync_gap delta.
+        assert_eq!(st.gap_count, 2);
+        assert!(st.gap_since.is_some());
+        assert!(st.last_ack_at.is_some());
+        assert_eq!((st.consecutive_failures, st.next_retry_at), (0, None));
+    }
+
+    #[test]
+    fn ack_subtracts_the_reported_gap_and_keeps_losses_that_happened_in_flight() {
+        let mut s = queued_store(1);
+        s.conn
+            .execute(
+                "UPDATE sync_state SET gap_count = 3, gap_since = '2026-12-04T00:00:00Z'",
+                [],
+            )
+            .unwrap();
+        let b = s.sync_lease_batch(10, usize::MAX).unwrap().unwrap();
+        // Reported 3; two more were lost while the batch was in flight.
+        s.conn
+            .execute("UPDATE sync_state SET gap_count = 5", [])
+            .unwrap();
+        let d = dispositions(&b, vec![SyncDisposition::Accepted]);
+        s.sync_ack_batch(&b.batch_id.to_string(), &d).unwrap();
+        let st = s.sync_state().unwrap();
+        assert_eq!(st.gap_count, 2);
+        assert!(st.gap_since.is_some(), "the earliest loss stays");
+        // A fully reported gap clears the count and the time together.
+        let mut s = queued_store(1);
+        s.conn
+            .execute(
+                "UPDATE sync_state SET gap_count = 3, gap_since = '2026-12-04T00:00:00Z'",
+                [],
+            )
+            .unwrap();
+        let b = s.sync_lease_batch(10, usize::MAX).unwrap().unwrap();
+        let d = dispositions(&b, vec![SyncDisposition::Accepted]);
+        s.sync_ack_batch(&b.batch_id.to_string(), &d).unwrap();
+        let st = s.sync_state().unwrap();
+        assert_eq!((st.gap_count, st.gap_since), (0, None));
+    }
+
+    #[test]
+    fn rebatching_after_a_409_frees_the_rows_for_a_fresh_batch_id() {
+        let mut s = queued_store(2);
+        let first = s.sync_lease_batch(10, usize::MAX).unwrap().unwrap();
+        s.sync_rebatch_after_conflict(&first.batch_id.to_string())
+            .unwrap();
+        let second = s.sync_lease_batch(10, usize::MAX).unwrap().unwrap();
+        assert_ne!(second.batch_id, first.batch_id);
+        assert_eq!(second.records, first.records);
+        assert_eq!(s.sync_state().unwrap().batch_conflict_count, 1);
+        assert_eq!(s.sync_outbox_pending().unwrap(), 2);
+    }
+
+    #[test]
+    fn a_failure_keeps_the_rows_and_delays_the_next_attempt() {
+        let mut s = queued_store(1);
+        let now = OffsetDateTime::now_utc();
+        assert!(s.sync_delivery_due(now).unwrap().is_some());
+        let later = now + time::Duration::seconds(60);
+        s.sync_note_failure(&later.format(&Rfc3339).unwrap())
+            .unwrap();
+        let st = s.sync_state().unwrap();
+        assert_eq!(st.consecutive_failures, 1);
+        assert_eq!(s.sync_outbox_pending().unwrap(), 1);
+        assert!(s.sync_delivery_due(now).unwrap().is_none());
+        let ctx = s
+            .sync_delivery_due(later + time::Duration::seconds(1))
+            .unwrap()
+            .unwrap();
+        assert_eq!(ctx.consecutive_failures, 1);
+        assert_eq!(ctx.endpoint, "https://sync.example.test");
+        assert_eq!(ctx.approved_digest, sync_record::field_set_digest());
+    }
+
+    #[test]
+    fn a_pause_keeps_a_lease_and_resume_replays_the_same_batch() {
+        let mut s = queued_store(2);
+        let b = s.sync_lease_batch(10, usize::MAX).unwrap().unwrap();
+        s.sync_pause_delivery("credential_rejected").unwrap();
+        assert!(s.sync_lease_batch(10, usize::MAX).unwrap().is_none());
+        s.sync_resume().unwrap();
+        assert_eq!(s.sync_lease_batch(10, usize::MAX).unwrap().unwrap(), b);
+    }
+
+    #[test]
+    fn rows_under_an_old_digest_are_never_leased() {
+        let mut s = queued_store(2);
+        s.conn
+            .execute("UPDATE sync_outbox SET field_set_digest = 'old'", [])
+            .unwrap();
+        assert!(s.sync_lease_batch(10, usize::MAX).unwrap().is_none());
+    }
+
+    #[test]
+    fn dead_letters_are_bounded() {
+        let mut s = queued_store(1);
+        s.conn
+            .execute_batch(&format!(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {SYNC_DEAD_LETTER_ROW_CAP})
+                 INSERT INTO sync_dead_letter (record_id, local_task_id, revision, reason, dead_at, payload)
+                 SELECT 'd' || i, 't', 1, 'x', 'now', '{{}}' FROM n;"
+            ))
+            .unwrap();
+        let b = s.sync_lease_batch(10, usize::MAX).unwrap().unwrap();
+        let d = dispositions(&b, vec![SyncDisposition::Rejected("gj3_mismatch".into())]);
+        s.sync_ack_batch(&b.batch_id.to_string(), &d).unwrap();
+        let total: u64 = s.sync_dead_letter_counts().unwrap().values().sum();
+        assert_eq!(total, SYNC_DEAD_LETTER_ROW_CAP as u64);
+        assert_eq!(
+            s.sync_dead_letter_counts().unwrap().get("gj3_mismatch"),
+            Some(&1),
+            "the newest dead letter is kept"
+        );
+    }
+
+    // ---- review fixes (HORO-2912): replay gap, late writes, idle, tamper ------
+
+    #[test]
+    fn a_replay_resends_the_gap_reported_at_lease_time_and_ack_subtracts_only_that() {
+        let mut s = queued_store(1);
+        s.conn
+            .execute(
+                "UPDATE sync_state SET gap_count = 3, gap_since = '2026-12-04T00:00:00Z'",
+                [],
+            )
+            .unwrap();
+        let first = s.sync_lease_batch(10, usize::MAX).unwrap().unwrap();
+        assert_eq!(
+            (first.gap_count, first.gap_since.as_deref()),
+            (3, Some("2026-12-04T00:00:00Z"))
+        );
+        // Two more losses before the retry: the replay must NOT change.
+        s.conn
+            .execute(
+                "UPDATE sync_state SET gap_count = 5, gap_since = '2026-12-01T00:00:00Z'",
+                [],
+            )
+            .unwrap();
+        let replay = s.sync_lease_batch(10, usize::MAX).unwrap().unwrap();
+        assert_eq!(replay, first);
+        let d = dispositions(&replay, vec![SyncDisposition::Accepted]);
+        s.sync_ack_batch(&replay.batch_id.to_string(), &d).unwrap();
+        let st = s.sync_state().unwrap();
+        assert_eq!(st.gap_count, 2, "only the reported 3 is subtracted");
+        assert!(st.gap_since.is_some());
+        // The extra losses go out with the next fresh batch.
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id, &plan, &c, 77)).unwrap();
+        let next = s.sync_lease_batch(10, usize::MAX).unwrap().unwrap();
+        assert_ne!(next.batch_id, first.batch_id);
+        assert_eq!(next.gap_count, 2);
+        assert!(next.gap_since.is_some());
+    }
+
+    #[test]
+    fn a_rebatch_takes_a_fresh_gap_snapshot() {
+        let mut s = queued_store(1);
+        s.conn
+            .execute(
+                "UPDATE sync_state SET gap_count = 1, gap_since = '2026-12-04T00:00:00Z'",
+                [],
+            )
+            .unwrap();
+        let first = s.sync_lease_batch(10, usize::MAX).unwrap().unwrap();
+        s.conn
+            .execute("UPDATE sync_state SET gap_count = 4", [])
+            .unwrap();
+        s.sync_rebatch_after_conflict(&first.batch_id.to_string())
+            .unwrap();
+        let second = s.sync_lease_batch(10, usize::MAX).unwrap().unwrap();
+        assert_eq!(second.gap_count, 4);
+    }
+
+    #[test]
+    fn a_late_ack_after_disable_or_reenrol_changes_nothing() {
+        let mut s = queued_store(2);
+        let b = s.sync_lease_batch(10, usize::MAX).unwrap().unwrap();
+        s.sync_disable().unwrap();
+        let d = dispositions(
+            &b,
+            vec![
+                SyncDisposition::Accepted,
+                SyncDisposition::Rejected("gj3_mismatch".into()),
+            ],
+        );
+        s.sync_ack_batch(&b.batch_id.to_string(), &d).unwrap();
+        let st = s.sync_state().unwrap();
+        assert_eq!(st.state, SyncLifecycle::Disabled);
+        assert_eq!((st.last_ack_at, st.gap_count), (None, 0));
+        assert!(s.sync_dead_letter_counts().unwrap().is_empty());
+        // Re-enrol and approve: the old in-flight ack still finds no rows.
+        s.sync_enroll(Uuid::new_v4(), SALT, "https://sync.example.test", false)
+            .unwrap();
+        s.sync_approve(&sync_record::field_set_digest(), &approval())
+            .unwrap();
+        s.sync_ack_batch(&b.batch_id.to_string(), &d).unwrap();
+        let st = s.sync_state().unwrap();
+        assert_eq!((st.last_ack_at, st.gap_count), (None, 0));
+        assert!(s.sync_dead_letter_counts().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_late_failure_never_writes_a_retry_time_into_a_paused_or_disabled_sync() {
+        let mut s = queued_store(1);
+        s.sync_pause().unwrap();
+        s.sync_note_failure("2999-01-01T00:00:00Z").unwrap();
+        let st = s.sync_state().unwrap();
+        assert_eq!((st.consecutive_failures, st.next_retry_at), (0, None));
+        s.sync_disable().unwrap();
+        s.sync_note_failure("2999-01-01T00:00:00Z").unwrap();
+        let st = s.sync_state().unwrap();
+        assert_eq!((st.consecutive_failures, st.next_retry_at), (0, None));
+    }
+
+    #[test]
+    fn enrolment_and_approval_leave_no_stale_backoff_behind() {
+        let mut s = queued_store(1);
+        s.sync_note_failure("2999-01-01T00:00:00Z").unwrap();
+        assert_eq!(s.sync_state().unwrap().consecutive_failures, 1);
+        s.sync_disable().unwrap();
+        s.sync_enroll(Uuid::new_v4(), SALT, "https://sync.example.test", false)
+            .unwrap();
+        s.sync_approve(&sync_record::field_set_digest(), &approval())
+            .unwrap();
+        let st = s.sync_state().unwrap();
+        assert_eq!((st.consecutive_failures, st.next_retry_at), (0, None));
+        // A schema pause then re-approval also clears a pending backoff.
+        s.sync_note_failure("2999-01-01T00:00:00Z").unwrap();
+        s.conn
+            .execute(
+                "UPDATE sync_state SET state = 'paused_schema_change', approved_digest = 'old'",
+                [],
+            )
+            .unwrap();
+        s.sync_approve(&sync_record::field_set_digest(), &approval())
+            .unwrap();
+        let st = s.sync_state().unwrap();
+        assert_eq!((st.consecutive_failures, st.next_retry_at), (0, None));
+    }
+
+    #[test]
+    fn an_idle_outbox_has_no_pending_work_and_leasing_takes_no_write_lock() {
+        let s = LedgerStore::open_in_memory().unwrap();
+        assert!(!s.sync_delivery_work_pending().unwrap());
+        let mut a = active_store();
+        assert!(!a.sync_delivery_work_pending().unwrap());
+        assert!(a.sync_lease_batch(10, usize::MAX).unwrap().is_none());
+        let mut q = queued_store(1);
+        assert!(q.sync_delivery_work_pending().unwrap());
+        let b = q.sync_lease_batch(10, usize::MAX).unwrap().unwrap();
+        // An open lease is pending work too.
+        assert!(q.sync_delivery_work_pending().unwrap());
+        let d = dispositions(&b, vec![SyncDisposition::Accepted]);
+        q.sync_ack_batch(&b.batch_id.to_string(), &d).unwrap();
+        assert!(!q.sync_delivery_work_pending().unwrap());
+        // Paused: not pending (nothing is delivered), rows stay.
+        let mut p = queued_store(1);
+        p.sync_pause().unwrap();
+        assert!(!p.sync_delivery_work_pending().unwrap());
+    }
+
+    #[test]
+    fn a_resumed_lease_whose_digest_no_longer_matches_is_dead_lettered_never_sent() {
+        let mut s = queued_store(2);
+        let b = s.sync_lease_batch(10, usize::MAX).unwrap().unwrap();
+        s.conn
+            .execute(
+                "UPDATE sync_outbox SET payload = '{\"tampered\":true}' WHERE record_id = ?1",
+                [&b.records[0].record_id],
+            )
+            .unwrap();
+        assert!(s.sync_lease_batch(10, usize::MAX).unwrap().is_none());
+        assert_eq!(s.sync_outbox_pending().unwrap(), 0);
+        assert_eq!(
+            s.sync_dead_letter_counts()
+                .unwrap()
+                .get("lease_digest_mismatch"),
+            Some(&2)
+        );
+        assert_eq!(s.sync_state().unwrap().gap_count, 2);
+    }
+
+    #[test]
+    fn a_lease_that_can_never_be_sent_is_dead_lettered_so_delivery_moves_on() {
+        let mut s = queued_store(3);
+        let b = s.sync_lease_batch(1, usize::MAX).unwrap().unwrap();
+        s.sync_dead_letter_lease(&b.batch_id.to_string(), "request_too_large")
+            .unwrap();
+        assert_eq!(s.sync_outbox_pending().unwrap(), 2);
+        assert_eq!(
+            s.sync_dead_letter_counts()
+                .unwrap()
+                .get("request_too_large"),
+            Some(&1)
+        );
+        assert_eq!(s.sync_state().unwrap().gap_count, 1);
+        let next = s.sync_lease_batch(10, usize::MAX).unwrap().unwrap();
+        assert_ne!(next.batch_id, b.batch_id);
+        assert_eq!(next.records.len(), 2);
     }
 }

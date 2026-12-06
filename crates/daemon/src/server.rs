@@ -506,6 +506,9 @@ pub fn serve_with_tick(
     let _extension_dispatcher = start_extensions(config);
     // Same `let _x` discipline: dropping the handle stops the tick.
     let _enterprise_tick = crate::enterprise_tick::start(&listener, config, tick);
+    // Opt-in metadata sync delivery (ADR-0028 D6): a no-op thread unless the
+    // operator enrolled and approved. Same `let _x` discipline.
+    let _sync_tick = crate::sync_tick::start(config, crate::sync_tick::SyncTickConfig::default());
 
     for incoming in listener.incoming() {
         let stream = match incoming {

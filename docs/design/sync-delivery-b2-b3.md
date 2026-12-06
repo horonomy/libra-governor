@@ -240,3 +240,22 @@ attestations; this is labelled, not corrected.
   RNG on every enrol; B2/B3 should consider `PRAGMA secure_delete` (or a
   `VACUUM` on `sync disable`) so cleared payloads and the old salt are not left
   in freed pages of the ledger file.
+
+## Dev-only switches and who can set them (B2 review)
+
+- `allow_loopback_dev` (plaintext to a loopback host, loopback destinations) is
+  set by **no** CLI, config file or ledger path: the daemon's `SyncTickConfig`
+  defaults it to `false` and only code that builds the config in a test sets
+  it. B3 must not expose it to operators; if a development workflow needs it, it
+  belongs behind an explicit dev-only build feature, not a runtime flag.
+- `allow_private_network` is different: ADR-0028 D6 makes
+  `sync enroll --allow-private-network` an explicit, operator-recorded choice
+  for a corporate private endpoint (it is stored with the enrolment and shown
+  by `sync status`). It lifts only private and CGNAT space; link-local, loopback
+  and every cloud-metadata endpoint stay denied (`METADATA_V4`,
+  `METADATA_V6_PREFIX64` in `policy.rs`, checked before any flag). Open
+  decision for B3: keep it as an ordinary enrol flag (ADR text) or gate it
+  behind a confirmation prompt.
+- The client clamps `ClientConfig` limits to their ceilings (512 KiB request,
+  256 KiB response, 10 s connect, 30 s total), so a caller can lower but never
+  raise them.

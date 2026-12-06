@@ -1,0 +1,23 @@
+[package]
+name = "libra-governor-sync-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Libra Governor: the opt-in metadata-sync HTTP client (ADR-0028 D6/D9). Off by default; the only network code of the sync lane."
+
+[dependencies]
+libra-governor-domain = { path = "../domain" }
+bytes = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "client"] }
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "ring", "tls12", "webpki-roots"] }
+hyper-util = { version = "0.1", features = ["client", "client-legacy", "http1", "tokio"] }
+tokio = { version = "1", features = ["rt", "net", "time"] }
+tower-service = "0.3"
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "time", "io-util", "macros"] }

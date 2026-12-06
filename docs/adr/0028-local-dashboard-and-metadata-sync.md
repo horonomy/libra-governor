@@ -205,10 +205,13 @@ shown as-is, with explicit empty/stale/unavailable states in the API.
   `schemas/sync/0.1/task-record.schema.json` (`additionalProperties: false`
   at every level); a field not in the type cannot be serialized.
 - **Delivery.** Network I/O is performed by a new `crates/daemon/src/sync_tick.rs`,
-  off the socket accept loop, which exchanges `SyncLease`/`SyncAck` messages
-  with the sync client over the daemon's existing Unix socket protocol
-  (`PROTOCOL_VERSION` bump required in the implementing lane, as with
-  ADR-0022). Retries use capped exponential backoff, ceiling 15 minutes.
+  off the socket accept loop, which calls the sync client **in process** as a
+  library. *Amended by HORO-2912 (engineering decision D-1, with the design note
+  `docs/design/sync-delivery-b2-b3.md`): there are no `SyncLease`/`SyncAck`
+  messages and no `PROTOCOL_VERSION` bump; the earlier wording (messages over
+  the daemon's Unix socket) could not be reconciled with D4's single entry
+  point and added a protocol surface for no benefit inside one process.*
+  Retries use capped exponential backoff, ceiling 15 minutes.
   Sync failure never blocks, delays or changes admission.
 - **Backpressure.** The outbox has a row cap. On overflow the oldest rows are
   dropped and counted. Each batch carries `sync_gap` as a **per-batch delta**
@@ -364,9 +367,10 @@ rows hold the record's metadata only and are deleted by `sync disable`.
   `docs/egress-inventory.md` stays true only after the implementing lanes
   update it; until then the planned rows are marked **planned, not
   implemented**.
-- A new daemon protocol surface (`SyncLease`/`SyncAck`) and a new outbox
-  table are required, with a `PROTOCOL_VERSION` bump and a migration in the
-  implementing lanes.
+- A new outbox table and a migration are required (delivered in migration 0026).
+  The earlier plan for a daemon protocol surface (`SyncLease`/`SyncAck`) with a
+  `PROTOCOL_VERSION` bump was dropped: the sync client is called in process
+  (see D6 *Delivery*).
 - Team-level aggregates can only be as complete as enrolment and outcome
   coverage; the schema carries coverage flags so absence is visible.
 
