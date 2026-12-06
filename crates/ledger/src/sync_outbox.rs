@@ -1188,6 +1188,36 @@ mod tests {
     }
 
     #[test]
+    fn the_queued_record_carries_the_guarantee_the_writer_passed_in() {
+        use libra_governor_domain::sync_record::SyncGuarantee as G;
+        for (given, wire) in [
+            (
+                G::AdmissionBoundedCooperative,
+                "admission_bounded_cooperative",
+            ),
+            (
+                G::GatewayReservedModelledWorstCase,
+                "gateway_reserved_modelled_worst_case",
+            ),
+            (G::Unknown, "unknown"),
+        ] {
+            let mut s = active_store();
+            let (id, plan, c) = seed_task(&mut s);
+            s.insert_receipt_with_sync_guarantee(&receipt(&id, &plan, &c, 10), given)
+                .unwrap();
+            assert_eq!(queued(&s)[0]["guarantee"], wire);
+        }
+    }
+
+    #[test]
+    fn a_receipt_written_without_a_guarantee_is_unknown_never_a_stronger_label() {
+        let mut s = active_store();
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        assert_eq!(queued(&s)[0]["guarantee"], "unknown");
+    }
+
+    #[test]
     fn enrolled_but_unapproved_queues_nothing_and_approval_does_not_backfill() {
         let mut s = LedgerStore::open_in_memory().unwrap();
         let (id, plan, c) = seed_task(&mut s);

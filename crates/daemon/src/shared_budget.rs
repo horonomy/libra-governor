@@ -4682,3 +4682,52 @@ pub fn gateway_orphans_at_start(
     rt.note(|t| t.orphans_booked += booked.len() as u64);
     Ok(booked)
 }
+
+#[cfg(test)]
+mod sync_guarantee_tests {
+    use super::*;
+    use libra_governor_domain::sync_record::SyncGuarantee as G;
+
+    const GATEWAY_STATES: [GatewayRun; 3] = [
+        GatewayRun::Stopped,
+        GatewayRun::PassThrough,
+        GatewayRun::GovernorHeld,
+    ];
+
+    #[test]
+    fn hooks_mode_is_cooperative_and_never_a_hard_cap_slug() {
+        for gateway in GATEWAY_STATES {
+            for claude in [true, false] {
+                assert_eq!(
+                    sync_guarantee_for_mode(Enforcement::Hooks, gateway, claude),
+                    G::AdmissionBoundedCooperative
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn gateway_mode_claims_the_gateway_label_only_with_a_governor_held_gateway() {
+        assert_eq!(
+            sync_guarantee_for_mode(Enforcement::Gateway, GatewayRun::GovernorHeld, true),
+            G::GatewayReservedModelledWorstCase
+        );
+        // Configured but not held (the GatewayUnavailable situation): unknown.
+        for gateway in [GatewayRun::Stopped, GatewayRun::PassThrough] {
+            assert_eq!(
+                sync_guarantee_for_mode(Enforcement::Gateway, gateway, true),
+                G::Unknown
+            );
+        }
+    }
+
+    #[test]
+    fn a_task_the_gateway_never_sees_keeps_the_cooperative_label() {
+        for gateway in GATEWAY_STATES {
+            assert_eq!(
+                sync_guarantee_for_mode(Enforcement::Gateway, gateway, false),
+                G::AdmissionBoundedCooperative
+            );
+        }
+    }
+}

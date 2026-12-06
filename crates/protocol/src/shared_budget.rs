@@ -1192,4 +1192,30 @@ mod tests {
         assert_eq!(SHARED_BUDGET_GUARANTEE, "admission-bounded-cooperative");
         assert_eq!(crate::PROTOCOL_VERSION, 25);
     }
+
+    #[test]
+    fn sync_guarantee_passes_known_labels_through_and_never_upgrades() {
+        use libra_governor_domain::sync_record::SyncGuarantee as G;
+        assert_eq!(
+            sync_guarantee_for_label(SHARED_BUDGET_GUARANTEE),
+            G::AdmissionBoundedCooperative
+        );
+        assert_eq!(
+            sync_guarantee_for_label(SHARED_BUDGET_GUARANTEE_GATEWAY),
+            G::GatewayReservedModelledWorstCase
+        );
+        assert_eq!(
+            sync_guarantee_for_label(SHARED_BUDGET_GUARANTEE_ENTERPRISE),
+            G::AdmissionBoundedCooperativeAuthorityReserved
+        );
+        for other in [
+            "",
+            "hard-cap",
+            "none",
+            "Admission-Bounded-Cooperative",
+            "gateway-reserved",
+        ] {
+            assert_eq!(sync_guarantee_for_label(other), G::Unknown, "{other:?}");
+        }
+    }
 }
