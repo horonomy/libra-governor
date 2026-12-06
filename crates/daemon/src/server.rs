@@ -2600,8 +2600,12 @@ pub(crate) fn finalize_with_usage(
         return Ok(FinalizeOutcome::NoActiveTask);
     };
 
-    let sync_guarantee =
-        crate::shared_budget::running_sync_guarantee(&config.shared_budget, provider.as_deref());
+    let sync_guarantee = crate::shared_budget::running_sync_guarantee(
+        ledger,
+        &config.shared_budget,
+        session_id,
+        provider.as_deref(),
+    );
     let now = time::OffsetDateTime::now_utc();
     // Anchored to the start of *this plan's lineage*, not to the start of
     // the session (HORO-1723). `session_tasks.created_at` is written
