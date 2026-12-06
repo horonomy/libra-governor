@@ -383,7 +383,11 @@ HORO-2936. Contract only in this slice: Rust emission is slice G2.
   reason}` text and every projected or ceiling amount stay on the machine, so
   the change adds no new free-text path and the privacy statement of D6 and D7
   needs no widening. `sync preview --json` will show exactly these values.
-- **Digest change and re-approval.** Any schema change alters the
+- **Planned, not built (G2 and the control-plane slice).** Everything in the
+  next two bullets describes what will happen when a build that embeds 0.2
+  ships; nothing in this slice emits 0.2, and the Governor still embeds and
+  sends 0.1.
+- **Digest change and re-approval (planned).** Any schema change alters the
   `field_set_digest` (D6); 0.2's differs from 0.1's. When a build embedding 0.2
   starts, each enrolled installation goes to `paused_schema_change` and
   nothing is sent until the operator runs `sync approve --expect <new digest>`.
@@ -392,22 +396,37 @@ HORO-2936. Contract only in this slice: Rust emission is slice G2.
   migration: 0.2 applies only to tasks closed after the operator approves the
   new digest, and local governance (admission, budgets, replanning) is fully
   operational whatever the sync state.
-- **Rollout order.** The control plane first accepts both 0.1 and 0.2 (a set
-  of accepted digests, routed by `schema_version`). A Governor emits 0.2 only
-  after a control plane that accepts it is deployed; the reverse order makes
-  every batch fail the digest check and pauses sync with
+- **Rollout order (planned).** The control plane first accepts both 0.1 and 0.2
+  (a set of accepted digests, routed by `schema_version`). A Governor emits 0.2
+  only after a control plane that accepts it is deployed; the reverse order
+  makes every batch fail the digest check and pauses sync with
   `field_set_digest_rejected`. Slice order: G1 (this contract), control-plane
   dual acceptance, G2 (Rust emission, released only after that deployment).
-- **G0 (no schema change).** `guarantee` is populated at receipt from the label
-  the shared-budget status document would emit for the mode actually running,
-  passed through and never upgraded (D5): hooks enforcement gives
-  `admission_bounded_cooperative`; gateway enforcement gives
-  `gateway_reserved_modelled_worst_case` only for a Claude task while a
-  `governor_held` gateway runs, and `unknown` when the gateway is configured
-  but not held (`GatewayUnavailable`); a task the gateway never sees keeps the
-  cooperative label; no shared-budget file gives `none`; an invalid file, an
-  unavailable status or an unrecognised label gives `unknown`. No hard-cap label is
-  produced in hooks mode. The enum is unchanged, so the digest is unchanged.
+- **G0 (built; no schema change).** `guarantee` is populated at receipt from the
+  label the shared-budget status document would emit for the mode that was
+  running, passed through and never upgraded (D5). Anything not positively
+  established is `unknown`:
+  - hooks enforcement, Claude task: `admission_bounded_cooperative`;
+  - gateway enforcement, Claude task: `gateway_reserved_modelled_worst_case`
+    only while a `governor_held` gateway runs **and** this session has a
+    gateway row in the current pool (it was routed through the gateway); a
+    session that bypassed the gateway, or a gateway that is configured but not
+    held (`GatewayUnavailable`), gives `unknown`;
+  - a shared-budget file that changed since the daemon started gives `unknown`
+    (the mode in force at admit is not recorded per task, so a hooks/gateway
+    flip cannot be told apart from steady state; this also downgrades an
+    ordinary edit of the file, which is accepted);
+  - a non-Claude (Codex) task gives `unknown`: no evidence that its lane was
+    cooperatively admitted for this task is read, so the cooperative label is
+    not assumed (conservative; a later slice may add that evidence);
+  - no shared-budget file gives `none`; an invalid file, unavailable status or
+    an unrecognised label gives `unknown`. No hard-cap label is produced in
+    hooks mode.
+  `claude-code` and `claude_code` (the execution-identity spelling) are both the
+  Claude provider. The enum is unchanged, so the digest is unchanged. The
+  enterprise slug `admission_bounded_cooperative_authority_reserved` is mapped
+  in the protocol helper but never emitted by the daemon in this slice:
+  enterprise-registered tasks in hooks mode get plain cooperative.
 - **Month-end projections** (a forward projection of spend) remain future
   roadmap, not removed: they need a cap, open tasks and pool state, which no
   record carries.
