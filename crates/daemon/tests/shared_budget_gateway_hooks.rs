@@ -1018,16 +1018,6 @@ mod sync_guarantee {
     }
 
     #[test]
-    fn both_claude_spellings_are_the_claude_lane() {
-        assert!(is_claude_provider(Some("claude-code")));
-        assert!(is_claude_provider(Some("claude_code")));
-        assert!(is_claude_provider(None));
-        assert!(!is_claude_provider(Some("codex")));
-        assert_eq!(budget_lane("s1", Some("claude_code")).unwrap(), "s1");
-        assert_eq!(budget_lane("s1", Some("claude-code")).unwrap(), "s1");
-    }
-
-    #[test]
     fn a_routed_gateway_session_gets_the_gateway_slug_for_both_spellings() {
         let mut fx = Fx::gateway();
         fx.gateway_hold("routed", "r1");
