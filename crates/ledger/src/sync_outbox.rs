@@ -923,7 +923,7 @@ fn dead_letter_lease(
 
 /// Called inside the receipt-insert transaction. Never returns an error: a
 /// failure rolls back only the enqueue and is counted as a lost record.
-pub(crate) fn after_receipt_recorded(conn: &Connection, task_id: &str) {
+pub(crate) fn after_receipt_recorded(conn: &Connection, task_id: &str, guarantee: SyncGuarantee) {
     let state = match read_state(conn) {
         Ok(s) => s,
         Err(_) => return,
@@ -940,7 +940,7 @@ pub(crate) fn after_receipt_recorded(conn: &Connection, task_id: &str) {
     if conn.execute_batch("SAVEPOINT sync_enqueue").is_err() {
         return;
     }
-    match enqueue_active(conn, task_id, &now) {
+    match enqueue_active(conn, task_id, &now, guarantee) {
         Ok(()) => {
             let _ = conn.execute_batch("RELEASE sync_enqueue");
         }
@@ -964,7 +964,12 @@ type ActiveStateColumns = (
 );
 
 /// `Ok(())` also covers "nothing to queue" (identical facts, or a digest pause).
-fn enqueue_active(conn: &Connection, task_id: &str, now: &str) -> Result<(), LedgerError> {
+fn enqueue_active(
+    conn: &Connection,
+    task_id: &str,
+    now: &str,
+    guarantee: SyncGuarantee,
+) -> Result<(), LedgerError> {
     let current_digest = sync_record::field_set_digest();
     let (approved, salt, installation, pool, policy, alias, pricing): ActiveStateColumns = conn
         .query_row(
@@ -1045,8 +1050,9 @@ fn enqueue_active(conn: &Connection, task_id: &str, now: &str) -> Result<(), Led
         admission_p50: view.admission_p50,
         admission_p90: view.admission_p90,
         duration_p90_ms: view.duration_p90_ms,
-        // The ledger records no per-task guarantee; never guess a stronger one.
-        guarantee: SyncGuarantee::Unknown,
+        // Passed in by the caller from the enforcement mode that was running at
+        // receipt; the ledger neither derives nor upgrades it.
+        guarantee,
         coverage: coverage(closed.coverage),
         pricing_version: pricing,
         policy_fingerprint: policy,
