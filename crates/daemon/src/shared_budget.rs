@@ -728,6 +728,14 @@ pub fn is_claude_provider(provider: Option<&str>) -> bool {
     matches!(provider, None | Some(CLAUDE_PROVIDER))
 }
 
+/// Claude for the sync guarantee label ONLY: absent, `"claude-code"` or
+/// `"claude_code"` (the execution-identity spelling). Deliberately separate
+/// from [`is_claude_provider`], whose behaviour governs settlement, heartbeat
+/// and lane handling and must not change with the label.
+fn is_claude_for_guarantee(provider: Option<&str>) -> bool {
+    is_claude_provider(provider) || provider == Some("claude_code")
+}
+
 /// The sync record's `guarantee` for a task of `provider` finishing now on the
 /// budget lane `session_id`: the label the shared-budget status document would
 /// emit for the mode that was running, passed through and never upgraded
@@ -750,12 +758,14 @@ pub fn running_sync_guarantee(
     provider: Option<&str>,
 ) -> libra_governor_domain::sync_record::SyncGuarantee {
     let effective = rt.effective();
-    let claude_task = is_claude_provider(provider);
+    let claude_task = is_claude_for_guarantee(provider);
     // Only a gateway-mode Claude task needs the ledger: was it routed?
     let routed = match &effective.state {
         SharedBudgetFileState::Valid(cfg) if cfg.enforcement == Enforcement::Gateway => {
             claude_task
-                && client_lane(session_id, provider)
+                // `None` is the Claude lane (the raw session id), whichever
+                // spelling the caller used for the provider.
+                && client_lane(session_id, None)
                     .ok()
                     .and_then(|lane| session_is_routed(ledger, rt, cfg, &lane).ok())
                     .unwrap_or(false)
