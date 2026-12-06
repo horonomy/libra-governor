@@ -993,3 +993,125 @@ fn a_flip_back_forgives_spend_the_gateway_did_not_meter() {
         "the two pre-flip records (600) are forgiven; only the hooks turn is booked"
     );
 }
+
+// ---- sync record guarantee (ADR-0028 D10, G0) ----
+
+mod sync_guarantee {
+    use super::*;
+    use libra_governor_daemon::shared_budget::{
+        budget_lane, is_claude_provider, running_sync_guarantee,
+    };
+    use libra_governor_domain::sync_record::SyncGuarantee as G;
+
+    fn label(fx: &Fx, session: &str, provider: Option<&str>) -> G {
+        running_sync_guarantee(&fx.ledger, &fx.config.shared_budget, session, provider)
+    }
+
+    #[test]
+    fn hooks_mode_is_cooperative_for_both_claude_spellings_and_unknown_for_codex() {
+        let fx = Fx::new("hooks");
+        for provider in [None, Some("claude-code"), Some("claude_code")] {
+            assert_eq!(label(&fx, "s1", provider), G::AdmissionBoundedCooperative);
+        }
+        // No evidence a Codex lane was cooperatively admitted for the task.
+        assert_eq!(label(&fx, "s1", Some("codex")), G::Unknown);
+    }
+
+    #[test]
+    fn both_claude_spellings_are_the_claude_lane() {
+        assert!(is_claude_provider(Some("claude-code")));
+        assert!(is_claude_provider(Some("claude_code")));
+        assert!(is_claude_provider(None));
+        assert!(!is_claude_provider(Some("codex")));
+        assert_eq!(budget_lane("s1", Some("claude_code")).unwrap(), "s1");
+        assert_eq!(budget_lane("s1", Some("claude-code")).unwrap(), "s1");
+    }
+
+    #[test]
+    fn a_routed_gateway_session_gets_the_gateway_slug_for_both_spellings() {
+        let mut fx = Fx::gateway();
+        fx.gateway_hold("routed", "r1");
+        for provider in [Some("claude-code"), Some("claude_code")] {
+            assert_eq!(
+                label(&fx, "routed", provider),
+                G::GatewayReservedModelledWorstCase
+            );
+        }
+    }
+
+    #[test]
+    fn a_gateway_session_that_bypassed_the_gateway_is_unknown_never_the_gateway_slug() {
+        let mut fx = Fx::gateway();
+        fx.gateway_hold("routed", "r1");
+        let (bypass, _) = transcripts(fx.dir.path(), "bypass");
+        fx.finalize("bypass", Some(&bypass));
+        assert_eq!(fx.status().unrouted_sessions, 1);
+        assert_eq!(label(&fx, "bypass", Some("claude-code")), G::Unknown);
+        assert_eq!(label(&fx, "bypass", Some("claude_code")), G::Unknown);
+        // The routed session is unaffected.
+        assert_eq!(
+            label(&fx, "routed", Some("claude-code")),
+            G::GatewayReservedModelledWorstCase
+        );
+    }
+
+    #[test]
+    fn a_gateway_that_is_not_held_is_unknown_even_for_a_routed_session() {
+        let mut fx = Fx::gateway();
+        fx.gateway_hold("routed", "r1");
+        for run in [GatewayRun::Stopped, GatewayRun::PassThrough] {
+            fx.config.shared_budget.set_gateway_run(run);
+            assert_eq!(label(&fx, "routed", Some("claude-code")), G::Unknown);
+        }
+    }
+
+    #[test]
+    fn a_codex_task_is_unknown_in_gateway_mode() {
+        let mut fx = Fx::gateway();
+        fx.gateway_hold("routed", "r1");
+        assert_eq!(label(&fx, "routed", Some("codex")), G::Unknown);
+    }
+
+    #[test]
+    fn a_hooks_to_gateway_flip_never_becomes_the_gateway_slug() {
+        let mut fx = Fx::new("hooks");
+        fx.set_mode("gateway");
+        fx.config
+            .shared_budget
+            .set_gateway_run(GatewayRun::GovernorHeld);
+        fx.gateway_hold("s1", "r1");
+        assert_eq!(label(&fx, "s1", Some("claude-code")), G::Unknown);
+    }
+
+    #[test]
+    fn a_gateway_to_hooks_flip_is_unknown() {
+        let mut fx = Fx::gateway();
+        fx.gateway_hold("s1", "r1");
+        assert_eq!(
+            label(&fx, "s1", Some("claude-code")),
+            G::GatewayReservedModelledWorstCase
+        );
+        fx.set_mode("hooks");
+        assert_eq!(label(&fx, "s1", Some("claude-code")), G::Unknown);
+    }
+
+    #[test]
+    fn no_budget_file_is_none_and_an_invalid_one_is_unknown() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger =
+            libra_governor_ledger::LedgerStore::open(dir.path().join("l.sqlite3")).unwrap();
+        let absent = SharedBudgetRuntime::absent();
+        assert_eq!(
+            running_sync_guarantee(&ledger, &absent, "s1", Some("claude-code")),
+            G::None
+        );
+
+        let bad = tempfile::tempdir().unwrap();
+        std::fs::write(bad.path().join(SHARED_BUDGET_FILE_NAME), "{not json").unwrap();
+        let invalid = SharedBudgetRuntime::load(bad.path());
+        assert_eq!(
+            running_sync_guarantee(&ledger, &invalid, "s1", Some("claude-code")),
+            G::Unknown
+        );
+    }
+}
