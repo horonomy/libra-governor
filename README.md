@@ -501,9 +501,10 @@ prompt) is a warning, not a failure.
 ## Evidence export (opt-in, manual): `libra-governor evidence-report`
 
 This is **not telemetry**. Nothing here runs automatically, nothing runs
-in the background, and nothing is ever transmitted anywhere by this tool
-— it is a manual self-report export you run deliberately, and it makes
-zero network calls.
+in the background, and this command itself makes zero network calls
+— it is a manual self-report export you run deliberately and send (or
+not) yourself. (The separate, opt-in metadata sync is described under
+"Security & privacy" below.)
 
 It exists for HORO-1154: when a real Claude Code/Codex power user is
 participating in an evaluation and has agreed to share their local usage
@@ -593,22 +594,29 @@ Truthful, matching the actual implementation — not aspirational copy:
   provider-spend limits — it does not inspect, log, or exfiltrate
   request/response bodies at any level; there is deliberately no debug
   body-dump switch anywhere in the code.
-- **What is never uploaded automatically:** everything. There is no
-  telemetry code path anywhere in this repository, and nothing is uploaded
-  unless you explicitly turn it on. The one upload path is the **opt-in
-  metadata sync** (off by default; `libra-governor sync enroll`, then
-  `sync approve --expect <digest>` after reading `sync preview --json`): it
-  sends only the closed, versioned task-metadata record described in
-  `schemas/sync/0.1` (never prompts, source, tool output, secrets, file paths,
-  repository, branch, hostname or OS user), only for tasks closed after you
-  approve, to the endpoint you enrolled, and only while the daemon runs. If
-  you never enrol, nothing is queued or sent — `libra-governor doctor`'s
-  telemetry finding reflects the absence of any telemetry code path as a real,
-  observed fact, not an aspiration. The one exception is `libra-governor evidence-report`
-  (see "Evidence export" above): a manual, opt-in-gated command you run
-  yourself, that writes a local file and makes no network call of its
-  own — it is a self-report export tool, not telemetry, and it never
-  decides on your behalf to send anything anywhere.
+- **What is uploaded, and when:** nothing by default. There is no hidden or
+  default-on telemetry in this repository: no usage reporting, no update check
+  and no background upload. The one upload path is the **opt-in metadata
+  sync**, which is explicit and operator-approved: it is off until you run
+  `libra-governor sync enroll`, read `sync preview --json`, and then run
+  `sync approve --expect <digest>` with the digest that preview printed. After
+  that, and only while the daemon runs, it sends the closed, versioned
+  task-metadata record described in `schemas/sync/0.1` (never prompts, source,
+  tool output, secrets, file paths, repository, branch, hostname or OS user),
+  only for tasks closed after you approve, to the endpoint you enrolled. If you
+  never enrol, nothing is queued or sent; `libra-governor doctor`'s telemetry
+  finding reports the absence of any default-on telemetry path, not the
+  absence of the opt-in sync. The one other export is `libra-governor
+  evidence-report` (see "Evidence export" above): a manual command that writes
+  a local file and makes no network call of its own.
+- **Pause, resume, disable, revocation and remote data are different things:**
+  `sync pause` stops delivery and keeps the enrolment, approval and queued
+  records; `sync resume` restarts delivery; `sync disable --yes` clears the
+  local sync state (enrolment, approval, queue, dead letters and the stored
+  credential). None of them revokes the credential on the control plane or
+  deletes data that was already synchronized: those are control-plane actions
+  (revoke the installation, delete the data there). A synchronized record
+  cannot be recalled by the local tool.
 - **Egress inventory:** [`docs/egress-inventory.md`](docs/egress-inventory.md)
   lists every outbound pathway in this repository. In short: only
   `crates/gateway` (opt-in, allowlisted upstream, default

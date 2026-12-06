@@ -39,7 +39,15 @@ field-set digest of this build and the exact records that would be sent;
 only (never prompts, source, tool output, secrets, paths, repository, branch,
 hostname or OS user). Delivery happens only while the daemon runs.
 The credential is read from standard input only and stored in
-<state dir>/sync/credential (mode 0600); it is never printed.";
+<state dir>/sync/credential (mode 0600); it is never printed.
+
+What each command does, and what none of them does:
+  pause    stops delivery; keeps the enrolment, the approval and queued records.
+  resume   restarts delivery after an operator pause.
+  disable  clears the local sync state: enrolment, approval, queue, dead
+           letters and the stored credential. It does not revoke the
+           credential on the control plane and does not delete data that was
+           already synchronized; both are control-plane actions.";
 
 /// Exit status 1: the command ran and could not do what was asked.
 const FAILED: i32 = 1;
@@ -578,7 +586,9 @@ fn disable(args: &[String]) -> Outcome<()> {
     let (mut ledger, _) = open_existing_writable()?;
     ledger.sync_disable().map_err(ledger_fail)?;
     println!(
-        "sync disabled: the queue and dead letters are cleared and the credential is removed."
+        "sync disabled: the local queue, dead letters, approval and stored credential are cleared.\n\
+         This did not revoke the credential on the control plane and did not delete data that \
+         was already synchronized; revoke the installation and delete the data there if needed."
     );
     Ok(())
 }

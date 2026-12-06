@@ -2047,7 +2047,7 @@ fn daemon_findings(daemon: &Option<Result<DoctorResult, String>>) -> Vec<Finding
                 } else {
                     Severity::Ok
                 },
-                message: "telemetry: off (no telemetry code path exists; the opt-in metadata sync is separate and sends nothing unless you enrol and approve it)"
+                message: "telemetry: off (no hidden or default-on telemetry exists; the opt-in metadata sync is a separate, operator-approved upload path and sends nothing unless you enrol and approve it)"
                     .to_string(),
             });
         }
