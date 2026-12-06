@@ -4734,6 +4734,24 @@ mod sync_guarantee_tests {
     }
 
     #[test]
+    fn no_budget_file_is_none_and_an_invalid_one_is_unknown() {
+        for gateway in GATEWAY_STATES {
+            assert_eq!(
+                sync_guarantee_for_state(&SharedBudgetFileState::Absent, gateway, true),
+                G::None
+            );
+            assert_eq!(
+                sync_guarantee_for_state(
+                    &SharedBudgetFileState::Invalid("bad".into()),
+                    gateway,
+                    true
+                ),
+                G::Unknown
+            );
+        }
+    }
+
+    #[test]
     fn a_task_the_gateway_never_sees_keeps_the_cooperative_label() {
         for gateway in GATEWAY_STATES {
             assert_eq!(
