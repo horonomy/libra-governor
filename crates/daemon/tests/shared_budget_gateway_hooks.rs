@@ -998,9 +998,7 @@ fn a_flip_back_forgives_spend_the_gateway_did_not_meter() {
 
 mod sync_guarantee {
     use super::*;
-    use libra_governor_daemon::shared_budget::{
-        budget_lane, is_claude_provider, running_sync_guarantee,
-    };
+    use libra_governor_daemon::shared_budget::running_sync_guarantee;
     use libra_governor_domain::sync_record::SyncGuarantee as G;
 
     fn label(fx: &Fx, session: &str, provider: Option<&str>) -> G {
