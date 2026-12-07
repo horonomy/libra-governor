@@ -53,7 +53,19 @@ pub fn contract_fields(
     put("consecutive_failures", json!(st.consecutive_failures));
     put("last_ack_at", json!(st.last_ack_at));
     put("next_retry_at", json!(st.next_retry_at));
+    // Defaults; `with_trust` fills the real values from the state directory.
+    put("ca_pinned", json!(false));
+    put("ca_fingerprints", json!([]));
     m
+}
+
+/// Add the operator trust-anchor fields (ADR-0028 D11): whether an extra CA
+/// bundle is stored and usable, and the SHA-256 fingerprint (hex) of each
+/// certificate in it. Never the PEM.
+pub fn with_trust(doc: &mut Map<String, Value>, ledger_path: &std::path::Path) {
+    let fingerprints = libra_governor_daemon::sync_tick::ca_fingerprints(ledger_path);
+    doc.insert("ca_pinned".into(), json!(!fingerprints.is_empty()));
+    doc.insert("ca_fingerprints".into(), json!(fingerprints));
 }
 
 /// Read the document from an open ledger.
@@ -82,6 +94,8 @@ pub fn not_enrolled() -> Map<String, Value> {
         ("consecutive_failures", json!(0)),
         ("last_ack_at", Value::Null),
         ("next_retry_at", Value::Null),
+        ("ca_pinned", json!(false)),
+        ("ca_fingerprints", json!([])),
     ] {
         m.insert(k.to_string(), v);
     }

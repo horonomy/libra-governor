@@ -477,6 +477,10 @@ impl DashboardReadModel for LedgerReadModel {
                 crate::sync_view::not_enrolled(),
             ),
         };
+        let mut doc = doc;
+        if let Some(path) = &self.ledger_path {
+            crate::sync_view::with_trust(&mut doc, path);
+        }
         Ok(with(state, Value::Object(doc)))
     }
 }
