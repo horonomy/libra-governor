@@ -441,7 +441,8 @@ pub fn read_ca_source(path: &Path) -> Result<(Vec<u8>, Vec<String>), CaSourcePro
         .map_err(|_| CaSourceProblem::Unreadable)?;
     let certs = sc::parse_ca_pem(&bytes).map_err(CaSourceProblem::Invalid)?;
     let fingerprints = certs.iter().map(|d| sc::fingerprint_hex(d)).collect();
-    Ok((bytes, fingerprints))
+    // Store the re-armored certificates, never the operator's raw bytes.
+    Ok((sc::canonical_pem(&certs), fingerprints))
 }
 
 /// Store validated CA bytes (see [`read_ca_source`]) as `<state dir>/sync/ca.pem`
@@ -449,8 +450,8 @@ pub fn read_ca_source(path: &Path) -> Result<(Vec<u8>, Vec<String>), CaSourcePro
 /// exclusive `O_NOFOLLOW` temporary file, atomic rename. The bytes are
 /// validated again here, so a caller cannot store anything but certificates.
 pub fn write_ca(ledger_path: &Path, pem: &[u8]) -> Result<(), CredentialWriteError> {
-    sc::parse_ca_pem(pem).map_err(|_| CredentialWriteError::Invalid)?;
-    write_private_file(&ca_path_for(ledger_path), pem)
+    let certs = sc::parse_ca_pem(pem).map_err(|_| CredentialWriteError::Invalid)?;
+    write_private_file(&ca_path_for(ledger_path), &sc::canonical_pem(&certs))
 }
 
 /// Delete the stored CA bundle (idempotent: absent is success).

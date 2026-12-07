@@ -41,5 +41,6 @@ pub use outcome::{
 };
 pub use policy::{DenyReason, DestinationPolicy};
 pub use trust::{
-    fingerprint_hex, parse_ca_pem, root_store, CaError, MAX_CA_CERTS, MAX_CA_PEM_BYTES,
+    canonical_pem, fingerprint_hex, parse_ca_pem, root_store, CaError, MAX_CA_CERTS,
+    MAX_CA_PEM_BYTES,
 };

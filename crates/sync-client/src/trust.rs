@@ -88,6 +88,37 @@ pub fn parse_ca_pem(pem: &[u8]) -> Result<Vec<Vec<u8>>, CaError> {
     Ok(certs)
 }
 
+/// Canonical PEM of DER certificates: `CERTIFICATE` blocks only, 64-column
+/// base64, LF line ends. This, not the operator's raw bytes, is what gets
+/// stored, so nothing outside the validated certificates can reach the state
+/// directory.
+pub fn canonical_pem(certs: &[Vec<u8>]) -> Vec<u8> {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = Vec::new();
+    for der in certs {
+        let mut b64 = Vec::with_capacity(der.len().div_ceil(3) * 4);
+        for chunk in der.chunks(3) {
+            let n = (u32::from(chunk[0]) << 16)
+                | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+                | u32::from(*chunk.get(2).unwrap_or(&0));
+            for i in 0..4 {
+                if i <= chunk.len() {
+                    b64.push(ALPHABET[((n >> (18 - 6 * i)) & 63) as usize]);
+                } else {
+                    b64.push(b'=');
+                }
+            }
+        }
+        out.extend_from_slice(b"-----BEGIN CERTIFICATE-----\n");
+        for line in b64.chunks(64) {
+            out.extend_from_slice(line);
+            out.push(b'\n');
+        }
+        out.extend_from_slice(b"-----END CERTIFICATE-----\n");
+    }
+    out
+}
+
 fn trim_ascii(mut s: &[u8]) -> &[u8] {
     while let Some((first, rest)) = s.split_first() {
         if first.is_ascii_whitespace() {
@@ -154,6 +185,23 @@ mod tests {
 
     fn cat(parts: &[&[u8]]) -> Vec<u8> {
         parts.concat()
+    }
+
+    #[test]
+    fn canonical_pem_drops_everything_but_the_certificates() {
+        let mut noisy = b"junk before\nQUJDREVGRw==\n".to_vec();
+        noisy.extend_from_slice(CA_A);
+        noisy.extend_from_slice(b"\ntrailing junk with no marker\n");
+        let certs = parse_ca_pem(&noisy).unwrap();
+        let out = canonical_pem(&certs);
+        let text = std::str::from_utf8(&out).unwrap();
+        assert!(!text.contains("junk") && !text.contains("QUJDREVGRw"));
+        assert!(text.starts_with("-----BEGIN CERTIFICATE-----\n"));
+        assert!(text
+            .lines()
+            .all(|l| l.len() <= 64 || l.starts_with("-----")));
+        // Round trip: same DER, hence same fingerprint.
+        assert_eq!(parse_ca_pem(&out).unwrap(), certs);
     }
 
     #[test]
