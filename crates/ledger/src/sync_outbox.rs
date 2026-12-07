@@ -923,7 +923,7 @@ fn dead_letter_lease(
 
 /// Called inside the receipt-insert transaction. Never returns an error: a
 /// failure rolls back only the enqueue and is counted as a lost record.
-pub(crate) fn after_receipt_recorded(conn: &Connection, task_id: &str) {
+pub(crate) fn after_receipt_recorded(conn: &Connection, task_id: &str, guarantee: SyncGuarantee) {
     let state = match read_state(conn) {
         Ok(s) => s,
         Err(_) => return,
@@ -940,7 +940,7 @@ pub(crate) fn after_receipt_recorded(conn: &Connection, task_id: &str) {
     if conn.execute_batch("SAVEPOINT sync_enqueue").is_err() {
         return;
     }
-    match enqueue_active(conn, task_id, &now) {
+    match enqueue_active(conn, task_id, &now, guarantee) {
         Ok(()) => {
             let _ = conn.execute_batch("RELEASE sync_enqueue");
         }
@@ -964,7 +964,12 @@ type ActiveStateColumns = (
 );
 
 /// `Ok(())` also covers "nothing to queue" (identical facts, or a digest pause).
-fn enqueue_active(conn: &Connection, task_id: &str, now: &str) -> Result<(), LedgerError> {
+fn enqueue_active(
+    conn: &Connection,
+    task_id: &str,
+    now: &str,
+    guarantee: SyncGuarantee,
+) -> Result<(), LedgerError> {
     let current_digest = sync_record::field_set_digest();
     let (approved, salt, installation, pool, policy, alias, pricing): ActiveStateColumns = conn
         .query_row(
@@ -1045,8 +1050,9 @@ fn enqueue_active(conn: &Connection, task_id: &str, now: &str) -> Result<(), Led
         admission_p50: view.admission_p50,
         admission_p90: view.admission_p90,
         duration_p90_ms: view.duration_p90_ms,
-        // The ledger records no per-task guarantee; never guess a stronger one.
-        guarantee: SyncGuarantee::Unknown,
+        // Passed in by the caller from the enforcement mode that was running at
+        // receipt; the ledger neither derives nor upgrades it.
+        guarantee,
         coverage: coverage(closed.coverage),
         pricing_version: pricing,
         policy_fingerprint: policy,
@@ -1179,6 +1185,36 @@ mod tests {
         s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
         assert_eq!(s.sync_outbox_pending().unwrap(), 0);
         assert_eq!(s.sync_state().unwrap().gap_count, 0);
+    }
+
+    #[test]
+    fn the_queued_record_carries_the_guarantee_the_writer_passed_in() {
+        use libra_governor_domain::sync_record::SyncGuarantee as G;
+        for (given, wire) in [
+            (
+                G::AdmissionBoundedCooperative,
+                "admission_bounded_cooperative",
+            ),
+            (
+                G::GatewayReservedModelledWorstCase,
+                "gateway_reserved_modelled_worst_case",
+            ),
+            (G::Unknown, "unknown"),
+        ] {
+            let mut s = active_store();
+            let (id, plan, c) = seed_task(&mut s);
+            s.insert_receipt_with_sync_guarantee(&receipt(&id, &plan, &c, 10), given)
+                .unwrap();
+            assert_eq!(queued(&s)[0]["guarantee"], wire);
+        }
+    }
+
+    #[test]
+    fn a_receipt_written_without_a_guarantee_is_unknown_never_a_stronger_label() {
+        let mut s = active_store();
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        assert_eq!(queued(&s)[0]["guarantee"], "unknown");
     }
 
     #[test]

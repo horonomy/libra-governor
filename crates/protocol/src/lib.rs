@@ -36,13 +36,13 @@ pub use metered_pool::{
     MeteredPoolStatus, MeteredRefusal, METERED_POOL_ENFORCEMENT_SCOPE,
 };
 pub use shared_budget::{
-    EnterpriseBalanceView, EnterpriseOrphanView, EnterpriseReconcileReport, EnterpriseStatus,
-    SharedBudgetCheckState, SharedBudgetConfigDrift, SharedBudgetConfigState,
-    SharedBudgetConfigView, SharedBudgetDenyReason, SharedBudgetExecutorRow, SharedBudgetOutcome,
-    SharedBudgetPeriod, SharedBudgetRefusal, SharedBudgetRequest, SharedBudgetStatus,
-    SoftLimitScope, SoftLimitWarning, SHARED_BUDGET_BASIS, SHARED_BUDGET_ENFORCEMENT_GATEWAY,
-    SHARED_BUDGET_ENFORCEMENT_HOOKS, SHARED_BUDGET_GUARANTEE, SHARED_BUDGET_GUARANTEE_ENTERPRISE,
-    SHARED_BUDGET_GUARANTEE_GATEWAY, SHARED_BUDGET_SCOPE,
+    sync_guarantee_for_label, EnterpriseBalanceView, EnterpriseOrphanView,
+    EnterpriseReconcileReport, EnterpriseStatus, SharedBudgetCheckState, SharedBudgetConfigDrift,
+    SharedBudgetConfigState, SharedBudgetConfigView, SharedBudgetDenyReason,
+    SharedBudgetExecutorRow, SharedBudgetOutcome, SharedBudgetPeriod, SharedBudgetRefusal,
+    SharedBudgetRequest, SharedBudgetStatus, SoftLimitScope, SoftLimitWarning, SHARED_BUDGET_BASIS,
+    SHARED_BUDGET_ENFORCEMENT_GATEWAY, SHARED_BUDGET_ENFORCEMENT_HOOKS, SHARED_BUDGET_GUARANTEE,
+    SHARED_BUDGET_GUARANTEE_ENTERPRISE, SHARED_BUDGET_GUARANTEE_GATEWAY, SHARED_BUDGET_SCOPE,
 };
 mod messages;
 pub mod wire;
