@@ -938,11 +938,14 @@ dependencies = [
  "hyper-rustls",
  "hyper-util",
  "libra-governor-domain",
+ "rustls",
  "serde_json",
+ "sha2",
  "thiserror",
  "tokio",
  "tower-service",
  "uuid",
+ "webpki-roots",
 ]
 
 [[package]]

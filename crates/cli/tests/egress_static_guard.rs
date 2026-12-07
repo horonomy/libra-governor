@@ -250,6 +250,9 @@ const DEP_ALLOWLIST: &[DepAllow] = &[
     ("sync-client", "hyper", "normal"),
     ("sync-client", "hyper-util", "normal"),
     ("sync-client", "hyper-rustls", "normal"),
+    // rustls is named directly only to build the one TLS configuration:
+    // webpki roots plus the operator's extra trust anchors (ADR-0028 D11).
+    ("sync-client", "rustls", "normal"),
     ("sync-client", "tokio", "normal"),
     ("sync-client", "tokio", "dev"),
     // daemon dev-dependencies only: tests/extension_integration.rs hosts a

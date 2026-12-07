@@ -24,6 +24,7 @@ mod client;
 mod envelope;
 mod outcome;
 mod policy;
+mod trust;
 
 pub use backoff::{backoff_delay, jitter_unit, BACKOFF_BASE, BACKOFF_CAP};
 pub use client::{
@@ -39,3 +40,6 @@ pub use outcome::{
     SentBatch,
 };
 pub use policy::{DenyReason, DestinationPolicy};
+pub use trust::{
+    fingerprint_hex, parse_ca_pem, root_store, CaError, MAX_CA_CERTS, MAX_CA_PEM_BYTES,
+};
