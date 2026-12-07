@@ -635,9 +635,9 @@ fn disable(args: &[String]) -> Outcome<()> {
         || libra_governor_daemon::sync_tick::remove_ca(&path).is_err()
     {
         return Err(failed(
-            "the stored credential or CA bundle could not be removed, so sync state was left \
-             unchanged; delete <state dir>/sync/credential and <state dir>/sync/ca.pem by hand \
-             and run disable again",
+            "the stored credential or CA bundle could not be removed (the credential may already \
+             be gone) and sync state was left in place; delete <state dir>/sync/credential and \
+             <state dir>/sync/ca.pem by hand and run disable again",
         ));
     }
     if !path.exists() {
