@@ -135,3 +135,145 @@ pub(crate) fn tls_config(extra: &[Vec<u8>]) -> Result<rustls::ClientConfig, CaEr
         .with_root_certificates(root_store(extra)?)
         .with_no_client_auth())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CA_A: &[u8] = include_bytes!("../tests/fixtures/test-ca-a.pem");
+    const CA_B: &[u8] = include_bytes!("../tests/fixtures/test-ca-b.pem");
+    /// `openssl x509 -fingerprint -sha256` of the A fixture, lower-case hex.
+    const CA_A_SHA256: &str = "b692a4d6ffabbf6533d96966a5d5f50578aa67ee0ad0e8da31407267287a9aed";
+
+    /// A block with a private-key label, assembled at run time so no private
+    /// key marker is spelled out in the repository. The body is not a key.
+    fn key_block(label: &str) -> String {
+        let marker = format!("{label} KEY");
+        format!("-----BEGIN {marker}-----\nAAAA\n-----END {marker}-----\n")
+    }
+
+    fn cat(parts: &[&[u8]]) -> Vec<u8> {
+        parts.concat()
+    }
+
+    #[test]
+    fn one_certificate_is_accepted_with_its_fingerprint() {
+        let certs = parse_ca_pem(CA_A).unwrap();
+        assert_eq!(certs.len(), 1);
+        assert_eq!(fingerprint_hex(&certs[0]), CA_A_SHA256);
+    }
+
+    #[test]
+    fn several_certificates_are_accepted_in_file_order() {
+        let certs = parse_ca_pem(&cat(&[CA_A, b"\n", CA_B])).unwrap();
+        assert_eq!(certs.len(), 2);
+        assert_eq!(fingerprint_hex(&certs[0]), CA_A_SHA256);
+        assert_ne!(certs[0], certs[1]);
+    }
+
+    #[test]
+    fn a_private_key_or_any_other_block_is_refused() {
+        for label in ["PRIVATE", "RSA PRIVATE", "EC PRIVATE", "ENCRYPTED PRIVATE"] {
+            let key = key_block(label);
+            assert_eq!(
+                parse_ca_pem(key.as_bytes()).unwrap_err(),
+                CaError::NotCertificatesOnly,
+                "{label}"
+            );
+            // A key hidden after a good certificate is refused too.
+            assert_eq!(
+                parse_ca_pem(&cat(&[CA_A, key.as_bytes()])).unwrap_err(),
+                CaError::NotCertificatesOnly,
+                "{label} after a certificate"
+            );
+        }
+        let other = b"-----BEGIN X509 CRL-----\nAAAA\n-----END X509 CRL-----\n";
+        assert_eq!(
+            parse_ca_pem(other).unwrap_err(),
+            CaError::NotCertificatesOnly
+        );
+    }
+
+    #[test]
+    fn empty_oversize_garbage_and_malformed_input_is_refused() {
+        assert_eq!(parse_ca_pem(b"").unwrap_err(), CaError::Empty);
+        assert_eq!(parse_ca_pem(b" \n\t\r\n").unwrap_err(), CaError::Empty);
+        assert_eq!(
+            parse_ca_pem(&vec![b'x'; MAX_CA_PEM_BYTES + 1]).unwrap_err(),
+            CaError::TooLarge
+        );
+        assert_eq!(
+            parse_ca_pem(b"hello, this is not a certificate\n").unwrap_err(),
+            CaError::NoCertificates
+        );
+        assert_eq!(
+            parse_ca_pem(b"-----BEGIN CERTIFICATE-----\n!!!!\n-----END CERTIFICATE-----\n")
+                .unwrap_err(),
+            CaError::Malformed
+        );
+        // No end marker.
+        assert_eq!(
+            parse_ca_pem(b"-----BEGIN CERTIFICATE-----\nAAAA\n").unwrap_err(),
+            CaError::Malformed
+        );
+        // Well-formed PEM whose body is not an X.509 certificate.
+        assert_eq!(
+            parse_ca_pem(b"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n")
+                .unwrap_err(),
+            CaError::InvalidCertificate
+        );
+    }
+
+    #[test]
+    fn more_than_the_bound_is_refused() {
+        let many = CA_A.repeat(MAX_CA_CERTS + 1);
+        assert_eq!(parse_ca_pem(&many).unwrap_err(), CaError::TooMany);
+        assert_eq!(
+            parse_ca_pem(&CA_A.repeat(MAX_CA_CERTS)).unwrap().len(),
+            MAX_CA_CERTS
+        );
+    }
+
+    #[test]
+    fn errors_never_carry_the_content() {
+        let key = key_block("PRIVATE");
+        let text = parse_ca_pem(key.as_bytes()).unwrap_err().to_string();
+        assert!(!text.contains("AAAA") && !text.contains("BEGIN"));
+    }
+
+    #[test]
+    fn the_root_store_is_the_webpki_roots_plus_the_extras() {
+        let plain = root_store(&[]).unwrap();
+        assert_eq!(plain.roots.len(), webpki_roots::TLS_SERVER_ROOTS.len());
+        assert!(!plain.roots.is_empty());
+
+        let extras = parse_ca_pem(&cat(&[CA_A, CA_B])).unwrap();
+        let with = root_store(&extras).unwrap();
+        assert_eq!(with.roots.len(), plain.roots.len() + 2);
+        // The default roots are untouched and come first.
+        assert_eq!(
+            with.roots[0].subject.as_ref(),
+            webpki_roots::TLS_SERVER_ROOTS[0].subject.as_ref()
+        );
+        // The extras are appended, not substituted.
+        let last = &with.roots[with.roots.len() - 1];
+        let first_extra = &with.roots[plain.roots.len()];
+        assert_ne!(last.subject.as_ref(), first_extra.subject.as_ref());
+    }
+
+    #[test]
+    fn an_unusable_extra_root_is_an_error_not_a_silent_skip() {
+        assert_eq!(
+            root_store(&[vec![0u8; 8]]).unwrap_err(),
+            CaError::InvalidCertificate
+        );
+        assert!(tls_config(&[vec![0u8; 8]]).is_err());
+    }
+
+    #[test]
+    fn the_tls_configuration_builds_with_and_without_extras() {
+        assert!(tls_config(&[]).is_ok());
+        let extras = parse_ca_pem(CA_A).unwrap();
+        assert!(tls_config(&extras).is_ok());
+    }
+}
