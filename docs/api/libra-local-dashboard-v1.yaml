@@ -536,3 +536,10 @@ components:
             consecutive_failures: { type: integer, minimum: 0 }
             last_ack_at: { type: [string, "null"], format: date-time }
             next_retry_at: { type: [string, "null"], format: date-time }
+            ca_pinned:
+              type: boolean
+              description: Whether an operator-supplied CA bundle (`sync enroll --ca-file`, ADR-0028 D11) is stored and usable. It adds trust anchors for the one enrolled endpoint on top of the built-in roots; false when none.
+            ca_fingerprints:
+              type: array
+              items: { type: string, pattern: "^[0-9a-f]{64}$" }
+              description: SHA-256 fingerprint (hex) of each certificate in the stored CA bundle; empty when none. Never the PEM.
