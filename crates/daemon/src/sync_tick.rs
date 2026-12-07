@@ -1251,4 +1251,164 @@ mod tests {
         assert!(validate_credential(&"x".repeat(512)).is_ok());
         assert!(validate_credential(&"x".repeat(513)).is_err());
     }
+
+    // ---- operator CA bundle (ADR-0028 D11) ----
+
+    const CA_A: &[u8] = include_bytes!("../../sync-client/tests/fixtures/test-ca-a.pem");
+    const CA_B: &[u8] = include_bytes!("../../sync-client/tests/fixtures/test-ca-b.pem");
+
+    /// A private-key labelled block assembled at run time (not a real key).
+    fn key_pem() -> String {
+        let marker = format!("{} KEY", "PRIVATE");
+        format!("-----BEGIN {marker}-----\nAAAA\n-----END {marker}-----\n")
+    }
+
+    fn put(path: &Path, bytes: &[u8], mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(path, bytes).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[test]
+    fn the_ca_source_must_be_a_regular_certificate_only_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let good = dir.path().join("ca.pem");
+        put(&good, CA_A, 0o644); // public material: its mode is not checked
+        let (bytes, fingerprints) = read_ca_source(&good).unwrap();
+        assert_eq!(bytes, CA_A);
+        assert_eq!(fingerprints.len(), 1);
+        assert_eq!(fingerprints[0].len(), 64);
+
+        let key = dir.path().join("key.pem");
+        put(&key, key_pem().as_bytes(), 0o600);
+        assert_eq!(
+            read_ca_source(&key).unwrap_err(),
+            CaSourceProblem::Invalid(sc::CaError::NotCertificatesOnly)
+        );
+        let empty = dir.path().join("empty.pem");
+        put(&empty, b"", 0o600);
+        assert_eq!(
+            read_ca_source(&empty).unwrap_err(),
+            CaSourceProblem::Invalid(sc::CaError::Empty)
+        );
+        let big = dir.path().join("big.pem");
+        put(&big, &vec![b'x'; sc::MAX_CA_PEM_BYTES + 1], 0o600);
+        assert_eq!(
+            read_ca_source(&big).unwrap_err(),
+            CaSourceProblem::Invalid(sc::CaError::TooLarge)
+        );
+        let link = dir.path().join("link.pem");
+        std::os::unix::fs::symlink(&good, &link).unwrap();
+        assert_eq!(
+            read_ca_source(&link).unwrap_err(),
+            CaSourceProblem::Unreadable
+        );
+        assert_eq!(
+            read_ca_source(&dir.path().join("missing.pem")).unwrap_err(),
+            CaSourceProblem::Unreadable
+        );
+        assert_eq!(
+            read_ca_source(dir.path()).unwrap_err(),
+            CaSourceProblem::NotRegular
+        );
+    }
+
+    #[test]
+    fn write_ca_stores_a_private_file_the_reader_accepts() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = dir.path().join("ledger.sqlite3");
+        assert!(read_ca(&ca_path_for(&ledger)).unwrap().is_empty());
+        assert!(ca_fingerprints(&ledger).is_empty());
+
+        write_ca(&ledger, &[CA_A, CA_B].concat()).unwrap();
+        let path = ca_path_for(&ledger);
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            std::fs::metadata(path.parent().unwrap())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
+        assert_eq!(read_ca(&path).unwrap().len(), 2);
+        assert_eq!(ca_fingerprints(&ledger).len(), 2);
+        // Replacing keeps one file.
+        write_ca(&ledger, CA_A).unwrap();
+        assert_eq!(ca_fingerprints(&ledger).len(), 1);
+        remove_ca(&ledger).unwrap();
+        remove_ca(&ledger).unwrap();
+        assert!(ca_fingerprints(&ledger).is_empty());
+    }
+
+    #[test]
+    fn write_ca_refuses_a_key_and_creates_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = dir.path().join("ledger.sqlite3");
+        assert_eq!(
+            write_ca(&ledger, key_pem().as_bytes()).unwrap_err(),
+            CredentialWriteError::Invalid
+        );
+        assert_eq!(
+            write_ca(&ledger, &[CA_A, key_pem().as_bytes()].concat()).unwrap_err(),
+            CredentialWriteError::Invalid
+        );
+        assert!(!dir.path().join("sync").exists());
+    }
+
+    #[test]
+    fn read_ca_rejects_a_loose_foreign_symlinked_or_garbage_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ca.pem");
+        put(&path, CA_A, 0o644);
+        assert_eq!(read_ca(&path).unwrap_err(), CredentialProblem::InsecureMode);
+        put(&path, b"garbage", 0o600);
+        assert_eq!(read_ca(&path).unwrap_err(), CredentialProblem::Unusable);
+        put(&path, key_pem().as_bytes(), 0o600);
+        assert_eq!(read_ca(&path).unwrap_err(), CredentialProblem::Unusable);
+        put(&path, &vec![b'x'; sc::MAX_CA_PEM_BYTES + 1], 0o600);
+        assert_eq!(read_ca(&path).unwrap_err(), CredentialProblem::Unusable);
+        put(&path, CA_A, 0o600);
+        assert!(read_ca(&path).is_ok());
+        let link = dir.path().join("link.pem");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        assert_eq!(read_ca(&link).unwrap_err(), CredentialProblem::Unusable);
+        // A bad file reports no usable fingerprint.
+        put(&path, b"garbage", 0o600);
+        let ledger = dir.path().join("ledger.sqlite3");
+        std::fs::create_dir_all(dir.path().join("sync")).unwrap();
+        std::fs::copy(&path, ca_path_for(&ledger)).unwrap();
+        assert!(ca_fingerprints(&ledger).is_empty());
+    }
+
+    fn tick_cfg() -> SyncTickConfig {
+        SyncTickConfig::default()
+    }
+
+    /// A pass that finds an enrolled CA insecure or unusable defers and never
+    /// builds a client (so no network is touched).
+    fn deferred_log(ca_bytes: &[u8], mode: u32) -> String {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = TickPaths {
+            ledger_path: dir.path().join("ledger.sqlite3"),
+            log_path: dir.path().join("daemon.log"),
+        };
+        let mut s = store(1);
+        write_credential(&paths.ledger_path, "tok").unwrap();
+        put(&ca_path_for(&paths.ledger_path), ca_bytes, mode);
+        pass(&paths, &tick_cfg(), &mut s, &mut TickState::default()).unwrap();
+        std::fs::read_to_string(&paths.log_path).unwrap_or_default()
+    }
+
+    #[test]
+    fn an_insecure_or_unusable_ca_defers_delivery_instead_of_falling_back() {
+        let loose = deferred_log(CA_A, 0o644);
+        assert!(loose.contains("ca_insecure_mode"), "{loose}");
+        let bad = deferred_log(b"garbage", 0o600);
+        assert!(bad.contains("ca_unusable"), "{bad}");
+    }
 }
