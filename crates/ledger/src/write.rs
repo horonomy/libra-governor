@@ -290,8 +290,24 @@ impl LedgerStore {
     }
 
     /// Inserts an [`ExecutionReceipt`], the estimate-vs-actual record for
-    /// one plan.
+    /// one plan. A sync record queued for it carries the `unknown` guarantee;
+    /// callers that know the running enforcement mode use
+    /// [`Self::insert_receipt_with_sync_guarantee`].
     pub fn insert_receipt(&mut self, receipt: &ExecutionReceipt) -> Result<(), LedgerError> {
+        self.insert_receipt_with_sync_guarantee(
+            receipt,
+            libra_governor_domain::sync_record::SyncGuarantee::Unknown,
+        )
+    }
+
+    /// [`Self::insert_receipt`] with the guarantee label of the enforcement
+    /// mode that was running when the receipt was written (ADR-0028 D5). The
+    /// ledger records it as given and never decides or upgrades it.
+    pub fn insert_receipt_with_sync_guarantee(
+        &mut self,
+        receipt: &ExecutionReceipt,
+        sync_guarantee: libra_governor_domain::sync_record::SyncGuarantee,
+    ) -> Result<(), LedgerError> {
         let usage_json = serde_json::to_string(&receipt.actual_usage).map_err(|e| {
             LedgerError::Sqlite(rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
         })?;
@@ -371,7 +387,11 @@ impl LedgerStore {
                 receipt.plan_id.0.to_string()
             ],
         )?;
-        crate::sync_outbox::after_receipt_recorded(&tx, &receipt.task_id.to_string());
+        crate::sync_outbox::after_receipt_recorded(
+            &tx,
+            &receipt.task_id.to_string(),
+            sync_guarantee,
+        );
         tx.commit()?;
         Ok(())
     }

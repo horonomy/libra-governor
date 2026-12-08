@@ -1,0 +1,49 @@
+{
+  "synthetic": true,
+  "tasks_counted": 6,
+  "superseded_revisions_ignored": 1,
+  "outcomes": {
+    "succeeded": 5,
+    "failed": 0,
+    "abandoned": 1,
+    "unattested": 0
+  },
+  "replan": {
+    "tasks_with_data": 5,
+    "tasks_unknown": 1,
+    "tasks_with_automatic_replans": 3,
+    "automatic_replans": 6,
+    "by_trigger": {
+      "possible_tool_loop": 4,
+      "tool_call_count_exceeded": 2,
+      "manual": 1
+    },
+    "final_state": {
+      "stable": 1,
+      "replanned": 3,
+      "escalated_awaiting_approval": 1,
+      "unknown": 1
+    }
+  },
+  "admission": {
+    "verdict": {
+      "admit": 6,
+      "approval_required": 0,
+      "deny": 0,
+      "not_evaluated": 0,
+      "unknown": 0
+    },
+    "approval_kinds": {
+      "resource": 0,
+      "time": 0
+    },
+    "deny_kinds": {
+      "confidence_below_threshold": 0,
+      "external_policy_rejected": 0,
+      "resource_exceeds_hard_ceiling": 0,
+      "resource_exceeds_turn_ceiling": 0,
+      "time_exceeds_hard_ceiling": 0
+    }
+  },
+  "sync_gap_count": 0
+}
