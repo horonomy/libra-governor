@@ -308,6 +308,23 @@ impl LedgerStore {
         receipt: &ExecutionReceipt,
         sync_guarantee: libra_governor_domain::sync_record::SyncGuarantee,
     ) -> Result<(), LedgerError> {
+        self.insert_receipt_with_sync_context(
+            receipt,
+            crate::SyncReceiptContext {
+                guarantee: sync_guarantee,
+                max_auto_replans: None,
+            },
+        )
+    }
+
+    /// [`Self::insert_receipt_with_sync_guarantee`] plus the replanning budget
+    /// that was running, which the sync record's `replan.final_state` needs
+    /// (ADR-0028 D10). Without it the replan block is recorded as unknown.
+    pub fn insert_receipt_with_sync_context(
+        &mut self,
+        receipt: &ExecutionReceipt,
+        sync: crate::SyncReceiptContext,
+    ) -> Result<(), LedgerError> {
         let usage_json = serde_json::to_string(&receipt.actual_usage).map_err(|e| {
             LedgerError::Sqlite(rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
         })?;
@@ -387,11 +404,7 @@ impl LedgerStore {
                 receipt.plan_id.0.to_string()
             ],
         )?;
-        crate::sync_outbox::after_receipt_recorded(
-            &tx,
-            &receipt.task_id.to_string(),
-            sync_guarantee,
-        );
+        crate::sync_outbox::after_receipt_recorded(&tx, &receipt.task_id.to_string(), sync);
         tx.commit()?;
         Ok(())
     }

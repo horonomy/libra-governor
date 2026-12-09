@@ -526,6 +526,16 @@ fn pass(
     ledger: &mut LedgerStore,
     state: &mut TickState,
 ) -> Result<(), LedgerError> {
+    // A build whose field set differs from the approved one never sends under
+    // the old consent (ADR-0028 D10): the installation pauses until the
+    // operator approves the new digest. Sync state only; admission is untouched.
+    if ledger.sync_pause_if_schema_changed()? {
+        log::append_line(
+            &paths.log_path,
+            "sync: field set changed; paused until `sync approve --expect <digest>`",
+        );
+        return Ok(());
+    }
     let now = OffsetDateTime::now_utc();
     let Some(ctx) = ledger.sync_delivery_due(now)? else {
         return Ok(());
