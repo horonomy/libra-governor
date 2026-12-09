@@ -425,8 +425,8 @@ HORO-2936. The contract is slice G1; Rust emission is slice G2 (built, below).
   it through the enqueue path),
   so an installation approved under 0.1 and `active` goes to
   `paused_schema_change` before anything is leased (`paused_by_operator` and
-  `paused_delivery` installations send nothing and convert through `sync
-  approve`, or after `sync resume` on the next tick);
+  `paused_delivery` installations send nothing; they are re-approved through
+  `sync approve`, or convert on the next tick after `sync resume`);
   nothing is sent until the operator runs `sync approve --expect <new digest>`
   (which is also accepted before the first tick, from an `active` or paused
   state whose approved digest is not this build's; an explicit approval from
