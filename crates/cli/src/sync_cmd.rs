@@ -557,24 +557,36 @@ fn field_names() -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Split queued records into those of this build's schema (what would be
+/// sent) and the count of any other (a schema older than this build).
+fn split_current_records(records: Vec<Value>) -> (Vec<Value>, u64) {
+    let (current, stale): (Vec<Value>, Vec<Value>) = records.into_iter().partition(|r| {
+        r.get("schema_version").and_then(Value::as_str) == Some(sync_record::RECORD_SCHEMA_VERSION)
+    });
+    (current, stale.len() as u64)
+}
+
 fn preview(args: &[String]) -> Outcome<()> {
     let flags = Flags::parse(args, &[], &["json"])?;
     if !flags.has("json") {
         return Err(usage("sync preview needs --json"));
     }
-    let (state, approved, records, gap) = match open_read_only()? {
+    let (state, approved, records, stale, gap) = match open_read_only()? {
         Some(store) => {
             let st = store.sync_state().map_err(ledger_fail)?;
-            let records: Vec<Value> = store
-                .sync_outbox_payloads(100)
-                .map_err(ledger_fail)?
-                .iter()
-                .filter_map(|p| serde_json::from_str(p).ok())
-                .collect();
+            let (records, stale) = split_current_records(
+                store
+                    .sync_outbox_payloads(100)
+                    .map_err(ledger_fail)?
+                    .iter()
+                    .filter_map(|p| serde_json::from_str(p).ok())
+                    .collect(),
+            );
             (
                 st.state.as_str().to_string(),
                 st.approved_digest.clone(),
                 records,
+                stale,
                 json!({"count": st.gap_count, "since": st.gap_since}),
             )
         }
@@ -582,6 +594,7 @@ fn preview(args: &[String]) -> Outcome<()> {
             "not_enrolled".to_string(),
             None,
             Vec::new(),
+            0,
             json!({"count": 0, "since": null}),
         ),
     };
@@ -596,8 +609,12 @@ fn preview(args: &[String]) -> Outcome<()> {
         "ca_fingerprints": ca_fingerprints,
         "fields": field_names(),
         // The records exactly as stored (and as they would be sent): the
-        // closed SyncTaskRecordV1, metadata only.
+        // closed task record (schema 0.2), metadata only.
         "records": records,
+        // Rows queued under an older schema stay in the queue, are never
+        // sent, and are dead-lettered as `schema_changed` when the operator
+        // approves this build's digest.
+        "stale_records_not_sent": stale,
         "sync_gap": gap,
         "note": "no batch_id or sent_at yet (assigned at send). Records are queued only for tasks closed after approval; nothing already closed is uploaded.",
     });
@@ -800,5 +817,23 @@ mod tests {
         assert_eq!(dispatch(&a(&["disable"])).err().unwrap().code, USAGE_ERROR);
         assert_eq!(dispatch(&a(&["preview"])).err().unwrap().code, USAGE_ERROR);
         assert_eq!(dispatch(&a(&["approve"])).err().unwrap().code, USAGE_ERROR);
+    }
+
+    #[test]
+    fn preview_lists_only_records_of_this_builds_schema() {
+        let current = json!({"schema_version": sync_record::RECORD_SCHEMA_VERSION, "n": 1});
+        let old = json!({"schema_version": "libra.sync.task-record/0.1", "n": 2});
+        let none = json!({"n": 3});
+        let (records, stale) = split_current_records(vec![old, current.clone(), none]);
+        assert_eq!(records, vec![current]);
+        assert_eq!(stale, 2);
+    }
+
+    #[test]
+    fn the_fields_a_preview_lists_include_the_0_2_blocks() {
+        let names = field_names();
+        assert!(names.iter().any(|n| n == "replan"));
+        assert!(names.iter().any(|n| n == "admission"));
+        assert!(!names.iter().any(|n| n == "synthetic"));
     }
 }
