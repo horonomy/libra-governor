@@ -1276,7 +1276,10 @@ mod tests {
         let good = dir.path().join("ca.pem");
         put(&good, CA_A, 0o644); // public material: its mode is not checked
         let (bytes, fingerprints) = read_ca_source(&good).unwrap();
-        assert_eq!(bytes, CA_A);
+        // Stored form is the canonical certificates-only PEM, never the raw file.
+        let certs = sc::parse_ca_pem(CA_A).unwrap();
+        assert_eq!(bytes, sc::canonical_pem(&certs));
+        assert!(!String::from_utf8(bytes).unwrap().contains("TEST-ONLY"));
         assert_eq!(fingerprints.len(), 1);
         assert_eq!(fingerprints[0].len(), 64);
 
