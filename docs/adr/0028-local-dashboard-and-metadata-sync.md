@@ -403,29 +403,33 @@ HORO-2936. The contract is slice G1; Rust emission is slice G2 (built, below).
     (the earliest plan that replaces none), mapped to variant names only. No
     stored verdict is `not_evaluated`; no such plan or an unreadable verdict is
     `unknown`; an approval or deny verdict listing no kind is `unknown`. The
-    stored verdict already includes any external policy decision applied at
-    admission; whether a human later granted an approval is not recorded and
-    not inferred. `approval_kinds` and `deny_kinds` are unique and sorted.
+    stored verdict is whatever admission persisted on that plan; whether a
+    human later granted an approval is not recorded and not inferred. `approval_kinds` and `deny_kinds` are unique and sorted.
   - A change in either block is a new revision of the task, like any other fact.
 - **Digest change and re-approval (built).** Any schema change alters the
   `field_set_digest` (D6); 0.2's differs from 0.1's. This reuses the D6
   `paused_schema_change` state that the enqueue and `sync resume` paths already
   entered. G2 adds the missing idle edge: the daemon tick calls
-  `sync_pause_if_schema_changed` on every pass (the first one interval after
-  the daemon starts; a task closed sooner pauses it through the enqueue path),
+  `sync_pause_if_schema_changed` on every pass that finds sync active and due
+  (the first one interval after the daemon starts; a task closed sooner pauses
+  it through the enqueue path),
   so an installation approved under 0.1 (`active`, `paused_by_operator` or
   `paused_delivery`) goes to `paused_schema_change` before anything is leased;
-  nothing is sent until the operator runs `sync approve --expect <new digest>`.
-  Rows queued under the 0.1 digest are dead-lettered as `schema_changed` and
-  counted in `sync_gap` at that approval. There is no automatic backfill and no
+  nothing is sent until the operator runs `sync approve --expect <new digest>`
+  (which is also accepted before the first tick, from an `active` or paused
+  state whose approved digest is not this build's). Rows queued under the 0.1
+  digest stay queued and unsent until then (they show in `outbox_pending`) and
+  are dead-lettered as `schema_changed` and counted in `sync_gap` at that
+  approval. There is no automatic backfill and no
   silent consent migration: 0.2 applies only to tasks closed after the operator
   approves the new digest, and local governance (admission, budgets,
   replanning) is fully operational whatever the sync state: the check writes
   only the sync state row. `sync preview --json` lists only records of the
   build's schema and reports the rest as `stale_records_not_sent`.
 - **Rollout order.** The control plane first accepts both 0.1 and 0.2 (a set of
-  accepted digests, routed by `schema_version`; deployed). A Governor emits 0.2
-  only after a control plane that accepts it is deployed; the reverse order
+  accepted digests, routed by `schema_version`; merged in the control plane). A Governor emits 0.2
+  only after a control plane that accepts it is deployed (a release
+  requirement, not something this repository can check); the reverse order
   makes every batch fail the digest check and pauses sync with
   `field_set_digest_rejected`. Slice order: G1 (contract), control-plane dual
   acceptance, G2 (this emission, released only after that deployment).
