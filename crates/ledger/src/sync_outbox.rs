@@ -346,7 +346,8 @@ impl LedgerStore {
     }
 
     /// Approve the exact field-set digest: `enrolled_unapproved | paused_schema_change
-    /// -> active`. Rows serialized under an older digest are dead-lettered with
+    /// -> active` (also from an `active` or paused state whose approved digest is
+    /// not this build's, which is a schema pause not yet recorded). Rows serialized under an older digest are dead-lettered with
     /// reason `schema_changed` and counted in `sync_gap`; nothing already
     /// closed is back-filled.
     pub fn sync_approve(
@@ -378,11 +379,20 @@ impl LedgerStore {
         let now = now_text();
         let tx =
             crate::transaction::begin(&mut self.conn, rusqlite::TransactionBehavior::Immediate)?;
-        let st = read_state(&tx)?.state;
-        if !matches!(
-            st,
-            SyncLifecycle::EnrolledUnapproved | SyncLifecycle::PausedSchemaChange
-        ) {
+        let state = read_state(&tx)?;
+        // An installation approved under another digest is a schema pause even
+        // if no tick or receipt has moved it there yet (the daemon may be
+        // stopped after an upgrade), so the operator can re-consent at once.
+        let stale_approval = matches!(
+            state.state,
+            SyncLifecycle::Active | SyncLifecycle::PausedByOperator | SyncLifecycle::PausedDelivery
+        ) && state.approved_digest.as_deref() != Some(current.as_str());
+        if !stale_approval
+            && !matches!(
+                state.state,
+                SyncLifecycle::EnrolledUnapproved | SyncLifecycle::PausedSchemaChange
+            )
+        {
             return Err(state_err("approval needs an enrolled, unapproved sync"));
         }
         // The salt never leaves the ledger: both HMACs are computed here.
@@ -2519,5 +2529,31 @@ mod tests {
             queued(&s)[0]["schema_version"],
             "libra.sync.task-record/0.2"
         );
+    }
+
+    #[test]
+    fn re_consent_works_right_after_an_upgrade_before_any_tick_or_receipt() {
+        // Approved under another digest, state still `active` (daemon stopped).
+        let mut s = approved_under_an_older_digest();
+        assert_eq!(s.sync_state().unwrap().state, SyncLifecycle::Active);
+        assert!(s.sync_approve(&"0".repeat(64), &approval()).is_err());
+        s.sync_approve(&sync_record::field_set_digest(), &approval())
+            .unwrap();
+        let st = s.sync_state().unwrap();
+        assert_eq!(st.state, SyncLifecycle::Active);
+        assert_eq!(
+            st.approved_digest.as_deref(),
+            Some(sync_record::field_set_digest().as_str())
+        );
+        assert_eq!(st.gap_count, 2);
+        assert_eq!(s.sync_outbox_pending().unwrap(), 0);
+        assert_eq!(
+            s.sync_dead_letter_counts().unwrap().get("schema_changed"),
+            Some(&2)
+        );
+        // Approving again with a matching digest is still refused.
+        assert!(s
+            .sync_approve(&sync_record::field_set_digest(), &approval())
+            .is_err());
     }
 }
