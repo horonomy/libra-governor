@@ -28,6 +28,8 @@ const MAX_BATCHES_PER_PASS: u32 = 8;
 const CONFLICT_PAUSE_AFTER: u32 = 3;
 /// The credential file lives next to the ledger, in the `0700` state dir.
 const CREDENTIAL_RELATIVE: &str = "sync/credential";
+/// The operator's extra trust anchors, next to the credential (ADR-0028 D11).
+const CA_RELATIVE: &str = "sync/ca.pem";
 /// Largest credential file accepted.
 const MAX_CREDENTIAL_BYTES: u64 = 1024;
 
@@ -317,11 +319,17 @@ pub enum CredentialWriteError {
 /// `O_NOFOLLOW` and renamed into place, so a reader never sees a partial or
 /// loosely permissioned file. The value is never logged or placed in an error.
 pub fn write_credential(ledger_path: &Path, value: &str) -> Result<(), CredentialWriteError> {
+    sc::Credential::new(value).map_err(|_| CredentialWriteError::Invalid)?;
+    write_private_file(&credential_path_for(ledger_path), value.as_bytes())
+}
+
+/// Create the `0700` directory of `path` and atomically replace `path` with a
+/// `0600` file holding `bytes` (exclusive `O_NOFOLLOW` temporary file, fsync,
+/// rename).
+fn write_private_file(path: &Path, bytes: &[u8]) -> Result<(), CredentialWriteError> {
     use std::io::Write;
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 
-    sc::Credential::new(value).map_err(|_| CredentialWriteError::Invalid)?;
-    let path = credential_path_for(ledger_path);
     let dir = path.parent().ok_or(CredentialWriteError::Io)?;
     std::fs::DirBuilder::new()
         .recursive(true)
@@ -329,7 +337,7 @@ pub fn write_credential(ledger_path: &Path, value: &str) -> Result<(), Credentia
         .create(dir)
         .and_then(|()| std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)))
         .map_err(|_| CredentialWriteError::Io)?;
-    let tmp = dir.join(format!(".credential.{}.tmp", uuid::Uuid::new_v4().simple()));
+    let tmp = dir.join(format!(".sync-file.{}.tmp", uuid::Uuid::new_v4().simple()));
     let written = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -337,10 +345,10 @@ pub fn write_credential(ledger_path: &Path, value: &str) -> Result<(), Credentia
         .custom_flags(libc::O_NOFOLLOW)
         .open(&tmp)
         .and_then(|mut f| {
-            f.write_all(value.as_bytes())?;
+            f.write_all(bytes)?;
             f.sync_all()
         })
-        .and_then(|()| std::fs::rename(&tmp, &path));
+        .and_then(|()| std::fs::rename(&tmp, path));
     if written.is_err() {
         let _ = std::fs::remove_file(&tmp);
         return Err(CredentialWriteError::Io);
@@ -388,15 +396,126 @@ pub fn validate_credential(value: &str) -> Result<(), CredentialWriteError> {
         .map_err(|_| CredentialWriteError::Invalid)
 }
 
+/// Where the operator's extra trust anchors live: `<state dir>/sync/ca.pem`.
+pub fn ca_path_for(ledger_path: &Path) -> PathBuf {
+    ledger_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(CA_RELATIVE)
+}
+
+/// Why a `--ca-file` was refused at enrolment. Never carries file content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaSourceProblem {
+    /// Could not be opened or read (including a symlink).
+    Unreadable,
+    /// Not a regular file.
+    NotRegular,
+    /// The content is not an acceptable CA bundle.
+    Invalid(sc::CaError),
+}
+
+/// Read the operator's CA file once, at enrolment: a regular file (no symlink),
+/// at most [`sc::MAX_CA_PEM_BYTES`], then validated as certificates only. The
+/// file is public material, so its owner and mode are not checked. Returns the
+/// bytes to store and the SHA-256 fingerprint (hex) of each certificate.
+pub fn read_ca_source(path: &Path) -> Result<(Vec<u8>, Vec<String>), CaSourceProblem> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|_| CaSourceProblem::Unreadable)?;
+    let meta = file.metadata().map_err(|_| CaSourceProblem::Unreadable)?;
+    if !meta.file_type().is_file() {
+        return Err(CaSourceProblem::NotRegular);
+    }
+    if meta.len() > sc::MAX_CA_PEM_BYTES as u64 {
+        return Err(CaSourceProblem::Invalid(sc::CaError::TooLarge));
+    }
+    let mut bytes = Vec::new();
+    // One byte past the cap, so a file that grew after the stat is still caught.
+    file.take(sc::MAX_CA_PEM_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| CaSourceProblem::Unreadable)?;
+    let certs = sc::parse_ca_pem(&bytes).map_err(CaSourceProblem::Invalid)?;
+    let fingerprints = certs.iter().map(|d| sc::fingerprint_hex(d)).collect();
+    // Store the re-armored certificates, never the operator's raw bytes.
+    Ok((sc::canonical_pem(&certs), fingerprints))
+}
+
+/// Store validated CA bytes (see [`read_ca_source`]) as `<state dir>/sync/ca.pem`
+/// with the credential file's guarantees: `0700` directory, `0600` file,
+/// exclusive `O_NOFOLLOW` temporary file, atomic rename. The bytes are
+/// validated again here, so a caller cannot store anything but certificates.
+pub fn write_ca(ledger_path: &Path, pem: &[u8]) -> Result<(), CredentialWriteError> {
+    let certs = sc::parse_ca_pem(pem).map_err(|_| CredentialWriteError::Invalid)?;
+    write_private_file(&ca_path_for(ledger_path), &sc::canonical_pem(&certs))
+}
+
+/// Delete the stored CA bundle (idempotent: absent is success).
+pub fn remove_ca(ledger_path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(ca_path_for(ledger_path)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// The DER certificates of `<state dir>/sync/ca.pem` for the delivery tick.
+/// Absent means no extra roots (`Ok(vec![])`). A present file gets the
+/// credential file's checks (not a symlink, regular, owned by the effective
+/// user, mode `0600` or stricter, at most [`sc::MAX_CA_PEM_BYTES`]) and must
+/// still parse as certificates only; any failure is an error, never a silent
+/// fall back to the default roots.
+pub fn read_ca(path: &Path) -> Result<Vec<Vec<u8>>, CredentialProblem> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let file = match std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+    {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(_) => return Err(CredentialProblem::Unusable),
+    };
+    let meta = file.metadata().map_err(|_| CredentialProblem::Unusable)?;
+    if !meta.file_type().is_file()
+        || meta.len() > sc::MAX_CA_PEM_BYTES as u64
+        || meta.uid() != rustix::process::geteuid().as_raw()
+    {
+        return Err(CredentialProblem::Unusable);
+    }
+    if meta.mode() & 0o077 != 0 {
+        return Err(CredentialProblem::InsecureMode);
+    }
+    let mut bytes = Vec::new();
+    file.take(sc::MAX_CA_PEM_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| CredentialProblem::Unusable)?;
+    sc::parse_ca_pem(&bytes).map_err(|_| CredentialProblem::Unusable)
+}
+
+/// SHA-256 fingerprints (hex) of the usable extra trust anchors stored for the
+/// ledger at `ledger_path`; empty when none is stored or the file is unusable.
+pub fn ca_fingerprints(ledger_path: &Path) -> Vec<String> {
+    read_ca(&ca_path_for(ledger_path))
+        .map(|certs| certs.iter().map(|d| sc::fingerprint_hex(d)).collect())
+        .unwrap_or_default()
+}
+
 fn build_sender(
     ctx: &SyncDeliveryContext,
     credential: sc::Credential,
+    extra_roots: Vec<Vec<u8>>,
     allow_loopback_dev: bool,
 ) -> Result<sc::BlockingSyncClient, sc::ClientError> {
     let endpoint = sc::Endpoint::parse(&ctx.endpoint, allow_loopback_dev)?;
     let mut cfg = sc::ClientConfig::new(endpoint, credential);
     cfg.allow_private_network = ctx.allow_private_network;
     cfg.allow_loopback_dev = allow_loopback_dev;
+    cfg.extra_roots = extra_roots;
     sc::BlockingSyncClient::new(cfg)
 }
 
@@ -434,7 +553,15 @@ fn pass(
         Err(CredentialProblem::InsecureMode) => return note(ledger, "credential_insecure_mode"),
         Err(CredentialProblem::Unusable) => return note(ledger, "credential_unusable"),
     };
-    let sender = match build_sender(&ctx, credential, tick.allow_loopback_dev) {
+    // An enrolled CA that is present but insecure or unusable defers delivery;
+    // it never falls back to the default roots. (An absent file means none was
+    // enrolled or it was removed: the default roots alone can only trust less.)
+    let extra_roots = match read_ca(&ca_path_for(&paths.ledger_path)) {
+        Ok(roots) => roots,
+        Err(CredentialProblem::InsecureMode) => return note(ledger, "ca_insecure_mode"),
+        Err(_) => return note(ledger, "ca_unusable"),
+    };
+    let sender = match build_sender(&ctx, credential, extra_roots, tick.allow_loopback_dev) {
         Ok(s) => s,
         Err(_) => return note(ledger, "client_unavailable"),
     };
@@ -1124,5 +1251,168 @@ mod tests {
         }
         assert!(validate_credential(&"x".repeat(512)).is_ok());
         assert!(validate_credential(&"x".repeat(513)).is_err());
+    }
+
+    // ---- operator CA bundle (ADR-0028 D11) ----
+
+    const CA_A: &[u8] = include_bytes!("../../sync-client/tests/fixtures/test-ca-a.pem");
+    const CA_B: &[u8] = include_bytes!("../../sync-client/tests/fixtures/test-ca-b.pem");
+
+    /// A private-key labelled block assembled at run time (not a real key).
+    fn key_pem() -> String {
+        let marker = format!("{} KEY", "PRIVATE");
+        format!("-----BEGIN {marker}-----\nAAAA\n-----END {marker}-----\n")
+    }
+
+    fn put(path: &Path, bytes: &[u8], mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(path, bytes).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[test]
+    fn the_ca_source_must_be_a_regular_certificate_only_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let good = dir.path().join("ca.pem");
+        put(&good, CA_A, 0o644); // public material: its mode is not checked
+        let (bytes, fingerprints) = read_ca_source(&good).unwrap();
+        // Stored form is the canonical certificates-only PEM, never the raw file.
+        let certs = sc::parse_ca_pem(CA_A).unwrap();
+        assert_eq!(bytes, sc::canonical_pem(&certs));
+        assert!(!String::from_utf8(bytes).unwrap().contains("TEST-ONLY"));
+        assert_eq!(fingerprints.len(), 1);
+        assert_eq!(fingerprints[0].len(), 64);
+
+        let key = dir.path().join("key.pem");
+        put(&key, key_pem().as_bytes(), 0o600);
+        assert_eq!(
+            read_ca_source(&key).unwrap_err(),
+            CaSourceProblem::Invalid(sc::CaError::NotCertificatesOnly)
+        );
+        let empty = dir.path().join("empty.pem");
+        put(&empty, b"", 0o600);
+        assert_eq!(
+            read_ca_source(&empty).unwrap_err(),
+            CaSourceProblem::Invalid(sc::CaError::Empty)
+        );
+        let big = dir.path().join("big.pem");
+        put(&big, &vec![b'x'; sc::MAX_CA_PEM_BYTES + 1], 0o600);
+        assert_eq!(
+            read_ca_source(&big).unwrap_err(),
+            CaSourceProblem::Invalid(sc::CaError::TooLarge)
+        );
+        let link = dir.path().join("link.pem");
+        std::os::unix::fs::symlink(&good, &link).unwrap();
+        assert_eq!(
+            read_ca_source(&link).unwrap_err(),
+            CaSourceProblem::Unreadable
+        );
+        assert_eq!(
+            read_ca_source(&dir.path().join("missing.pem")).unwrap_err(),
+            CaSourceProblem::Unreadable
+        );
+        assert_eq!(
+            read_ca_source(dir.path()).unwrap_err(),
+            CaSourceProblem::NotRegular
+        );
+    }
+
+    #[test]
+    fn write_ca_stores_a_private_file_the_reader_accepts() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = dir.path().join("ledger.sqlite3");
+        assert!(read_ca(&ca_path_for(&ledger)).unwrap().is_empty());
+        assert!(ca_fingerprints(&ledger).is_empty());
+
+        write_ca(&ledger, &[CA_A, CA_B].concat()).unwrap();
+        let path = ca_path_for(&ledger);
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            std::fs::metadata(path.parent().unwrap())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
+        assert_eq!(read_ca(&path).unwrap().len(), 2);
+        assert_eq!(ca_fingerprints(&ledger).len(), 2);
+        // Replacing keeps one file.
+        write_ca(&ledger, CA_A).unwrap();
+        assert_eq!(ca_fingerprints(&ledger).len(), 1);
+        remove_ca(&ledger).unwrap();
+        remove_ca(&ledger).unwrap();
+        assert!(ca_fingerprints(&ledger).is_empty());
+    }
+
+    #[test]
+    fn write_ca_refuses_a_key_and_creates_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = dir.path().join("ledger.sqlite3");
+        assert_eq!(
+            write_ca(&ledger, key_pem().as_bytes()).unwrap_err(),
+            CredentialWriteError::Invalid
+        );
+        assert_eq!(
+            write_ca(&ledger, &[CA_A, key_pem().as_bytes()].concat()).unwrap_err(),
+            CredentialWriteError::Invalid
+        );
+        assert!(!dir.path().join("sync").exists());
+    }
+
+    #[test]
+    fn read_ca_rejects_a_loose_foreign_symlinked_or_garbage_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ca.pem");
+        put(&path, CA_A, 0o644);
+        assert_eq!(read_ca(&path).unwrap_err(), CredentialProblem::InsecureMode);
+        put(&path, b"garbage", 0o600);
+        assert_eq!(read_ca(&path).unwrap_err(), CredentialProblem::Unusable);
+        put(&path, key_pem().as_bytes(), 0o600);
+        assert_eq!(read_ca(&path).unwrap_err(), CredentialProblem::Unusable);
+        put(&path, &vec![b'x'; sc::MAX_CA_PEM_BYTES + 1], 0o600);
+        assert_eq!(read_ca(&path).unwrap_err(), CredentialProblem::Unusable);
+        put(&path, CA_A, 0o600);
+        assert!(read_ca(&path).is_ok());
+        let link = dir.path().join("link.pem");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        assert_eq!(read_ca(&link).unwrap_err(), CredentialProblem::Unusable);
+        // A bad file reports no usable fingerprint.
+        put(&path, b"garbage", 0o600);
+        let ledger = dir.path().join("ledger.sqlite3");
+        std::fs::create_dir_all(dir.path().join("sync")).unwrap();
+        std::fs::copy(&path, ca_path_for(&ledger)).unwrap();
+        assert!(ca_fingerprints(&ledger).is_empty());
+    }
+
+    fn tick_cfg() -> SyncTickConfig {
+        SyncTickConfig::default()
+    }
+
+    /// A pass that finds an enrolled CA insecure or unusable defers and never
+    /// builds a client (so no network is touched).
+    fn deferred_log(ca_bytes: &[u8], mode: u32) -> String {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = TickPaths {
+            ledger_path: dir.path().join("ledger.sqlite3"),
+            log_path: dir.path().join("daemon.log"),
+        };
+        let mut s = store(1);
+        write_credential(&paths.ledger_path, "tok").unwrap();
+        put(&ca_path_for(&paths.ledger_path), ca_bytes, mode);
+        pass(&paths, &tick_cfg(), &mut s, &mut TickState::default()).unwrap();
+        std::fs::read_to_string(&paths.log_path).unwrap_or_default()
+    }
+
+    #[test]
+    fn an_insecure_or_unusable_ca_defers_delivery_instead_of_falling_back() {
+        let loose = deferred_log(CA_A, 0o644);
+        assert!(loose.contains("ca_insecure_mode"), "{loose}");
+        let bad = deferred_log(b"garbage", 0o600);
+        assert!(bad.contains("ca_unusable"), "{bad}");
     }
 }

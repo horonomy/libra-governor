@@ -11,6 +11,8 @@
 //! - the credential is read from stdin only (never an argument), written to a
 //!   `0600` file, and is never printed, logged or put in an error;
 //! - `--allow-private-network` is refused without `--confirm-private-network`;
+//! - `--ca-file` is validated (certificates only, bounded) before any state is
+//!   touched and stored with the credential's guarantees;
 //! - `disable` (which clears the queue) needs `--yes`.
 
 use std::io::{IsTerminal, Read};
@@ -25,6 +27,7 @@ const USAGE: &str = "\
 Usage:
   libra-governor sync enroll --endpoint <https-url> --installation-id <uuid> --credential-stdin
                              [--allow-private-network --confirm-private-network]
+                             [--ca-file <pem>]
   libra-governor sync approve --expect <field-set-digest> [--member-alias <alias>]
   libra-governor sync status [--json]
   libra-governor sync preview --json
@@ -40,12 +43,17 @@ only (never prompts, source, tool output, secrets, paths, repository, branch,
 hostname or OS user). Delivery happens only while the daemon runs.
 The credential is read from standard input only and stored in
 <state dir>/sync/credential (mode 0600); it is never printed.
+--ca-file adds the certificates in <pem> (certificates only; a private key is
+refused) as extra trust anchors for this one endpoint, on top of the built-in
+roots, stored in <state dir>/sync/ca.pem. You are choosing who may impersonate
+your control plane: give only the CA of a server you run. To change it, run
+`sync disable --yes` and enrol again; `sync status` shows its fingerprints.
 
 What each command does, and what none of them does:
   pause    stops delivery; keeps the enrolment, the approval and queued records.
   resume   restarts delivery after an operator pause.
   disable  clears the local sync state: enrolment, approval, queue, dead
-           letters and the stored credential. It does not revoke the
+           letters, the stored credential and any extra CA bundle. It does not revoke the
            credential on the control plane and does not delete data that was
            already synchronized; both are control-plane actions.";
 
@@ -242,6 +250,18 @@ fn parse_installation_id(raw: &str) -> Outcome<Uuid> {
         .ok_or_else(|| usage("--installation-id must be a lower-case hyphenated UUID"))
 }
 
+/// A refused `--ca-file` as text: a fixed reason, never file content.
+fn ca_source_fail(problem: libra_governor_daemon::sync_tick::CaSourceProblem) -> Fail {
+    use libra_governor_daemon::sync_tick::CaSourceProblem as P;
+    match problem {
+        P::Unreadable => {
+            failed("the --ca-file could not be read (it must be a regular file, not a link)")
+        }
+        P::NotRegular => failed("the --ca-file is not a regular file"),
+        P::Invalid(e) => failed(format!("the --ca-file was refused: {e}")),
+    }
+}
+
 /// Read the credential from stdin: at most 1 KiB, trimmed, never echoed.
 fn read_credential_stdin(mut input: impl Read) -> Outcome<String> {
     let mut text = String::new();
@@ -263,7 +283,7 @@ fn read_credential_stdin(mut input: impl Read) -> Outcome<String> {
 fn enroll(args: &[String]) -> Outcome<()> {
     let flags = Flags::parse(
         args,
-        &["endpoint", "installation-id"],
+        &["endpoint", "installation-id", "ca-file"],
         &[
             "credential-stdin",
             "allow-private-network",
@@ -312,16 +332,40 @@ fn enroll(args: &[String]) -> Outcome<()> {
              and at most 512 bytes",
         )
     })?;
+    // The CA bundle is read and validated before any state is touched too.
+    let ca = flags
+        .value("ca-file")
+        .map(|p| libra_governor_daemon::sync_tick::read_ca_source(std::path::Path::new(p)))
+        .transpose()
+        .map_err(ca_source_fail)?;
     let (mut ledger, ledger_path) = open_writable()?;
     ledger
         .sync_enroll(installation_id, fresh_salt(), endpoint, allow_private)
         .map_err(ledger_fail)?;
-    if libra_governor_daemon::sync_tick::write_credential(&ledger_path, &credential).is_err() {
-        // Do not leave an enrolment without its credential behind.
+    let stored = libra_governor_daemon::sync_tick::write_credential(&ledger_path, &credential)
+        .is_ok()
+        && match &ca {
+            Some((bytes, _)) => {
+                libra_governor_daemon::sync_tick::write_ca(&ledger_path, bytes).is_ok()
+            }
+            // No CA this time: a stale bundle must not outlive its enrolment.
+            None => libra_governor_daemon::sync_tick::remove_ca(&ledger_path).is_ok(),
+        };
+    if !stored {
+        // Do not leave an enrolment without its files, or files without it.
         let _ = ledger.sync_disable();
+        let _ = libra_governor_daemon::sync_tick::remove_credential(&ledger_path);
+        let _ = libra_governor_daemon::sync_tick::remove_ca(&ledger_path);
         return Err(failed(
-            "the credential could not be stored; nothing was enrolled",
+            "the credential or CA bundle could not be stored; nothing was enrolled",
         ));
+    }
+    if let Some((_, fingerprints)) = &ca {
+        println!(
+            "extra trust anchors stored ({}): SHA-256 {}",
+            fingerprints.len(),
+            fingerprints.join(", ")
+        );
     }
     println!("sync enrolled (not yet approved): nothing is queued or sent.");
     println!("Next: libra-governor sync preview --json, then sync approve --expect <digest>.");
@@ -449,6 +493,9 @@ fn status(args: &[String]) -> Outcome<()> {
         doc.extend(extra);
     }
     doc.insert("credential_present".into(), json!(credential_present));
+    if let Ok(p) = ledger_path() {
+        crate::sync_view::with_trust(&mut doc, &p);
+    }
     doc.insert(
         "delivery_note".into(),
         json!("delivery runs only while the daemon runs; records dropped before delivery are counted in sync_gap and never re-sent"),
@@ -473,6 +520,12 @@ fn status(args: &[String]) -> Outcome<()> {
     println!("endpoint host:     {}", s("endpoint_host"));
     println!("private network:   {}", s("allow_private_network"));
     println!("credential stored: {}", s("credential_present"));
+    println!("extra CA pinned:   {}", s("ca_pinned"));
+    if let Some(fingerprints) = doc["ca_fingerprints"].as_array() {
+        for f in fingerprints.iter().filter_map(Value::as_str) {
+            println!("  CA SHA-256:      {f}");
+        }
+    }
     println!("this build digest: {}", s("field_set_digest"));
     println!("approved digest:   {}", s("approved_field_set_digest"));
     println!("queued records:    {}", s("outbox_pending"));
@@ -532,10 +585,15 @@ fn preview(args: &[String]) -> Outcome<()> {
             json!({"count": 0, "since": null}),
         ),
     };
+    let ca_fingerprints = ledger_path()
+        .map(|p| libra_governor_daemon::sync_tick::ca_fingerprints(&p))
+        .unwrap_or_default();
     let doc = json!({
         "sync_state": state,
         "field_set_digest": sync_record::field_set_digest(),
         "approved_field_set_digest": approved,
+        "ca_pinned": !ca_fingerprints.is_empty(),
+        "ca_fingerprints": ca_fingerprints,
         "fields": field_names(),
         // The records exactly as stored (and as they would be sent): the
         // closed SyncTaskRecordV1, metadata only.
@@ -567,16 +625,19 @@ fn disable(args: &[String]) -> Outcome<()> {
     let flags = Flags::parse(args, &[], &["yes"])?;
     if !flags.has("yes") {
         return Err(usage(
-            "sync disable clears the queue, the dead letters and the stored credential; add --yes to confirm",
+            "sync disable clears the queue, the dead letters, the stored credential and any extra CA bundle; add --yes to confirm",
         ));
     }
     let path = ledger_path()?;
     // Credential first (idempotent), then the ledger state: if the credential
     // cannot be removed the enrolment is left as it was and the operator is told.
-    if libra_governor_daemon::sync_tick::remove_credential(&path).is_err() {
+    if libra_governor_daemon::sync_tick::remove_credential(&path).is_err()
+        || libra_governor_daemon::sync_tick::remove_ca(&path).is_err()
+    {
         return Err(failed(
-            "the stored credential could not be removed, so sync state was left unchanged; \
-             delete <state dir>/sync/credential by hand and run disable again",
+            "the stored credential or CA bundle could not be removed (the credential may already \
+             be gone) and sync state was left in place; delete <state dir>/sync/credential and \
+             <state dir>/sync/ca.pem by hand and run disable again",
         ));
     }
     if !path.exists() {
@@ -586,7 +647,7 @@ fn disable(args: &[String]) -> Outcome<()> {
     let (mut ledger, _) = open_existing_writable()?;
     ledger.sync_disable().map_err(ledger_fail)?;
     println!(
-        "sync disabled: the local queue, dead letters, approval and stored credential are cleared.\n\
+        "sync disabled: the local queue, dead letters, approval, stored credential and any extra CA bundle are cleared.\n\
          This did not revoke the credential on the control plane and did not delete data that \
          was already synchronized; revoke the installation and delete the data there if needed."
     );

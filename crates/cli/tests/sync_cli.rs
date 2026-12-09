@@ -367,3 +367,135 @@ fn bad_arguments_are_usage_errors() {
         assert_eq!(r.code, 2, "{args:?}");
     }
 }
+
+// ---- operator CA bundle (`--ca-file`, ADR-0028 D11) ----
+
+fn fixture(name: &str) -> Vec<u8> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../sync-client/tests/fixtures")
+        .join(name);
+    std::fs::read(path).expect("TEST-ONLY CA fixture")
+}
+
+fn enroll_with_ca(state: &Path, ca: &Path) -> Run {
+    sync(
+        state,
+        &[
+            "enroll",
+            "--endpoint",
+            ENDPOINT,
+            "--installation-id",
+            INSTALLATION,
+            "--credential-stdin",
+            "--ca-file",
+            ca.to_str().unwrap(),
+        ],
+        Some(&format!("{TOKEN}\n")),
+    )
+}
+
+#[test]
+fn a_ca_bundle_is_stored_privately_shown_by_fingerprint_and_removed_by_disable() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    let bundle = dir.path().join("bundle.pem");
+    std::fs::write(
+        &bundle,
+        [fixture("test-ca-a.pem"), fixture("test-ca-b.pem")].concat(),
+    )
+    .unwrap();
+
+    let e = enroll_with_ca(&state, &bundle);
+    assert_eq!(e.code, 0, "{}", e.stderr);
+    assert_no_token(&e);
+    assert!(!e.stdout.contains("BEGIN CERTIFICATE"));
+    let ca = state.join("sync").join("ca.pem");
+    assert_eq!(
+        std::fs::metadata(&ca).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+
+    let st = status_json(&state);
+    assert_eq!(st["ca_pinned"], true);
+    let fingerprints = st["ca_fingerprints"].as_array().unwrap();
+    assert_eq!(fingerprints.len(), 2);
+    for f in fingerprints {
+        let f = f.as_str().unwrap();
+        assert!(
+            f.len() == 64 && f.bytes().all(|b| b.is_ascii_hexdigit()),
+            "{f}"
+        );
+    }
+    assert!(!st.to_string().contains("CERTIFICATE"));
+    // The text form and the preview carry the same facts, never the PEM.
+    let text = sync(&state, &["status"], None);
+    assert!(
+        text.stdout.contains("extra CA pinned:   true"),
+        "{}",
+        text.stdout
+    );
+    assert!(!text.stdout.contains("BEGIN"));
+    let preview = sync(&state, &["preview", "--json"], None);
+    let pv: serde_json::Value = serde_json::from_str(&preview.stdout).unwrap();
+    assert_eq!(pv["ca_pinned"], true);
+    assert_eq!(pv["ca_fingerprints"], st["ca_fingerprints"]);
+
+    let off = sync(&state, &["disable", "--yes"], None);
+    assert_eq!(off.code, 0, "{}", off.stderr);
+    assert!(!ca.exists());
+    let st = status_json(&state);
+    assert_eq!(st["ca_pinned"], false);
+    assert_eq!(st["ca_fingerprints"], serde_json::json!([]));
+}
+
+#[test]
+fn enrolling_without_a_ca_file_pins_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    assert_eq!(status_json(&state)["ca_pinned"], false);
+    assert_eq!(enroll(&state).code, 0);
+    let st = status_json(&state);
+    assert_eq!(st["ca_pinned"], false);
+    assert!(!state.join("sync").join("ca.pem").exists());
+}
+
+#[test]
+fn an_unacceptable_ca_file_is_refused_before_any_state_is_created() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    let good = dir.path().join("good.pem");
+    std::fs::write(&good, fixture("test-ca-a.pem")).unwrap();
+
+    // A private-key labelled block, assembled here so no key marker is spelled
+    // out in the repository; the body is not a key.
+    let marker = format!("{} KEY", "PRIVATE");
+    let key = format!("-----BEGIN {marker}-----\nAAAA\n-----END {marker}-----\n");
+    let mut cases: Vec<(&str, std::path::PathBuf)> = Vec::new();
+    for (name, bytes) in [
+        ("key", key.clone().into_bytes()),
+        (
+            "certificate then key",
+            [fixture("test-ca-a.pem"), key.into_bytes()].concat(),
+        ),
+        ("empty", Vec::new()),
+        ("garbage", b"not a certificate".to_vec()),
+        ("oversize", vec![b'x'; 64 * 1024 + 1]),
+    ] {
+        let path = dir.path().join(format!("{}.pem", name.replace(' ', "-")));
+        std::fs::write(&path, bytes).unwrap();
+        cases.push((name, path));
+    }
+    let link = dir.path().join("link.pem");
+    std::os::unix::fs::symlink(&good, &link).unwrap();
+    cases.push(("symlink", link));
+    cases.push(("directory", dir.path().to_path_buf()));
+    cases.push(("missing", dir.path().join("missing.pem")));
+
+    for (name, path) in cases {
+        let r = enroll_with_ca(&state, &path);
+        assert_eq!(r.code, 1, "{name}: {}", r.stderr);
+        assert_no_token(&r);
+        assert!(!r.stderr.contains("AAAA"), "{name}");
+        assert!(!state.exists(), "{name}: no state may be created");
+    }
+}

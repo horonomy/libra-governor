@@ -432,6 +432,83 @@ HORO-2936. Contract only in this slice: Rust emission is slice G2.
   roadmap, not removed: they need a cap, open tasks and pool state, which no
   record carries.
 
+### D11. Operator-supplied trust anchors for a private CA (HORO-2936)
+
+An ordinary implementation decision inside the approved boundaries: no new data
+leaves the machine and the privacy contract is unchanged. It is a
+network-security surface, so it is deliberately narrow.
+
+- **Why.** The client built its TLS configuration from the webpki roots only,
+  so a self-hosted control plane behind a private CA could not be reached, and
+  a real end-to-end run against a locally hosted control plane with a throwaway
+  CA was impossible.
+- **What.** `sync enroll --ca-file <pem>` (optional). The PEM is read once at
+  enrolment: a regular file (no symlink), at most 64 KiB, one to 16
+  `CERTIFICATE` blocks and nothing else. Any other PEM label, above all a
+  private key, is refused, so a mistaken argument can never copy a key into the
+  state directory; zero certificates, malformed PEM and a certificate that
+  cannot serve as a trust anchor are refused too. It is validated before any
+  ledger state is touched, then stored as `<state dir>/sync/ca.pem` with the
+  credential's guarantees (`0700` directory, `0600` file, `O_NOFOLLOW`
+  temporary file, atomic rename). If the credential or the CA cannot be
+  written, the enrolment is rolled back as before. Enrolling without
+  `--ca-file` removes any stale `ca.pem`.
+- **Trust.** The client trusts the webpki roots **plus** these certificates
+  (`ClientConfig.extra_roots`). They never replace the defaults, certificate
+  name verification stays on, and because the client talks only to the enrolled
+  endpoint they apply to that one destination. The destination deny-list is
+  untouched: trust anchors do not relax address policy (a private address still
+  needs `--allow-private-network`; loopback stays refused outside the test-only
+  flag).
+- **Delivery.** The daemon tick reads `ca.pem` with the credential file's checks
+  (regular file, no symlink, owned by the effective user, mode `0600` or
+  stricter, bounded) and requires it to still parse as certificates only. A
+  present but insecure or unusable file defers delivery (`ca_insecure_mode`,
+  `ca_unusable`, with backoff); it never falls back to the default roots and
+  nothing is sent. A `ca.pem` without an enrolment is ignored. An absent file
+  is indistinguishable from "no CA was enrolled" (the ledger stores no flag),
+  so delivery proceeds on the default roots, which can only trust less: a
+  private-CA endpoint then fails its handshake and retries, nothing unverified
+  is trusted. Recording an expected-CA flag in `sync_state` would close that
+  diagnostic gap and needs a migration; it is not done here.
+- **Visibility.** `sync status`, `sync preview --json` and the dashboard sync
+  document show `ca_pinned` and the SHA-256 fingerprint (hex) of each
+  certificate, never the PEM.
+- **Rotation and removal.** Rotation is `sync disable --yes` and a new
+  `sync enroll --ca-file`; `disable` removes `ca.pem` with the credential under
+  the same failure rule (state is left unchanged if either file cannot be
+  removed).
+- **What this does and does not protect.** It lets an operator reach a server
+  they run, with name verification, without weakening the default roots. It is
+  not pinning: any certificate that chains to a supplied anchor for the
+  endpoint's name is accepted, so whoever holds that CA's key can impersonate
+  the control plane and receive the bearer credential and the metadata. The
+  operator is choosing that party. No revocation checking is added (rustls'
+  default verifier does none). An attacker who can write the state directory
+  can already read the credential, so `ca.pem` adds no weaker file.
+- **IP-literal endpoints (read, not run).** The client accepts an https
+  endpoint whose host is an IP literal. In the pinned versions
+  (`hyper-rustls` 0.27.10, `rustls-webpki` 0.103.16, `rustls` 0.23.46,
+  `rustls-pki-types` 1.15.1), `hyper-rustls`' default server-name resolver
+  strips IPv6 brackets and builds a `ServerName` from the host, which is an
+  IP-address name for a literal, and `rustls-webpki`
+  `verify_is_valid_for_subject_name` matches an IP-address name only against
+  `iPAddress` Subject Alternative Names (never the subject CN). So a literal-IP
+  endpoint should verify against a certificate carrying that IP as an IP SAN,
+  and should fail against a DNS-only certificate. **Not verified:** that by
+  running a TLS handshake (no TLS server is part of the unit tests; the real
+  handshake belongs to the end-to-end run), and whether `webpki` accepts a
+  non-CA end-entity certificate supplied as the anchor (supply the CA, not the
+  server certificate). Because loopback is refused, a same-machine real run
+  needs a LAN address or a DNS name resolving to a private address, both with
+  `--allow-private-network --confirm-private-network`, and a certificate whose
+  SAN matches the name or IP used in `--endpoint`.
+- **Dependencies.** `sync-client` now names `rustls` (to build the one TLS
+  configuration; it is already linked through `hyper-rustls`), `webpki-roots`
+  (already linked) and `sha2` (fingerprints). The static egress guard gets a
+  per-dependency row for `rustls`; the others are not network crates. PEM
+  parsing uses `rustls-pki-types`, reached through `rustls::pki_types`.
+
 ## Consequences
 
 - A user can see local budget and task metadata without any network egress;

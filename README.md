@@ -617,6 +617,19 @@ Truthful, matching the actual implementation — not aspirational copy:
   deletes data that was already synchronized: those are control-plane actions
   (revoke the installation, delete the data there). A synchronized record
   cannot be recalled by the local tool.
+- **Self-hosted control plane behind a private CA:** `sync enroll` takes an
+  optional `--ca-file <pem>`. The file must contain certificates only (a
+  private key is refused); it is validated once, stored in
+  `<state dir>/sync/ca.pem` (mode 0600), and trusted in addition to the built-in
+  public roots for that one enrolled endpoint. Be clear about what you are
+  doing: you are choosing who may impersonate your control plane, and the
+  sync credential is sent to whoever holds a certificate that chain-builds to
+  that CA for the endpoint's name. Give only the CA of a server you run.
+  Certificate name checks stay on and the address deny-list is unchanged (a
+  private address still needs `--allow-private-network`). `sync status` shows
+  the SHA-256 fingerprint of each certificate. To change the CA, run
+  `sync disable --yes` and enrol again; `disable` removes it with the
+  credential.
 - **Egress inventory:** [`docs/egress-inventory.md`](docs/egress-inventory.md)
   lists every outbound pathway in this repository. In short: only
   `crates/gateway` (opt-in, allowlisted upstream, default

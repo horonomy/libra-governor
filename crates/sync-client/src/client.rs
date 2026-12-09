@@ -44,6 +44,8 @@ pub enum ClientError {
     RequestTooLarge,
     #[error("the delivery runtime could not start")]
     Runtime,
+    #[error("the extra trust anchors are not usable")]
+    TrustAnchors,
 }
 
 /// The bearer credential: redacted everywhere, never displayed.
@@ -200,6 +202,9 @@ pub struct ClientConfig {
     pub request_timeout: Duration,
     pub max_request_bytes: usize,
     pub max_response_bytes: usize,
+    /// Operator-supplied trust anchors (DER certificates) added to the webpki
+    /// roots for this one endpoint (ADR-0028 D11). Empty by default.
+    pub extra_roots: Vec<Vec<u8>>,
 }
 
 impl ClientConfig {
@@ -215,6 +220,7 @@ impl ClientConfig {
             request_timeout: REQUEST_TIMEOUT,
             max_request_bytes: MAX_REQUEST_BYTES,
             max_response_bytes: MAX_RESPONSE_BYTES,
+            extra_roots: Vec::new(),
         }
     }
 
@@ -364,7 +370,9 @@ impl SyncClient {
         });
         http.enforce_http(false);
         http.set_connect_timeout(Some(cfg.connect_timeout));
-        let builder = hyper_rustls::HttpsConnectorBuilder::new().with_webpki_roots();
+        let tls =
+            crate::trust::tls_config(&cfg.extra_roots).map_err(|_| ClientError::TrustAnchors)?;
+        let builder = hyper_rustls::HttpsConnectorBuilder::new().with_tls_config(tls);
         let https = if cfg.endpoint.is_https() {
             builder.https_only().enable_http1().wrap_connector(http)
         } else {
