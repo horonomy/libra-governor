@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use libra_governor_domain::sync_record::SyncGuarantee;
 use libra_governor_domain::{ChargeSource, ExecutorKind, SharedPoolReservationId};
 
 /// What a [`SharedBudgetStatus`] amount means.
@@ -30,6 +31,20 @@ pub const SHARED_BUDGET_GUARANTEE_GATEWAY: &str = "gateway-reserved-modelled-wor
 /// hard cap: in-turn overshoot and spend that bypasses Libra are not stopped.
 pub const SHARED_BUDGET_GUARANTEE_ENTERPRISE: &str =
     "admission-bounded-cooperative-authority-reserved";
+/// The sync record's `guarantee` for a [`SharedBudgetStatus`] `guarantee` label
+/// (ADR-0028 D5: passed through, never upgraded). A label this build does not
+/// know maps to `unknown`, never to a stronger value.
+pub fn sync_guarantee_for_label(label: &str) -> SyncGuarantee {
+    match label {
+        SHARED_BUDGET_GUARANTEE => SyncGuarantee::AdmissionBoundedCooperative,
+        SHARED_BUDGET_GUARANTEE_GATEWAY => SyncGuarantee::GatewayReservedModelledWorstCase,
+        SHARED_BUDGET_GUARANTEE_ENTERPRISE => {
+            SyncGuarantee::AdmissionBoundedCooperativeAuthorityReserved
+        }
+        _ => SyncGuarantee::Unknown,
+    }
+}
+
 /// The `enforcement` a [`SharedBudgetStatus`] reports when the hooks book spend.
 pub const SHARED_BUDGET_ENFORCEMENT_HOOKS: &str = "hooks";
 /// The `enforcement` a [`SharedBudgetStatus`] reports when the gateway books
@@ -1176,5 +1191,31 @@ mod tests {
         );
         assert_eq!(SHARED_BUDGET_GUARANTEE, "admission-bounded-cooperative");
         assert_eq!(crate::PROTOCOL_VERSION, 25);
+    }
+
+    #[test]
+    fn sync_guarantee_passes_known_labels_through_and_never_upgrades() {
+        use libra_governor_domain::sync_record::SyncGuarantee as G;
+        assert_eq!(
+            sync_guarantee_for_label(SHARED_BUDGET_GUARANTEE),
+            G::AdmissionBoundedCooperative
+        );
+        assert_eq!(
+            sync_guarantee_for_label(SHARED_BUDGET_GUARANTEE_GATEWAY),
+            G::GatewayReservedModelledWorstCase
+        );
+        assert_eq!(
+            sync_guarantee_for_label(SHARED_BUDGET_GUARANTEE_ENTERPRISE),
+            G::AdmissionBoundedCooperativeAuthorityReserved
+        );
+        for other in [
+            "",
+            "hard-cap",
+            "none",
+            "Admission-Bounded-Cooperative",
+            "gateway-reserved",
+        ] {
+            assert_eq!(sync_guarantee_for_label(other), G::Unknown, "{other:?}");
+        }
     }
 }

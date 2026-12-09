@@ -278,3 +278,28 @@ attestations; this is labelled, not corrected.
 - `fresh_salt` uses two v4 UUIDs, which is 244 random bits (12 are fixed version/variant), adequate for HMAC keying; keep the wording "OS random source" accurate or draw 32 bytes directly.
 - `sync_tick::write_credential` calls `set_permissions` on the credential directory by path, which follows a symlink; and the parent directory is not fsynced after the rename.
 - The monthly pool id suffix is rebuilt in `sync_cmd.rs`; the daemon's `shared_budget.rs` keeps its own private `POOL_PREFIX`. A shared domain constant would remove the duplicate.
+
+## G0 and G1 (HORO-2936): guarantee at receipt, schema 0.2
+
+**G0 as built (no schema change).** `LedgerStore::insert_receipt_with_sync_guarantee` takes the label as an argument (`insert_receipt` keeps `unknown`); the ledger neither derives nor upgrades it. The daemon computes it in `finalize_with_usage` with `shared_budget::running_sync_guarantee(ledger, rt, session_id, provider)`; the mapping is in ADR-0028 D10 (gateway slug only for a Claude task routed through a held gateway; `unknown` for a changed budget file, a bypassing session and any Codex task; `none` for no budget file). Tested through `running_sync_guarantee` against the real runtime and ledger (`crates/daemon/tests/shared_budget_gateway_hooks.rs`, module `sync_guarantee`). Not tested: the call inside `finalize_with_usage` itself and the `execution_owner.rs` call site (both need a full task and plan fixture); a restart between admit and finalize is undetectable. Not compiled or run here (code-only slice).
+
+**G1 as built.** `schemas/sync/0.2/` (task-record, batch, examples, `replan-` and `exceptions-` cohorts, `validate.py` with negatives); ADR-0028 D10. `0.1` is untouched and is still what the build embeds.
+
+Points to confirm:
+- `replan.by_trigger` is nullable (the request had a plain object): with no ledger data `count` and `by_trigger` are `null` and `final_state` is `unknown`, so unknown is never 0. The schema enforces the pairing.
+- `replan.count` is automatic replans only; `by_trigger.manual` counts manual replans, so the two need not agree.
+- Kind enums are listed ascending and the arrays must be sorted; the order is checked by `validate.py` and must be checked by the receiver (JSON Schema cannot).
+- `record_id` keeps the 0.1 UUID namespace (a record id names a revision, not a schema version).
+- `unknown` replan data on real hooks sessions, and whether a Deny or ApprovalRequired task always reaches `insert_receipt`, are NOT_VERIFIED (inherited from the views design).
+
+**Files G2 (Rust emission) will touch.**
+- `crates/domain/src/sync_record.rs`: embed `schemas/sync/0.2`, `SyncTaskRecordV2` with `replan` and `admission` closed types, new `RECORD_SCHEMA_VERSION`, digest pin test (`validate.py --print-digest`).
+- `crates/ledger/src/sync_outbox.rs`: build V2 in `enqueue_active`, `facts_digest`, revision handling, digest-change pause tests.
+- `crates/ledger/src/task_facts.rs` and `crates/ledger/src/dashboard.rs` (`DashboardTaskRow`/`task_rows_on`): read `replan_state`, `replan_events.trigger` and `plans.admission_json` (variant names only; never `detail`, `provider_id`, `reason`).
+- `crates/sync-client/src/envelope.rs`: batch constant `libra.sync.batch/0.2` and its tests.
+- `crates/domain/tests/gj3_golden.rs`: point at the 0.2 fixtures.
+- `crates/cli/src/sync_cmd.rs` and `sync_view.rs`, `crates/cli/src/dashboard_model.rs` (`SYNC_SCHEMA_VERSION`): preview field list and version string.
+- `web/apps/local-dashboard/src/features/sync/syncFields.ts` and `screens.test.tsx`; `docs/egress-inventory.md` row 18; `docs/api/libra-local-dashboard-v1.yaml` if the field list is documented there.
+- A canary test that no detail or provider string can reach the serialized record.
+
+**Proposal only (not added).** No further field was found necessary for the drill-down. One candidate for the forecast view is `duration_p50_ms` (the record has only the P90 duration); it would be a new schema revision and a new digest, so it should ride with the next change, not this one.
