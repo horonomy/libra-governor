@@ -180,8 +180,8 @@ describe("Sync", () => {
     expect(screen.getByText(/coverage unknown for these tasks/)).toBeInTheDocument();
   });
 
-  it("the field list matches schemas/sync/0.1/task-record.schema.json", () => {
-    const path = resolve(import.meta.dirname, "../../../../../schemas/sync/0.1/task-record.schema.json");
+  it("the field list matches schemas/sync/0.2/task-record.schema.json", () => {
+    const path = resolve(import.meta.dirname, "../../../../../schemas/sync/0.2/task-record.schema.json");
     const schema = JSON.parse(readFileSync(path, "utf8")) as { properties: Record<string, unknown> };
     expect([...SYNC_RECORD_FIELDS].sort()).toEqual(Object.keys(schema.properties).sort());
   });

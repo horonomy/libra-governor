@@ -220,7 +220,7 @@ export interface components {
             not_covered?: string[];
         };
         /**
-         * @description Same enum as `schemas/sync/0.1/task-record.schema.json` `guarantee`,
+         * @description Same enum as `schemas/sync/0.2/task-record.schema.json` `guarantee`,
          *     mapped 1:1 from the status `guarantee` string (ADR-0028 D5 table):
          *     `SHARED_BUDGET_GUARANTEE`, `SHARED_BUDGET_GUARANTEE_GATEWAY`,
          *     `SHARED_BUDGET_GUARANTEE_ENTERPRISE` in
@@ -371,7 +371,7 @@ export interface components {
              */
             sync_state: "not_enrolled" | "enrolled_unapproved" | "active" | "paused_by_operator" | "paused_schema_change" | "disabled";
             /** @constant */
-            schema_version: "libra.sync.task-record/0.1";
+            schema_version: "libra.sync.task-record/0.2";
             field_set_digest?: string | null;
             approved_field_set_digest?: string | null;
             outbox_pending: number;

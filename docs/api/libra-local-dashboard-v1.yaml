@@ -35,7 +35,7 @@ info:
       the status document unchanged, which includes local identifiers
       (`state_dir`, `config.path`, executor `session_id` and `agent_id`).
       They are returned to the local browser as-is and are NEVER synced: the
-      sync record (`schemas/sync/0.1`) has no such fields. The "no paths or
+      sync record (`schemas/sync/0.2`) has no such fields. The "no paths or
       secrets" rule below applies to this API's own `reason` strings, not to
       the embedded status document.
 
@@ -306,7 +306,7 @@ components:
       type: string
       enum: [admission_bounded_cooperative, gateway_reserved_modelled_worst_case, admission_bounded_cooperative_authority_reserved, none, unknown]
       description: |
-        Same enum as `schemas/sync/0.1/task-record.schema.json` `guarantee`,
+        Same enum as `schemas/sync/0.2/task-record.schema.json` `guarantee`,
         mapped 1:1 from the status `guarantee` string (ADR-0028 D5 table):
         `SHARED_BUDGET_GUARANTEE`, `SHARED_BUDGET_GUARANTEE_GATEWAY`,
         `SHARED_BUDGET_GUARANTEE_ENTERPRISE` in
@@ -508,7 +508,7 @@ components:
               type: string
               enum: [not_enrolled, enrolled_unapproved, active, paused_by_operator, paused_schema_change, paused_delivery, disabled]
               description: "`not_enrolled` is the default; sync is off. Outbox rows are written only in `active`: nothing accumulates while enrolled-but-unapproved, paused or disabled (ADR-0028 D6)."
-            schema_version: { const: libra.sync.task-record/0.1 }
+            schema_version: { const: libra.sync.task-record/0.2 }
             field_set_digest: { type: [string, "null"], pattern: "^[0-9a-f]{64}$" }
             approved_field_set_digest: { type: [string, "null"], pattern: "^[0-9a-f]{64}$" }
             outbox_pending: { type: integer, minimum: 0 }
