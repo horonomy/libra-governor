@@ -506,7 +506,7 @@ components:
           properties:
             sync_state:
               type: string
-              enum: [not_enrolled, enrolled_unapproved, active, paused_by_operator, paused_schema_change, disabled]
+              enum: [not_enrolled, enrolled_unapproved, active, paused_by_operator, paused_schema_change, paused_delivery, disabled]
               description: "`not_enrolled` is the default; sync is off. Outbox rows are written only in `active`: nothing accumulates while enrolled-but-unapproved, paused or disabled (ADR-0028 D6)."
             schema_version: { const: libra.sync.task-record/0.1 }
             field_set_digest: { type: [string, "null"], pattern: "^[0-9a-f]{64}$" }

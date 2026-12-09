@@ -260,6 +260,25 @@ attestations; this is labelled, not corrected.
   256 KiB response, 10 s connect, 30 s total), so a caller can lower but never
   raise them.
 
+## B3 as built (HORO-2912)
+
+- Commands: `sync enroll | approve --expect <digest> | status [--json] | preview --json | pause | resume | disable --yes` (`crates/cli/src/sync_cmd.rs`, thin over the ledger state machine). The status document is shared with the dashboard (`sync_view.rs`).
+- `enroll` reads the credential from stdin only, validates and stores it via the daemon's `write_credential` (`<state dir>/sync/credential`, 0600, `O_NOFOLLOW` temp file renamed into place) and rolls the enrolment back if the file cannot be written. A fresh 32-byte salt (two v4 UUIDs from the OS CSPRNG, so 244 random bits) is generated on every enrolment. The credential is validated (visible ASCII, no whitespace, at most 512 bytes) before any ledger state is touched, and a terminal on stdin is refused.
+- **`--allow-private-network` needs `--confirm-private-network`** (decision recorded: an ordinary explicit flag was judged too easy to type by habit; the confirmation flag names what is being allowed and what stays refused). Neither flag exists without the other.
+- `approve --expect` must equal this build's field-set digest, which `sync preview --json` and `sync status` print first-class. The policy fingerprint input is the canonical JSON of `<state dir>/shared-budget.json`; **with no shared budget file it is the fixed marker `{"shared_budget":"not_configured"}`** (open decision: whether sync should require a configured shared budget). The pool id is the stable `metered:local-budget/monthly` (the `-YYYY-MM` suffix is stripped).
+- `preview --json` prints the field names (from the embedded schema), the digest, and the queued records exactly as stored (up to 100), plus the unreported `sync_gap`. Before approval nothing is queued, so `records` is empty; there is no synthetic sample.
+- `disable --yes` deletes the stored credential first (idempotent), then clears the queue and dead letters; if the credential cannot be removed, state is left unchanged and the command fails. `pause`, `resume`, `approve` and `disable` never create a ledger on a fresh install. `approve` warns on stderr when no usable credential is stored.
+- Not added: a `sync new-installation-id` helper (D-7 stays open); the installation UUID is passed to `enroll` (control-plane-first order).
+
+
+### B3 follow-ups (not done in this slice)
+
+- `canonical_policy` reads `shared-budget.json` unbounded and follows symlinks. Local-only and the content is only HMAC'd in the ledger, so low risk; bound the read and refuse symlinks.
+- Credential `write_credential` calls `set_permissions` on the `sync/` directory, which follows a symlink if `sync` is one, and does not fsync the parent directory after the rename. Both minor (user-owned state dir).
+- `fresh_salt` uses two v4 UUIDs, which is 244 random bits (12 are fixed version/variant), adequate for HMAC keying; keep the wording "OS random source" accurate or draw 32 bytes directly.
+- `sync_tick::write_credential` calls `set_permissions` on the credential directory by path, which follows a symlink; and the parent directory is not fsynced after the rename.
+- The monthly pool id suffix is rebuilt in `sync_cmd.rs`; the daemon's `shared_budget.rs` keeps its own private `POOL_PREFIX`. A shared domain constant would remove the duplicate.
+
 ## G0 and G1 (HORO-2936): guarantee at receipt, schema 0.2
 
 **G0 as built (no schema change).** `LedgerStore::insert_receipt_with_sync_guarantee` takes the label as an argument (`insert_receipt` keeps `unknown`); the ledger neither derives nor upgrades it. The daemon computes it in `finalize_with_usage` with `shared_budget::running_sync_guarantee(ledger, rt, session_id, provider)`; the mapping is in ADR-0028 D10 (gateway slug only for a Claude task routed through a held gateway; `unknown` for a changed budget file, a bypassing session and any Codex task; `none` for no budget file). Tested through `running_sync_guarantee` against the real runtime and ledger (`crates/daemon/tests/shared_budget_gateway_hooks.rs`, module `sync_guarantee`). Not tested: the call inside `finalize_with_usage` itself and the `execution_owner.rs` call site (both need a full task and plan fixture); a restart between admit and finalize is undetectable. Not compiled or run here (code-only slice).

@@ -34,7 +34,6 @@ use time::OffsetDateTime;
 const LIVE_CACHE_FLOOR: Duration = Duration::from_secs(2);
 /// Page size used when scanning tasks for metrics or for a filtered list.
 const SCAN_PAGE: u32 = 500;
-const SYNC_SCHEMA_VERSION: &str = "libra.sync.task-record/0.1";
 
 /// Where the live budget document comes from. The real source asks the
 /// daemon read-only; tests inject a fixed document.
@@ -451,35 +450,34 @@ impl DashboardReadModel for LedgerReadModel {
                     "gateway": cov(&a.coverage.gateway),
                     "codex": cov(&a.coverage.codex),
                 },
-                // No sync client exists in this build, so no record can have
-                // been dropped before delivery.
+                // This local aggregation is never fed sync batches, so the count
+                // is 0 here; the ledger's own gap count is in the `sync` status.
                 "sync_gap_count": a.sync_gap_count,
             }),
         ))
     }
 
     fn sync_status(&self) -> Result<Value, ReadError> {
-        // The metadata-sync client is a later lane (ADR-0028 D6); nothing is
-        // enrolled, queued or sent by this build.
-        Ok(with(
-            view("ok", None),
-            json!({
-                "sync_state": "not_enrolled",
-                "schema_version": SYNC_SCHEMA_VERSION,
-                "field_set_digest": Value::Null,
-                "approved_field_set_digest": Value::Null,
-                "outbox_pending": 0,
-                "sync_gap_count": 0,
-                "pause_reason": Value::Null,
-                "record_conflict": 0,
-                "dead_lettered": {},
-                "batch_conflict": 0,
-                "pause_detail": Value::Null,
-                "consecutive_failures": 0,
-                "last_ack_at": Value::Null,
-                "next_retry_at": Value::Null,
-            }),
-        ))
+        // The same document `libra-governor sync status` prints: states,
+        // counts and fixed reason codes only (never record content, the salt
+        // or the credential). Read-only; the dashboard cannot enrol, pause or
+        // send.
+        let (state, doc) = match self.open_ledger()? {
+            LedgerOpen::Ready(store) => match crate::sync_view::load(&store) {
+                Ok(doc) => (view("ok", None), doc),
+                Err(_) => (
+                    view("unavailable", Some("the sync state could not be read")),
+                    crate::sync_view::not_enrolled(),
+                ),
+            },
+            // No ledger yet: sync is off.
+            LedgerOpen::Missing => (view("ok", None), crate::sync_view::not_enrolled()),
+            LedgerOpen::Unavailable(reason) => (
+                view("unavailable", Some(&reason)),
+                crate::sync_view::not_enrolled(),
+            ),
+        };
+        Ok(with(state, Value::Object(doc)))
     }
 }
 
@@ -786,6 +784,53 @@ mod tests {
             assert!(a[k]["value"].is_null(), "{k}");
             assert_eq!(a[k]["basis"], "unknown");
             assert_eq!(a[k]["source"], "unknown");
+        }
+    }
+
+    #[test]
+    fn the_sync_page_shows_the_real_state_without_secrets() {
+        use libra_governor_ledger::SyncApproval;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ledger.sqlite3");
+        let mut store = LedgerStore::open(&path).unwrap();
+        store
+            .sync_enroll(
+                uuid::Uuid::new_v4(),
+                [9; 32],
+                "https://sync.example.test/private/path",
+                false,
+            )
+            .unwrap();
+        let m = model_with(Some(path.clone()), json!({}));
+        let enrolled = m.sync_status().unwrap();
+        assert_eq!(enrolled["sync_state"], "enrolled_unapproved");
+        assert_eq!(enrolled["outbox_pending"], 0);
+        let digest = libra_governor_domain::sync_record::field_set_digest();
+        assert_eq!(enrolled["field_set_digest"], digest);
+        store
+            .sync_approve(
+                &digest,
+                &SyncApproval {
+                    local_pool_id: "metered:local-budget/monthly".into(),
+                    canonical_policy: b"{}".to_vec(),
+                    member_alias: None,
+                    pricing_version: "p".into(),
+                },
+            )
+            .unwrap();
+        store
+            .sync_pause_delivery("unexpected_response:records_count_invalid")
+            .unwrap();
+        drop(store);
+        let paused = m.sync_status().unwrap();
+        assert_eq!(paused["sync_state"], "paused_delivery");
+        assert_eq!(paused["approved_field_set_digest"], digest);
+        assert_eq!(paused["pause_reason"], "unexpected_response");
+        assert_eq!(paused["pause_detail"], "records_count_invalid");
+        // Counts and codes only: no endpoint, salt or credential anywhere.
+        let text = paused.to_string().to_lowercase();
+        for forbidden in ["sync.example.test", "private/path", "salt", "credential"] {
+            assert!(!text.contains(forbidden), "{forbidden}");
         }
     }
 }

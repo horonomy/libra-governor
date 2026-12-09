@@ -291,12 +291,101 @@ struct TickPaths {
     log_path: PathBuf,
 }
 
-fn credential_path(paths: &TickPaths) -> PathBuf {
-    paths
-        .ledger_path
+/// Where the sync credential lives for the ledger at `ledger_path`:
+/// `<state dir>/sync/credential`.
+pub fn credential_path_for(ledger_path: &Path) -> PathBuf {
+    ledger_path
         .parent()
         .unwrap_or_else(|| Path::new("."))
         .join(CREDENTIAL_RELATIVE)
+}
+
+fn credential_path(paths: &TickPaths) -> PathBuf {
+    credential_path_for(&paths.ledger_path)
+}
+
+/// Why a credential could not be stored. Never carries the value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CredentialWriteError {
+    /// Not visible ASCII without whitespace, or empty or over 512 bytes.
+    Invalid,
+    Io,
+}
+
+/// Store the credential for the ledger at `ledger_path`: the `sync` directory
+/// is `0700`, the file is created exclusively as a temporary `0600` file with
+/// `O_NOFOLLOW` and renamed into place, so a reader never sees a partial or
+/// loosely permissioned file. The value is never logged or placed in an error.
+pub fn write_credential(ledger_path: &Path, value: &str) -> Result<(), CredentialWriteError> {
+    use std::io::Write;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+
+    sc::Credential::new(value).map_err(|_| CredentialWriteError::Invalid)?;
+    let path = credential_path_for(ledger_path);
+    let dir = path.parent().ok_or(CredentialWriteError::Io)?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+        .and_then(|()| std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)))
+        .map_err(|_| CredentialWriteError::Io)?;
+    let tmp = dir.join(format!(".credential.{}.tmp", uuid::Uuid::new_v4().simple()));
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&tmp)
+        .and_then(|mut f| {
+            f.write_all(value.as_bytes())?;
+            f.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&tmp, &path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(CredentialWriteError::Io);
+    }
+    Ok(())
+}
+
+/// Delete the stored credential (idempotent: absent is success).
+pub fn remove_credential(ledger_path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(credential_path_for(ledger_path)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// Whether a credential the daemon could use is stored: the same file checks
+/// as [`read_credential`] (not a symlink, a regular file, owned by the
+/// effective user, mode `0600` or stricter, at most 1 KiB) without reading the
+/// value. `O_NONBLOCK` keeps a FIFO planted at the path from blocking the open.
+pub fn credential_present(ledger_path: &Path) -> bool {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let Ok(file) = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(credential_path_for(ledger_path))
+    else {
+        return false;
+    };
+    let Ok(meta) = file.metadata() else {
+        return false;
+    };
+    meta.file_type().is_file()
+        && meta.len() <= MAX_CREDENTIAL_BYTES
+        && meta.uid() == rustix::process::geteuid().as_raw()
+        && meta.mode() & 0o077 == 0
+}
+
+/// Check a credential value against the rules the sync client applies (visible
+/// ASCII, no whitespace, at most 512 bytes) without storing or logging it, so
+/// a caller can refuse a bad value before touching any other state.
+pub fn validate_credential(value: &str) -> Result<(), CredentialWriteError> {
+    sc::Credential::new(value)
+        .map(|_| ())
+        .map_err(|_| CredentialWriteError::Invalid)
 }
 
 fn build_sender(
@@ -936,5 +1025,104 @@ mod tests {
             read_credential(dir.path()).unwrap_err(),
             CredentialProblem::Unusable
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_credential_stores_a_private_file_the_reader_accepts() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = dir.path().join("ledger.sqlite3");
+        assert!(!credential_present(&ledger));
+        write_credential(&ledger, "tok-abc-123").unwrap();
+        assert!(credential_present(&ledger));
+        let path = credential_path_for(&ledger);
+        assert_eq!(path, dir.path().join("sync").join("credential"));
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&path), 0o600);
+        assert_eq!(mode(path.parent().unwrap()), 0o700);
+        assert!(read_credential(&path).is_ok());
+        // Overwriting replaces it, and no temporary file is left behind.
+        write_credential(&ledger, "tok-def-456").unwrap();
+        let leftovers: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(leftovers.len(), 1, "{leftovers:?}");
+    }
+
+    #[test]
+    fn write_credential_refuses_an_unusable_value_and_creates_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = dir.path().join("ledger.sqlite3");
+        for bad in ["", "has space", "line\nbreak", &"x".repeat(513)] {
+            assert_eq!(
+                write_credential(&ledger, bad).unwrap_err(),
+                CredentialWriteError::Invalid
+            );
+        }
+        assert!(!credential_present(&ledger));
+        assert!(!dir.path().join("sync").exists());
+    }
+
+    #[test]
+    fn remove_credential_is_idempotent() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = dir.path().join("ledger.sqlite3");
+        remove_credential(&ledger).unwrap();
+        write_credential(&ledger, "tok").unwrap();
+        remove_credential(&ledger).unwrap();
+        assert!(!credential_present(&ledger));
+        remove_credential(&ledger).unwrap();
+    }
+
+    #[test]
+    fn credential_present_applies_the_readers_file_checks() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = dir.path().join("ledger.sqlite3");
+        let path = credential_path_for(&ledger);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+
+        // A private regular file counts.
+        std::fs::write(&path, "tok").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(credential_present(&ledger));
+
+        // A group/world-readable file is not usable.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(!credential_present(&ledger));
+
+        // An oversize file is not usable.
+        std::fs::write(&path, "x".repeat(1025)).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(!credential_present(&ledger));
+        std::fs::remove_file(&path).unwrap();
+
+        // A symlink (even to a good file) is not followed.
+        let target = dir.path().join("elsewhere");
+        std::fs::write(&target, "tok").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        assert!(!credential_present(&ledger));
+        std::fs::remove_file(&path).unwrap();
+
+        // A directory is not a credential.
+        std::fs::create_dir(&path).unwrap();
+        assert!(!credential_present(&ledger));
+    }
+
+    #[test]
+    fn validate_credential_matches_what_write_credential_accepts() {
+        assert!(validate_credential("tok-1").is_ok());
+        for bad in ["", "has space", "tab\there", "new\nline", "caf\u{e9}"] {
+            assert_eq!(
+                validate_credential(bad).unwrap_err(),
+                CredentialWriteError::Invalid,
+                "{bad:?}"
+            );
+        }
+        assert!(validate_credential(&"x".repeat(512)).is_ok());
+        assert!(validate_credential(&"x".repeat(513)).is_err());
     }
 }
