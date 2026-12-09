@@ -390,11 +390,18 @@ HORO-2936. The contract is slice G1; Rust emission is slice G2 (built, below).
   record. The facts come from the local ledger when the receipt is written, in
   the same transaction as before:
   - `replan.count` is `replan_state.auto_replan_count` (a task that never
-    replanned has no row: a known 0); `replan.by_trigger` counts that task's
+    replanned has no row: a known 0, which holds on the hooks path; a task that
+    closes with no replan evaluation at all, for example a gateway-only task,
+    also reads as that 0 and `stable`); `replan.by_trigger` counts that task's
     `replan_events` by their closed `trigger`; `replan.final_state` follows the
     daemon's own mapping (count at or over `max_auto_replans` is
     `escalated_awaiting_approval`, any count above 0 is `replanned`, else
-    `stable`). The budget is passed by the daemon at receipt
+    `stable`). `escalated_awaiting_approval` is inferred from the budget, not from
+    a recorded escalation event, and `max_auto_replans` is the configuration at
+    receipt time; `max_auto_replans = 0` reports every task as escalated, as the
+    daemon's own status display does. `gj3.loop_detected` is unchanged and can
+    be `false` while `replan.by_trigger.possible_tool_loop` is above 0. The
+    budget is passed by the daemon at receipt
     (`SyncReceiptContext`). If the budget was not passed, a trigger text is
     outside the closed set, the ledger cannot be read, or the automatic events
     do not add up to the counter, the whole block is unknown: `count` and
@@ -403,7 +410,10 @@ HORO-2936. The contract is slice G1; Rust emission is slice G2 (built, below).
     (the earliest plan that replaces none), mapped to variant names only. No
     stored verdict is `not_evaluated`; no such plan or an unreadable verdict is
     `unknown`; an approval or deny verdict listing no kind is `unknown`. The
-    stored verdict is whatever admission persisted on that plan; whether a
+    stored verdict is whatever admission persisted on that plan after any external
+    approval policy decision (an externally approved plan is stored, and sent,
+    as `admit`; an external rejection is `deny` with `external_policy_rejected`);
+    whether a
     human later granted an approval is not recorded and not inferred. `approval_kinds` and `deny_kinds` are unique and sorted.
   - A change in either block is a new revision of the task, like any other fact.
 - **Digest change and re-approval (built).** Any schema change alters the
@@ -413,11 +423,15 @@ HORO-2936. The contract is slice G1; Rust emission is slice G2 (built, below).
   `sync_pause_if_schema_changed` on every pass that finds sync active and due
   (the first one interval after the daemon starts; a task closed sooner pauses
   it through the enqueue path),
-  so an installation approved under 0.1 (`active`, `paused_by_operator` or
-  `paused_delivery`) goes to `paused_schema_change` before anything is leased;
+  so an installation approved under 0.1 and `active` goes to
+  `paused_schema_change` before anything is leased (`paused_by_operator` and
+  `paused_delivery` installations send nothing and convert through `sync
+  approve`, or after `sync resume` on the next tick);
   nothing is sent until the operator runs `sync approve --expect <new digest>`
   (which is also accepted before the first tick, from an `active` or paused
-  state whose approved digest is not this build's). Rows queued under the 0.1
+  state whose approved digest is not this build's; an explicit approval from
+  `paused_by_operator` ends `active`, because the operator re-consents with the
+  new digest). Rows queued under the 0.1
   digest stay queued and unsent until then (they show in `outbox_pending`) and
   are dead-lettered as `schema_changed` and counted in `sync_gap` at that
   approval. There is no automatic backfill and no
