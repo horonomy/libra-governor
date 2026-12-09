@@ -1,9 +1,12 @@
-# libra.sync/0.2 (contract only: nothing emits it yet)
+# libra.sync/0.2 (emitted by the Governor since slice G2)
 
 0.1 plus two closed blocks, `replan` and `admission`
 ([ADR-0028](../../../docs/adr/0028-local-dashboard-and-metadata-sync.md) D10).
-`schemas/sync/0.1/` is unchanged and is still what this build embeds and sends.
-No Governor code reads or writes 0.2 until slice G2.
+`schemas/sync/0.1/` is unchanged and is kept as the published contract of the
+earlier version; this build embeds and sends 0.2 (digest pinned in
+`crates/domain/src/sync_record.rs`, checked against the files here). An
+installation approved under 0.1 pauses until the operator approves the new
+digest (ADR-0028 D10).
 
 | File | Purpose |
 |---|---|

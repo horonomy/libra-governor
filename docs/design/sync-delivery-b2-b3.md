@@ -292,7 +292,9 @@ Points to confirm:
 - `record_id` keeps the 0.1 UUID namespace (a record id names a revision, not a schema version).
 - `unknown` replan data on real hooks sessions, and whether a Deny or ApprovalRequired task always reaches `insert_receipt`, are NOT_VERIFIED (inherited from the views design).
 
-**Files G2 (Rust emission) will touch.**
+**G2 as built (HORO-2936).** `sync_record.rs` embeds 0.2 and adds the closed `SyncReplan` and `SyncAdmission` types (the Rust type keeps the name `SyncTaskRecordV1`); `LedgerStore::insert_receipt_with_sync_context` takes the guarantee and the running replan budget (`insert_receipt_with_sync_guarantee` delegates with no budget, which makes `replan` unknown); `enqueue_active` reads `replan_state`, `replan_events.trigger` and the initial plan's `admission_json`. Digest change: B2/B3 already had `paused_schema_change`, the `schema_changed` dead-letter at `sync approve`, and the pause inside `enqueue_active` and `sync resume`; G2 adds only `sync_pause_if_schema_changed`, called by the tick on every pass (a receipt closed before the first pass pauses through the existing enqueue path). Preview filters records of an older schema. NOT_VERIFIED here: the embedded dashboard bundle (`crates/local-ui/assets`) still contains the 0.1 literal and must be regenerated with `scripts/local-ui-assets.py generate`; the pause is not exercised through a real daemon restart.
+
+**Files G2 (Rust emission) was expected to touch (original list).**
 - `crates/domain/src/sync_record.rs`: embed `schemas/sync/0.2`, `SyncTaskRecordV2` with `replan` and `admission` closed types, new `RECORD_SCHEMA_VERSION`, digest pin test (`validate.py --print-digest`).
 - `crates/ledger/src/sync_outbox.rs`: build V2 in `enqueue_active`, `facts_digest`, revision handling, digest-change pause tests.
 - `crates/ledger/src/task_facts.rs` and `crates/ledger/src/dashboard.rs` (`DashboardTaskRow`/`task_rows_on`): read `replan_state`, `replan_events.trigger` and `plans.admission_json` (variant names only; never `detail`, `provider_id`, `reason`).
