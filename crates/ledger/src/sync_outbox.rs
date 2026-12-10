@@ -2264,7 +2264,7 @@ mod tests {
 
     /// A store that was approved under another build's digest (0.1 in the field).
     fn approved_under_an_older_digest() -> LedgerStore {
-        let mut s = queued_store(2);
+        let s = queued_store(2);
         s.conn
             .execute("UPDATE sync_state SET approved_digest = 'old'", [])
             .unwrap();
