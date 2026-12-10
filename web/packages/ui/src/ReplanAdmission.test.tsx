@@ -123,14 +123,25 @@ describe("AdmissionSection", () => {
 });
 
 describe("accessibility (axe)", () => {
-  it("has no violations", async () => {
+  // One document per case: a page renders each section once, and two sections with the
+  // same accessible name in one document trip axe's landmark-unique rule.
+  it("has no violations with data", async () => {
     const { container } = render(
       <main>
         <h1>Task</h1>
         <ReplanSection replan={{ count: 1, by_trigger: { possible_tool_loop: 1, tool_call_count_exceeded: 0, manual: 0 }, final_state: "replanned" }} />
         <AdmissionSection admission={{ verdict: "deny", approval_kinds: [], deny_kinds: ["time_exceeds_hard_ceiling"] }} />
-        <ReplanSection replan={null} id="replan-missing" />
-        <AdmissionSection admission={undefined} id="admission-missing" />
+      </main>,
+    );
+    expect((await axe(container)).violations).toEqual([]);
+  });
+
+  it("has no violations when the Governor version did not report", async () => {
+    const { container } = render(
+      <main>
+        <h1>Task</h1>
+        <ReplanSection replan={null} />
+        <AdmissionSection admission={undefined} />
       </main>,
     );
     expect((await axe(container)).violations).toEqual([]);
