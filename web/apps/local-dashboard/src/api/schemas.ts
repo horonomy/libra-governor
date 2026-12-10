@@ -193,7 +193,7 @@ export const SyncResponse = view({
     "paused_schema_change",
     "disabled",
   ]),
-  schema_version: z.literal("libra.sync.task-record/0.1"),
+  schema_version: z.literal("libra.sync.task-record/0.2"),
   field_set_digest: Digest.nullish(),
   approved_field_set_digest: Digest.nullish(),
   outbox_pending: count,

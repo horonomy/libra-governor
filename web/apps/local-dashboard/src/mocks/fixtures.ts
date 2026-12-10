@@ -177,7 +177,7 @@ const digest = "9f2c6a1e4b7d03c85a1f6e2d9b4c7a0e3f5d8b1c6a2e9f4d7b0c3a5e8f1d6b2c
 const syncOk: SyncResponseT = {
   ...view("ok"),
   sync_state: "not_enrolled",
-  schema_version: "libra.sync.task-record/0.1",
+  schema_version: "libra.sync.task-record/0.2",
   field_set_digest: digest,
   approved_field_set_digest: null,
   outbox_pending: 0,

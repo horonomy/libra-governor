@@ -59,7 +59,7 @@ pub use gateway::{GatewayRequestClose, GatewayRequestOpen};
 pub use migrations::latest_known_version;
 pub use sync_outbox::{
     SyncApproval, SyncDeliveryContext, SyncDisposition, SyncLeasedBatch, SyncLeasedRecord,
-    SyncLifecycle, SyncStateRow, SYNC_DEAD_LETTER_ROW_CAP, SYNC_OUTBOX_ROW_CAP,
+    SyncLifecycle, SyncReceiptContext, SyncStateRow, SYNC_DEAD_LETTER_ROW_CAP, SYNC_OUTBOX_ROW_CAP,
 };
 pub use task_facts::{task_facts_view, ClosedTaskFacts, TaskFactsView};
 

@@ -21,14 +21,28 @@
 use std::collections::BTreeMap;
 
 use libra_governor_domain::sync_record::{
-    self, SyncCoverage, SyncGuarantee, SyncRecordInputs, SyncTaskRecordV1,
+    self, SyncAdmission, SyncCoverage, SyncGuarantee, SyncRecordInputs, SyncReplan,
+    SyncReplanByTrigger, SyncTaskRecordV1,
 };
+use libra_governor_domain::{Admission, ReplanTriggerKind};
 use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
 use crate::{task_facts_view, DashboardTaskFilter, LedgerError, LedgerStore};
+
+/// What the writer of a receipt knows that the ledger cannot derive: the
+/// guarantee label of the enforcement mode that was running (ADR-0028 D5) and
+/// the automatic-replan budget in force (D10). Both are recorded as given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SyncReceiptContext {
+    pub guarantee: SyncGuarantee,
+    /// `ReplanHysteresisConfig::max_auto_replans` of the running daemon.
+    /// `None` leaves the record's `replan` block unknown rather than assuming
+    /// a budget.
+    pub max_auto_replans: Option<u32>,
+}
 
 /// Maximum queued rows. The ADR names a row cap but no value; on overflow the
 /// oldest unleased rows are dropped and counted in `sync_gap`.
@@ -332,7 +346,8 @@ impl LedgerStore {
     }
 
     /// Approve the exact field-set digest: `enrolled_unapproved | paused_schema_change
-    /// -> active`. Rows serialized under an older digest are dead-lettered with
+    /// -> active` (also from an `active` or paused state whose approved digest is
+    /// not this build's, which is a schema pause not yet recorded). Rows serialized under an older digest are dead-lettered with
     /// reason `schema_changed` and counted in `sync_gap`; nothing already
     /// closed is back-filled.
     pub fn sync_approve(
@@ -364,11 +379,20 @@ impl LedgerStore {
         let now = now_text();
         let tx =
             crate::transaction::begin(&mut self.conn, rusqlite::TransactionBehavior::Immediate)?;
-        let st = read_state(&tx)?.state;
-        if !matches!(
-            st,
-            SyncLifecycle::EnrolledUnapproved | SyncLifecycle::PausedSchemaChange
-        ) {
+        let state = read_state(&tx)?;
+        // An installation approved under another digest is a schema pause even
+        // if no tick or receipt has moved it there yet (the daemon may be
+        // stopped after an upgrade), so the operator can re-consent at once.
+        let stale_approval = matches!(
+            state.state,
+            SyncLifecycle::Active | SyncLifecycle::PausedByOperator | SyncLifecycle::PausedDelivery
+        ) && state.approved_digest.as_deref() != Some(current.as_str());
+        if !stale_approval
+            && !matches!(
+                state.state,
+                SyncLifecycle::EnrolledUnapproved | SyncLifecycle::PausedSchemaChange
+            )
+        {
             return Err(state_err("approval needs an enrolled, unapproved sync"));
         }
         // The salt never leaves the ledger: both HMACs are computed here.
@@ -428,6 +452,44 @@ impl LedgerStore {
         set_state(&tx, to, reason, &now)?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// A build whose field-set digest differs from the one the operator
+    /// approved pauses an enrolled installation: `active | paused_by_operator
+    /// | paused_delivery -> paused_schema_change` (ADR-0028 D6, D10). Nothing is
+    /// sent until `sync approve --expect <new digest>`, which dead-letters the
+    /// rows queued under the old digest as `schema_changed` and counts them in
+    /// `sync_gap`; there is no backfill and no silent consent migration. It
+    /// touches only the sync state row, never admission, budgets or replanning.
+    /// Returns whether the state changed. A matching digest, or an installation
+    /// that is not yet approved, is left alone and takes no write lock.
+    pub fn sync_pause_if_schema_changed(&mut self) -> Result<bool, LedgerError> {
+        let current = sync_record::field_set_digest();
+        let needs_pause = |st: &SyncStateRow| {
+            matches!(
+                st.state,
+                SyncLifecycle::Active
+                    | SyncLifecycle::PausedByOperator
+                    | SyncLifecycle::PausedDelivery
+            ) && st.approved_digest.as_deref() != Some(current.as_str())
+        };
+        if !needs_pause(&read_state(&self.conn)?) {
+            return Ok(false);
+        }
+        let now = now_text();
+        let tx =
+            crate::transaction::begin(&mut self.conn, rusqlite::TransactionBehavior::Immediate)?;
+        if !needs_pause(&read_state(&tx)?) {
+            return Ok(false);
+        }
+        set_state(
+            &tx,
+            SyncLifecycle::PausedSchemaChange,
+            Some("schema_changed"),
+            &now,
+        )?;
+        tx.commit()?;
+        Ok(true)
     }
 
     /// `paused_by_operator | paused_delivery -> active`. A schema pause needs
@@ -923,7 +985,11 @@ fn dead_letter_lease(
 
 /// Called inside the receipt-insert transaction. Never returns an error: a
 /// failure rolls back only the enqueue and is counted as a lost record.
-pub(crate) fn after_receipt_recorded(conn: &Connection, task_id: &str, guarantee: SyncGuarantee) {
+pub(crate) fn after_receipt_recorded(
+    conn: &Connection,
+    task_id: &str,
+    context: SyncReceiptContext,
+) {
     let state = match read_state(conn) {
         Ok(s) => s,
         Err(_) => return,
@@ -940,7 +1006,7 @@ pub(crate) fn after_receipt_recorded(conn: &Connection, task_id: &str, guarantee
     if conn.execute_batch("SAVEPOINT sync_enqueue").is_err() {
         return;
     }
-    match enqueue_active(conn, task_id, &now, guarantee) {
+    match enqueue_active(conn, task_id, &now, context) {
         Ok(()) => {
             let _ = conn.execute_batch("RELEASE sync_enqueue");
         }
@@ -948,6 +1014,73 @@ pub(crate) fn after_receipt_recorded(conn: &Connection, task_id: &str, guarantee
             let _ = conn.execute_batch("ROLLBACK TO sync_enqueue; RELEASE sync_enqueue");
             let _ = bump_gap(conn, 1, &now);
         }
+    }
+}
+
+/// The task's replan facts (ADR-0028 D10): the automatic count from
+/// `replan_state` (a task that never replanned has no row: that is a known 0),
+/// the recorded events by closed trigger kind. Never `replan_events.detail`.
+/// Anything unreadable, unparseable or self-contradictory is unknown, never 0.
+fn replan_facts(conn: &Connection, task_id: &str, max_auto_replans: Option<u32>) -> SyncReplan {
+    let Some(max) = max_auto_replans else {
+        return SyncReplan::unknown();
+    };
+    let read = || -> Result<SyncReplan, LedgerError> {
+        let count: i64 = conn
+            .query_row(
+                "SELECT auto_replan_count FROM replan_state WHERE task_id = ?1",
+                [task_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(0);
+        let mut stmt = conn.prepare("SELECT trigger FROM replan_events WHERE task_id = ?1")?;
+        let triggers = stmt
+            .query_map([task_id], |r| r.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut by = SyncReplanByTrigger {
+            possible_tool_loop: 0,
+            tool_call_count_exceeded: 0,
+            manual: 0,
+        };
+        for raw in triggers {
+            match serde_json::from_str::<ReplanTriggerKind>(&raw) {
+                Ok(ReplanTriggerKind::PossibleToolLoop) => by.possible_tool_loop += 1,
+                Ok(ReplanTriggerKind::ToolCallCountExceeded) => by.tool_call_count_exceeded += 1,
+                Ok(ReplanTriggerKind::Manual) => by.manual += 1,
+                Err(_) => return Ok(SyncReplan::unknown()),
+            }
+        }
+        let Ok(count) = u64::try_from(count) else {
+            return Ok(SyncReplan::unknown());
+        };
+        Ok(SyncReplan::from_facts(count, by, max))
+    };
+    read().unwrap_or_else(|_| SyncReplan::unknown())
+}
+
+/// The verdict of the task's INITIAL plan (the earliest plan that replaces
+/// none), as stored when it was admitted. A plan with no stored verdict is
+/// `not_evaluated`; no plan, or a verdict that cannot be read, is `unknown`.
+/// The stored verdict is the one after any external policy decision; whether an
+/// approval was later granted is not recorded here and is never inferred.
+fn admission_facts(conn: &Connection, task_id: &str) -> SyncAdmission {
+    let stored: Result<Option<Option<String>>, rusqlite::Error> = conn
+        .query_row(
+            "SELECT admission_json FROM plans
+             WHERE task_id = ?1 AND replaces_plan_id IS NULL
+             ORDER BY created_at ASC, rowid ASC LIMIT 1",
+            [task_id],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .optional();
+    match stored {
+        Ok(Some(Some(json))) => serde_json::from_str::<Admission>(&json).map_or_else(
+            |_| SyncAdmission::unknown(),
+            |a| SyncAdmission::from_admission(&a),
+        ),
+        Ok(Some(None)) => SyncAdmission::not_evaluated(),
+        Ok(None) | Err(_) => SyncAdmission::unknown(),
     }
 }
 
@@ -968,7 +1101,7 @@ fn enqueue_active(
     conn: &Connection,
     task_id: &str,
     now: &str,
-    guarantee: SyncGuarantee,
+    context: SyncReceiptContext,
 ) -> Result<(), LedgerError> {
     let current_digest = sync_record::field_set_digest();
     let (approved, salt, installation, pool, policy, alias, pricing): ActiveStateColumns = conn
@@ -1052,7 +1185,9 @@ fn enqueue_active(
         duration_p90_ms: view.duration_p90_ms,
         // Passed in by the caller from the enforcement mode that was running at
         // receipt; the ledger neither derives nor upgrades it.
-        guarantee,
+        guarantee: context.guarantee,
+        replan: replan_facts(conn, task_id, context.max_auto_replans),
+        admission: admission_facts(conn, task_id),
         coverage: coverage(closed.coverage),
         pricing_version: pricing,
         policy_fingerprint: policy,
@@ -2121,5 +2256,304 @@ mod tests {
         let next = s.sync_lease_batch(10, usize::MAX).unwrap().unwrap();
         assert_ne!(next.batch_id, b.batch_id);
         assert_eq!(next.records.len(), 2);
+    }
+
+    // ---- schema 0.2 (ADR-0028 D10, HORO-2936 G2) -------------------------------
+
+    use libra_governor_domain::{Confidence, DenyReason};
+
+    /// A store that was approved under another build's digest (0.1 in the field).
+    fn approved_under_an_older_digest() -> LedgerStore {
+        let s = queued_store(2);
+        s.conn
+            .execute("UPDATE sync_state SET approved_digest = 'old'", [])
+            .unwrap();
+        s.conn
+            .execute("UPDATE sync_outbox SET field_set_digest = 'old'", [])
+            .unwrap();
+        s
+    }
+
+    #[test]
+    fn a_new_build_pauses_an_old_approval_before_anything_is_sent() {
+        let mut s = approved_under_an_older_digest();
+        assert!(s.sync_pause_if_schema_changed().unwrap());
+        let st = s.sync_state().unwrap();
+        assert_eq!(st.state, SyncLifecycle::PausedSchemaChange);
+        assert_eq!(st.pause_reason.as_deref(), Some("schema_changed"));
+        // Nothing is due or leasable while paused; the rows are kept untouched.
+        assert!(s
+            .sync_delivery_due(OffsetDateTime::now_utc())
+            .unwrap()
+            .is_none());
+        assert!(s.sync_lease_batch(10, usize::MAX).unwrap().is_none());
+        assert_eq!(s.sync_outbox_pending().unwrap(), 2);
+        // Idempotent, and a plain resume cannot lift it.
+        assert!(!s.sync_pause_if_schema_changed().unwrap());
+        assert!(s.sync_resume().is_err());
+        // Re-approval dead-letters the old rows and counts them; no backfill.
+        s.sync_approve(&sync_record::field_set_digest(), &approval())
+            .unwrap();
+        let st = s.sync_state().unwrap();
+        assert_eq!(st.state, SyncLifecycle::Active);
+        assert_eq!(st.gap_count, 2);
+        assert_eq!(s.sync_outbox_pending().unwrap(), 0);
+        assert_eq!(
+            s.sync_dead_letter_counts().unwrap().get("schema_changed"),
+            Some(&2)
+        );
+        // Tasks closed before the approval are not uploaded afterwards.
+        assert!(s.sync_lease_batch(10, usize::MAX).unwrap().is_none());
+    }
+
+    #[test]
+    fn an_operator_or_delivery_pause_also_becomes_a_schema_pause() {
+        for pause in [
+            (|s: &mut LedgerStore| s.sync_pause())
+                as fn(&mut LedgerStore) -> Result<(), LedgerError>,
+            |s: &mut LedgerStore| s.sync_pause_delivery("credential_rejected"),
+        ] {
+            let mut s = approved_under_an_older_digest();
+            pause(&mut s).unwrap();
+            assert!(s.sync_pause_if_schema_changed().unwrap());
+            assert_eq!(
+                s.sync_state().unwrap().state,
+                SyncLifecycle::PausedSchemaChange
+            );
+        }
+    }
+
+    #[test]
+    fn a_matching_digest_or_an_unapproved_install_is_never_paused() {
+        let mut s = queued_store(1);
+        let before = s.sync_state().unwrap();
+        assert!(!s.sync_pause_if_schema_changed().unwrap());
+        assert_eq!(s.sync_state().unwrap(), before);
+        for mut s in [LedgerStore::open_in_memory().unwrap(), enrolled_store()] {
+            let before = s.sync_state().unwrap();
+            assert!(!s.sync_pause_if_schema_changed().unwrap());
+            assert_eq!(s.sync_state().unwrap(), before);
+        }
+    }
+
+    #[test]
+    fn a_schema_pause_never_blocks_the_ledger_writes_that_govern() {
+        let mut s = approved_under_an_older_digest();
+        assert!(s.sync_pause_if_schema_changed().unwrap());
+        let (id, plan, c) = seed_task(&mut s);
+        s.set_plan_admission(plan.id, &Admission::Admit).unwrap();
+        s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        assert!(s.receipt_exists(id.id, plan.id).unwrap());
+        // The close is counted as an unreported loss, never queued.
+        assert_eq!(s.sync_state().unwrap().gap_count, 1);
+        assert_eq!(s.sync_outbox_pending().unwrap(), 2);
+    }
+
+    fn insert_replan_rows(s: &LedgerStore, id: &TaskIdentity, triggers: &[&str], secret: &str) {
+        for t in triggers {
+            s.conn
+                .execute(
+                    "INSERT INTO replan_events (id, task_id, prior_plan_id, new_plan_id, trigger,
+                                                 detail, remaining_estimate_json, created_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, '{}', '1970-01-01T00:00:00Z')",
+                    params![
+                        Uuid::new_v4().to_string(),
+                        id.id.to_string(),
+                        Uuid::new_v4().to_string(),
+                        Uuid::new_v4().to_string(),
+                        format!("\"{t}\""),
+                        secret
+                    ],
+                )
+                .unwrap();
+        }
+    }
+
+    fn set_auto_count(s: &LedgerStore, id: &TaskIdentity, n: i64) {
+        s.conn
+            .execute(
+                "INSERT INTO replan_state (task_id, auto_replan_count) VALUES (?1, ?2)",
+                params![id.id.to_string(), n],
+            )
+            .unwrap();
+    }
+
+    fn ctx(max: Option<u32>) -> SyncReceiptContext {
+        SyncReceiptContext {
+            guarantee: SyncGuarantee::Unknown,
+            max_auto_replans: max,
+        }
+    }
+
+    #[test]
+    fn the_record_carries_the_initial_verdict_and_replan_counts_but_never_text() {
+        let secret = "SECRET-DETAIL-do-not-send";
+        let mut s = active_store();
+        let (id, plan, c) = seed_task(&mut s);
+        s.set_plan_admission(
+            plan.id,
+            &Admission::Deny(vec![
+                DenyReason::ExternalPolicyRejected {
+                    provider_id: secret.into(),
+                    reason: secret.into(),
+                },
+                DenyReason::ConfidenceBelowThreshold {
+                    actual: Confidence::Low,
+                    required: Confidence::High,
+                },
+            ]),
+        )
+        .unwrap();
+        // The plan a replan produced is admitted: it must not mask the first.
+        let mut later =
+            ExecutionPlan::new(id.id, c.revision, None, now() + time::Duration::seconds(5));
+        later.replaces = Some(plan.id);
+        s.insert_plan(&later).unwrap();
+        s.set_plan_admission(later.id, &Admission::Admit).unwrap();
+        insert_replan_rows(
+            &s,
+            &id,
+            &["possible_tool_loop", "tool_call_count_exceeded"],
+            secret,
+        );
+        set_auto_count(&s, &id, 2);
+        s.insert_receipt_with_sync_context(&receipt(&id, &later, &c, 10), ctx(Some(3)))
+            .unwrap();
+        let rec = queued(&s).remove(0);
+        assert_eq!(
+            rec["replan"],
+            serde_json::json!({
+                "count": 2,
+                "by_trigger": {"possible_tool_loop": 1, "tool_call_count_exceeded": 1, "manual": 0},
+                "final_state": "replanned"
+            })
+        );
+        assert_eq!(
+            rec["admission"],
+            serde_json::json!({
+                "verdict": "deny",
+                "approval_kinds": [],
+                "deny_kinds": ["confidence_below_threshold", "external_policy_rejected"]
+            })
+        );
+        let payload = s.sync_outbox_payloads(1).unwrap().remove(0);
+        assert!(!payload.contains(secret), "{payload}");
+        let schema: serde_json::Value =
+            serde_json::from_str(sync_record::TASK_RECORD_SCHEMA_JSON).unwrap();
+        let validator = jsonschema::validator_for(&schema).unwrap();
+        assert!(validator.is_valid(&rec), "{:?}", validator.validate(&rec));
+    }
+
+    #[test]
+    fn a_task_at_its_replan_budget_is_escalated_and_one_that_never_replanned_is_a_known_zero() {
+        let mut s = active_store();
+        let (id, plan, c) = seed_task(&mut s);
+        insert_replan_rows(&s, &id, &["possible_tool_loop"; 3], "x");
+        set_auto_count(&s, &id, 3);
+        s.insert_receipt_with_sync_context(&receipt(&id, &plan, &c, 10), ctx(Some(3)))
+            .unwrap();
+        assert_eq!(
+            queued(&s)[0]["replan"]["final_state"],
+            "escalated_awaiting_approval"
+        );
+
+        let (id2, plan2, c2) = seed_task(&mut s);
+        s.insert_receipt_with_sync_context(&receipt(&id2, &plan2, &c2, 11), ctx(Some(3)))
+            .unwrap();
+        assert_eq!(
+            queued(&s)[1]["replan"],
+            serde_json::json!({
+                "count": 0,
+                "by_trigger": {"possible_tool_loop": 0, "tool_call_count_exceeded": 0, "manual": 0},
+                "final_state": "stable"
+            })
+        );
+    }
+
+    #[test]
+    fn replan_is_unknown_never_zero_without_a_budget_or_with_contradicting_facts() {
+        let unknown =
+            serde_json::json!({"count": null, "by_trigger": null, "final_state": "unknown"});
+        // The writer did not say what the budget was.
+        let mut s = active_store();
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        assert_eq!(queued(&s)[0]["replan"], unknown);
+        // Counter and events disagree.
+        let (id2, plan2, c2) = seed_task(&mut s);
+        set_auto_count(&s, &id2, 2);
+        s.insert_receipt_with_sync_context(&receipt(&id2, &plan2, &c2, 11), ctx(Some(3)))
+            .unwrap();
+        assert_eq!(queued(&s)[1]["replan"], unknown);
+        // A trigger text outside the closed set is not guessed.
+        let (id3, plan3, c3) = seed_task(&mut s);
+        insert_replan_rows(&s, &id3, &["something_new"], "x");
+        s.insert_receipt_with_sync_context(&receipt(&id3, &plan3, &c3, 12), ctx(Some(3)))
+            .unwrap();
+        assert_eq!(queued(&s)[2]["replan"], unknown);
+    }
+
+    #[test]
+    fn admission_is_not_evaluated_without_a_stored_verdict_and_unknown_when_unreadable() {
+        let mut s = active_store();
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        assert_eq!(
+            queued(&s)[0]["admission"],
+            serde_json::json!({"verdict": "not_evaluated", "approval_kinds": [], "deny_kinds": []})
+        );
+        let (id2, plan2, c2) = seed_task(&mut s);
+        s.conn
+            .execute(
+                "UPDATE plans SET admission_json = '{not json' WHERE id = ?1",
+                [plan2.id.0.to_string()],
+            )
+            .unwrap();
+        s.insert_receipt(&receipt(&id2, &plan2, &c2, 11)).unwrap();
+        assert_eq!(
+            queued(&s)[1]["admission"],
+            serde_json::json!({"verdict": "unknown", "approval_kinds": [], "deny_kinds": []})
+        );
+        let (id3, plan3, c3) = seed_task(&mut s);
+        s.set_plan_admission(plan3.id, &Admission::Admit).unwrap();
+        s.insert_receipt(&receipt(&id3, &plan3, &c3, 12)).unwrap();
+        assert_eq!(queued(&s)[2]["admission"]["verdict"], "admit");
+    }
+
+    #[test]
+    fn queued_records_are_schema_0_2() {
+        let mut s = active_store();
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        assert_eq!(
+            queued(&s)[0]["schema_version"],
+            "libra.sync.task-record/0.2"
+        );
+    }
+
+    #[test]
+    fn re_consent_works_right_after_an_upgrade_before_any_tick_or_receipt() {
+        // Approved under another digest, state still `active` (daemon stopped).
+        let mut s = approved_under_an_older_digest();
+        assert_eq!(s.sync_state().unwrap().state, SyncLifecycle::Active);
+        assert!(s.sync_approve(&"0".repeat(64), &approval()).is_err());
+        s.sync_approve(&sync_record::field_set_digest(), &approval())
+            .unwrap();
+        let st = s.sync_state().unwrap();
+        assert_eq!(st.state, SyncLifecycle::Active);
+        assert_eq!(
+            st.approved_digest.as_deref(),
+            Some(sync_record::field_set_digest().as_str())
+        );
+        assert_eq!(st.gap_count, 2);
+        assert_eq!(s.sync_outbox_pending().unwrap(), 0);
+        assert_eq!(
+            s.sync_dead_letter_counts().unwrap().get("schema_changed"),
+            Some(&2)
+        );
+        // Approving again with a matching digest is still refused.
+        assert!(s
+            .sync_approve(&sync_record::field_set_digest(), &approval())
+            .is_err());
     }
 }

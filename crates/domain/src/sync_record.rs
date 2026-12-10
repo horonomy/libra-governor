@@ -1,5 +1,6 @@
 //! The metadata-sync task record (`SyncTaskRecordV1`), its identifiers and the
-//! `field_set_digest` (ADR-0028 D6, `schemas/sync/0.1`).
+//! `field_set_digest` (ADR-0028 D6 and D10, `schemas/sync/0.2`). The type name
+//! is the Rust type's first generation; it carries the wire schema 0.2.
 //!
 //! The record is a closed type: every struct is `deny_unknown_fields` and the
 //! only way to build one is [`SyncTaskRecordV1::build`], which takes the
@@ -10,6 +11,8 @@
 //!
 //! This module is pure: no I/O, no clock, no randomness.
 
+use std::collections::BTreeSet;
+
 use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -17,13 +20,17 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::gj3::{self, Amount, AmountUnit, CoverageFlag, OutcomeClass, OverrunClass, TaskInputs};
+use crate::policy::{Admission, ApprovalRequest, DenyReason};
 
 /// `schema_version` of a record.
-pub const RECORD_SCHEMA_VERSION: &str = "libra.sync.task-record/0.1";
+pub const RECORD_SCHEMA_VERSION: &str = "libra.sync.task-record/0.2";
+
+/// `schema_version` of the delivery envelope that carries those records.
+pub const BATCH_SCHEMA_VERSION: &str = "libra.sync.batch/0.2";
 
 /// The record schema, embedded so the digest cannot drift from the contract.
 pub const TASK_RECORD_SCHEMA_JSON: &str =
-    include_str!("../../../schemas/sync/0.1/task-record.schema.json");
+    include_str!("../../../schemas/sync/0.2/task-record.schema.json");
 
 const RECORD_ID_NAMESPACE_NAME: &str = "https://horonomy.github.io/contracts/sync/0.1/record-id";
 
@@ -141,6 +148,200 @@ impl SyncAmount {
     }
 }
 
+// ---- Replan and admission blocks (schema 0.2, ADR-0028 D10) -------------------
+
+/// Closed final replanning state. Mirrors the status line's `ReplanState` and
+/// adds `unknown`; never a timeline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncReplanFinalState {
+    Stable,
+    Replanned,
+    EscalatedAwaitingApproval,
+    Unknown,
+}
+
+/// Recorded replan events by closed trigger kind. Includes `manual`, so it need
+/// not sum to the automatic `count`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SyncReplanByTrigger {
+    pub possible_tool_loop: u64,
+    pub tool_call_count_exceeded: u64,
+    pub manual: u64,
+}
+
+/// Automatic-replanning facts: integers and closed enums only. Never the free
+/// text `detail` of a replan or its reason.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SyncReplan {
+    /// Number of AUTOMATIC replans; `None` (JSON null) when not established.
+    pub count: Option<u64>,
+    pub by_trigger: Option<SyncReplanByTrigger>,
+    pub final_state: SyncReplanFinalState,
+}
+
+impl SyncReplan {
+    /// Nothing established: `count` and `by_trigger` null, `final_state`
+    /// `unknown`, together (the schema enforces the pairing). Never 0.
+    pub fn unknown() -> Self {
+        Self {
+            count: None,
+            by_trigger: None,
+            final_state: SyncReplanFinalState::Unknown,
+        }
+    }
+
+    /// Build from established ledger facts: `count` is the local
+    /// `replan_state.auto_replan_count`, `by_trigger` the recorded events by
+    /// trigger, `max_auto_replans` the running hysteresis budget. The final
+    /// state follows the daemon's own mapping: a task at or over its budget is
+    /// `escalated_awaiting_approval`, one with any automatic replan is
+    /// `replanned`, otherwise `stable`. Facts that contradict each other (the
+    /// automatic events do not add up to `count`) are `unknown`, not guessed.
+    pub fn from_facts(count: u64, by_trigger: SyncReplanByTrigger, max_auto_replans: u32) -> Self {
+        let automatic = by_trigger
+            .possible_tool_loop
+            .saturating_add(by_trigger.tool_call_count_exceeded);
+        if automatic != count {
+            return Self::unknown();
+        }
+        let final_state = if count >= u64::from(max_auto_replans) {
+            SyncReplanFinalState::EscalatedAwaitingApproval
+        } else if count > 0 {
+            SyncReplanFinalState::Replanned
+        } else {
+            SyncReplanFinalState::Stable
+        };
+        Self {
+            count: Some(count),
+            by_trigger: Some(by_trigger),
+            final_state,
+        }
+    }
+}
+
+/// Verdict of the task's INITIAL plan. `approval_required` means approval was
+/// required, never that it was granted; `deny` means the task ran despite a
+/// cooperative deny, never that it was blocked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncAdmissionVerdict {
+    Admit,
+    ApprovalRequired,
+    Deny,
+    NotEvaluated,
+    Unknown,
+}
+
+/// Kind of approval an initial plan needed. Variants are declared in the order
+/// of their wire names, so the derived `Ord` is the sorted-ascending order the
+/// contract requires.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncApprovalKind {
+    Resource,
+    Time,
+}
+
+/// Why an initial plan was denied: variant names only, never the detail text
+/// of `ExternalPolicyRejected`, a provider id or any amount. Declared in wire
+/// name order (see [`SyncApprovalKind`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncDenyKind {
+    ConfidenceBelowThreshold,
+    ExternalPolicyRejected,
+    ResourceExceedsHardCeiling,
+    ResourceExceedsTurnCeiling,
+    TimeExceedsHardCeiling,
+}
+
+/// The admission block: a verdict and its unique, sorted kinds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SyncAdmission {
+    pub verdict: SyncAdmissionVerdict,
+    pub approval_kinds: Vec<SyncApprovalKind>,
+    pub deny_kinds: Vec<SyncDenyKind>,
+}
+
+impl SyncAdmission {
+    fn bare(verdict: SyncAdmissionVerdict) -> Self {
+        Self {
+            verdict,
+            approval_kinds: Vec::new(),
+            deny_kinds: Vec::new(),
+        }
+    }
+
+    /// No verdict was produced for the initial plan.
+    pub fn not_evaluated() -> Self {
+        Self::bare(SyncAdmissionVerdict::NotEvaluated)
+    }
+
+    /// The verdict could not be established.
+    pub fn unknown() -> Self {
+        Self::bare(SyncAdmissionVerdict::Unknown)
+    }
+
+    /// Map a stored verdict to the closed block. An approval or deny verdict
+    /// that lists no kind cannot satisfy the contract and is `unknown`.
+    pub fn from_admission(admission: &Admission) -> Self {
+        match admission {
+            Admission::Admit => Self::bare(SyncAdmissionVerdict::Admit),
+            Admission::ApprovalRequired(requests) => {
+                let kinds: BTreeSet<SyncApprovalKind> = requests
+                    .iter()
+                    .map(|r| match r {
+                        ApprovalRequest::Resource { .. } => SyncApprovalKind::Resource,
+                        ApprovalRequest::Time { .. } => SyncApprovalKind::Time,
+                    })
+                    .collect();
+                if kinds.is_empty() {
+                    return Self::unknown();
+                }
+                Self {
+                    verdict: SyncAdmissionVerdict::ApprovalRequired,
+                    approval_kinds: kinds.into_iter().collect(),
+                    deny_kinds: Vec::new(),
+                }
+            }
+            Admission::Deny(reasons) => {
+                let kinds: BTreeSet<SyncDenyKind> = reasons
+                    .iter()
+                    .map(|r| match r {
+                        DenyReason::ResourceExceedsHardCeiling { .. } => {
+                            SyncDenyKind::ResourceExceedsHardCeiling
+                        }
+                        DenyReason::TimeExceedsHardCeiling { .. } => {
+                            SyncDenyKind::TimeExceedsHardCeiling
+                        }
+                        DenyReason::ConfidenceBelowThreshold { .. } => {
+                            SyncDenyKind::ConfidenceBelowThreshold
+                        }
+                        DenyReason::ExternalPolicyRejected { .. } => {
+                            SyncDenyKind::ExternalPolicyRejected
+                        }
+                        DenyReason::ResourceExceedsTurnCeiling { .. } => {
+                            SyncDenyKind::ResourceExceedsTurnCeiling
+                        }
+                    })
+                    .collect();
+                if kinds.is_empty() {
+                    return Self::unknown();
+                }
+                Self {
+                    verdict: SyncAdmissionVerdict::Deny,
+                    approval_kinds: Vec::new(),
+                    deny_kinds: kinds.into_iter().collect(),
+                }
+            }
+        }
+    }
+}
+
 // ---- Record -------------------------------------------------------------------
 
 /// Guarantee label slug in force (ADR-0028 D5 table). Cooperative admission is
@@ -219,6 +420,8 @@ pub struct SyncTaskRecordV1 {
     pub duration_p90_ms: Option<u64>,
     pub gj3: SyncGj3,
     pub guarantee: SyncGuarantee,
+    pub replan: SyncReplan,
+    pub admission: SyncAdmission,
     pub coverage: SyncCoverage,
     pub pricing_version: String,
     pub policy_fingerprint: String,
@@ -244,6 +447,8 @@ pub struct SyncRecordInputs {
     pub admission_p90: SyncAmount,
     pub duration_p90_ms: Option<u64>,
     pub guarantee: SyncGuarantee,
+    pub replan: SyncReplan,
+    pub admission: SyncAdmission,
     pub coverage: SyncCoverage,
     pub pricing_version: String,
     pub policy_fingerprint: String,
@@ -326,6 +531,8 @@ impl SyncTaskRecordV1 {
                 unauthorized_boundary_crossing: None,
             },
             guarantee: i.guarantee,
+            replan: i.replan,
+            admission: i.admission,
             coverage: i.coverage,
             pricing_version: i.pricing_version,
             policy_fingerprint: i.policy_fingerprint,
@@ -344,7 +551,8 @@ impl SyncTaskRecordV1 {
 
 // ---- Identifiers --------------------------------------------------------------
 
-/// UUIDv5 namespace of `record_id` (`schemas/sync/0.1`).
+/// UUIDv5 namespace of `record_id`. It deliberately stays the 0.1 one in 0.2:
+/// a record id names a task revision, not a schema version.
 pub fn record_id_namespace() -> Uuid {
     Uuid::new_v5(&Uuid::NAMESPACE_URL, RECORD_ID_NAMESPACE_NAME.as_bytes())
 }
@@ -483,6 +691,20 @@ mod tests {
             admission_p90: usd(1000, SyncBasis::EstimateP90, SyncSource::Estimator),
             duration_p90_ms: Some(120_000),
             guarantee: SyncGuarantee::AdmissionBoundedCooperative,
+            replan: SyncReplan::from_facts(
+                1,
+                SyncReplanByTrigger {
+                    possible_tool_loop: 1,
+                    tool_call_count_exceeded: 0,
+                    manual: 0,
+                },
+                3,
+            ),
+            admission: SyncAdmission {
+                verdict: SyncAdmissionVerdict::ApprovalRequired,
+                approval_kinds: vec![SyncApprovalKind::Resource],
+                deny_kinds: vec![],
+            },
             coverage: SyncCoverage {
                 hooks: CoverageFlag::Covered,
                 gateway: CoverageFlag::NotCovered,
@@ -501,10 +723,10 @@ mod tests {
 
     #[test]
     fn digest_matches_the_pinned_validate_py_value() {
-        // `python3 -I schemas/sync/0.1/validate.py --print-digest`
+        // `python3 -I schemas/sync/0.2/validate.py --print-digest`
         assert_eq!(
             field_set_digest(),
-            "c2a9d3932b8904cfdc778e4b50341dd88bac231aba41bfc5739bb3d3912c3c40"
+            "c2a27d8e3086a006e7f4c91cc61ff13ced20750a0ceeb350e81a024280af314d"
         );
     }
 
@@ -540,7 +762,7 @@ mod tests {
         );
         assert_eq!(
             field_set_digest(),
-            "c2a9d3932b8904cfdc778e4b50341dd88bac231aba41bfc5739bb3d3912c3c40"
+            "c2a27d8e3086a006e7f4c91cc61ff13ced20750a0ceeb350e81a024280af314d"
         );
     }
 
@@ -569,7 +791,7 @@ mod tests {
     #[test]
     fn built_record_equals_the_published_example() {
         let mut example: Value = serde_json::from_str(include_str!(
-            "../../../schemas/sync/0.1/examples/task-record.json"
+            "../../../schemas/sync/0.2/examples/task-record.json"
         ))
         .unwrap();
         example.as_object_mut().unwrap().remove("synthetic");
@@ -594,26 +816,223 @@ mod tests {
 
     #[test]
     fn every_fixture_record_round_trips_through_the_closed_type() {
-        let fixture: Value = serde_json::from_str(include_str!(
-            "../../../schemas/sync/0.1/fixtures/cohort-basic.json"
-        ))
-        .unwrap();
+        let fixtures: [Value; 2] = [
+            serde_json::from_str(include_str!(
+                "../../../schemas/sync/0.2/fixtures/cohort-replan.json"
+            ))
+            .unwrap(),
+            serde_json::from_str(include_str!(
+                "../../../schemas/sync/0.2/fixtures/cohort-exceptions.json"
+            ))
+            .unwrap(),
+        ];
+        let validator = jsonschema::validator_for(&schema()).unwrap();
         let mut n = 0;
-        for batch in fixture["batches"].as_array().unwrap() {
-            for rec in batch["records"].as_array().unwrap() {
-                let mut rec = rec.clone();
-                rec.as_object_mut().unwrap().remove("synthetic");
-                let typed: SyncTaskRecordV1 = serde_json::from_value(rec.clone()).unwrap();
-                assert_eq!(serde_json::to_value(&typed).unwrap(), rec);
-                // The record_id in the fixture is the contract's UUIDv5.
-                assert_eq!(
-                    typed.record_id,
-                    record_id(&typed.installation_id, &typed.task_id, typed.revision)
-                );
-                n += 1;
+        for fixture in &fixtures {
+            for batch in fixture["batches"].as_array().unwrap() {
+                for rec in batch["records"].as_array().unwrap() {
+                    let mut rec = rec.clone();
+                    rec.as_object_mut().unwrap().remove("synthetic");
+                    let typed: SyncTaskRecordV1 = serde_json::from_value(rec.clone()).unwrap();
+                    assert_eq!(serde_json::to_value(&typed).unwrap(), rec);
+                    assert!(validator.is_valid(&rec), "{:?}", validator.validate(&rec));
+                    // The record_id in the fixture is the contract's UUIDv5.
+                    assert_eq!(
+                        typed.record_id,
+                        record_id(&typed.installation_id, &typed.task_id, typed.revision)
+                    );
+                    n += 1;
+                }
             }
         }
         assert!(n > 0);
+    }
+
+    #[test]
+    fn the_embedded_digest_is_the_one_the_contract_files_record() {
+        // The published 0.2 example batch and both cohort fixtures carry the
+        // digest the contract names; the build must embed exactly that schema.
+        let recorded = |text: &str| -> Vec<String> {
+            let v: Value = serde_json::from_str(text).unwrap();
+            let mut out = Vec::new();
+            if let Some(d) = v["field_set_digest"].as_str() {
+                out.push(d.to_string());
+            }
+            for b in v["batches"].as_array().into_iter().flatten() {
+                out.push(b["field_set_digest"].as_str().unwrap().to_string());
+            }
+            out
+        };
+        let mut seen = recorded(include_str!(
+            "../../../schemas/sync/0.2/examples/batch.json"
+        ));
+        seen.extend(recorded(include_str!(
+            "../../../schemas/sync/0.2/fixtures/cohort-replan.json"
+        )));
+        seen.extend(recorded(include_str!(
+            "../../../schemas/sync/0.2/fixtures/cohort-exceptions.json"
+        )));
+        assert!(seen.len() >= 3);
+        let digest = field_set_digest();
+        assert!(seen.iter().all(|d| *d == digest), "{seen:?}");
+        // 0.2 differs from 0.1, so approving 0.1 never approves this build.
+        assert_ne!(
+            digest,
+            "c2a9d3932b8904cfdc778e4b50341dd88bac231aba41bfc5739bb3d3912c3c40"
+        );
+        assert_eq!(RECORD_SCHEMA_VERSION, "libra.sync.task-record/0.2");
+        assert_eq!(BATCH_SCHEMA_VERSION, "libra.sync.batch/0.2");
+    }
+
+    fn by(
+        possible_tool_loop: u64,
+        tool_call_count_exceeded: u64,
+        manual: u64,
+    ) -> SyncReplanByTrigger {
+        SyncReplanByTrigger {
+            possible_tool_loop,
+            tool_call_count_exceeded,
+            manual,
+        }
+    }
+
+    #[test]
+    fn replan_final_state_follows_the_budget_and_unknown_is_never_zero() {
+        let r = SyncReplan::from_facts(0, by(0, 0, 0), 3);
+        assert_eq!(r.count, Some(0));
+        assert_eq!(r.final_state, SyncReplanFinalState::Stable);
+        let r = SyncReplan::from_facts(2, by(1, 1, 0), 3);
+        assert_eq!(r.final_state, SyncReplanFinalState::Replanned);
+        let r = SyncReplan::from_facts(3, by(3, 0, 0), 3);
+        assert_eq!(
+            r.final_state,
+            SyncReplanFinalState::EscalatedAwaitingApproval
+        );
+        // Manual events are listed but are not automatic replans.
+        let r = SyncReplan::from_facts(0, by(0, 0, 2), 3);
+        assert_eq!(r.count, Some(0));
+        assert_eq!(r.by_trigger.unwrap().manual, 2);
+        assert_eq!(r.final_state, SyncReplanFinalState::Stable);
+        // Contradictory facts are unknown, all three parts together.
+        let r = SyncReplan::from_facts(1, by(0, 0, 0), 3);
+        assert_eq!(r, SyncReplan::unknown());
+        let v = serde_json::to_value(SyncReplan::unknown()).unwrap();
+        assert_eq!(
+            v,
+            json!({"count": null, "by_trigger": null, "final_state": "unknown"})
+        );
+    }
+
+    #[test]
+    fn admission_maps_to_closed_sorted_unique_kinds_without_text_or_amounts() {
+        use crate::{Confidence, ResourceAmount};
+        let resource = ApprovalRequest::Resource {
+            projected: ResourceAmount::Tokens(9),
+            target: ResourceAmount::Tokens(1),
+            elastic_ceiling: None,
+            hard_ceiling: ResourceAmount::Tokens(10),
+        };
+        let time = ApprovalRequest::Time {
+            projected_secs: 9,
+            target_secs: 1,
+            elastic_ceiling_secs: None,
+            hard_ceiling_secs: None,
+        };
+        let a = SyncAdmission::from_admission(&Admission::ApprovalRequired(vec![
+            time.clone(),
+            resource.clone(),
+            time,
+        ]));
+        assert_eq!(a.verdict, SyncAdmissionVerdict::ApprovalRequired);
+        assert_eq!(
+            a.approval_kinds,
+            vec![SyncApprovalKind::Resource, SyncApprovalKind::Time]
+        );
+        assert!(a.deny_kinds.is_empty());
+
+        let secret = "SECRET-PROVIDER-ID-and-reason-text";
+        let denied = SyncAdmission::from_admission(&Admission::Deny(vec![
+            DenyReason::TimeExceedsHardCeiling {
+                projected_secs: 123_456,
+                hard_ceiling_secs: 7,
+            },
+            DenyReason::ExternalPolicyRejected {
+                provider_id: secret.into(),
+                reason: secret.into(),
+            },
+            DenyReason::ConfidenceBelowThreshold {
+                actual: Confidence::Low,
+                required: Confidence::High,
+            },
+            DenyReason::ExternalPolicyRejected {
+                provider_id: "again".into(),
+                reason: "again".into(),
+            },
+        ]));
+        assert_eq!(denied.verdict, SyncAdmissionVerdict::Deny);
+        assert_eq!(
+            denied.deny_kinds,
+            vec![
+                SyncDenyKind::ConfidenceBelowThreshold,
+                SyncDenyKind::ExternalPolicyRejected,
+                SyncDenyKind::TimeExceedsHardCeiling,
+            ]
+        );
+        assert!(denied.approval_kinds.is_empty());
+        let wire = serde_json::to_string(&denied).unwrap();
+        assert!(!wire.contains(secret) && !wire.contains("123456"), "{wire}");
+
+        assert_eq!(
+            SyncAdmission::from_admission(&Admission::Admit).verdict,
+            SyncAdmissionVerdict::Admit
+        );
+        // A verdict that names no kind cannot meet the contract: unknown.
+        assert_eq!(
+            SyncAdmission::from_admission(&Admission::Deny(vec![])),
+            SyncAdmission::unknown()
+        );
+        assert_eq!(
+            SyncAdmission::from_admission(&Admission::ApprovalRequired(vec![])),
+            SyncAdmission::unknown()
+        );
+    }
+
+    #[test]
+    fn the_derived_kind_order_is_the_sorted_wire_name_order() {
+        let approval = [SyncApprovalKind::Resource, SyncApprovalKind::Time];
+        let deny = [
+            SyncDenyKind::ConfidenceBelowThreshold,
+            SyncDenyKind::ExternalPolicyRejected,
+            SyncDenyKind::ResourceExceedsHardCeiling,
+            SyncDenyKind::ResourceExceedsTurnCeiling,
+            SyncDenyKind::TimeExceedsHardCeiling,
+        ];
+        let names = |v: Value| -> Vec<String> {
+            v.as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_str().unwrap().to_string())
+                .collect()
+        };
+        for names in [
+            names(serde_json::to_value(approval).unwrap()),
+            names(serde_json::to_value(deny).unwrap()),
+        ] {
+            let mut sorted = names.clone();
+            sorted.sort();
+            assert_eq!(names, sorted);
+        }
+        // Every variant is allowed by the embedded schema's closed enums.
+        let defs = &schema()["$defs"]["admission"]["properties"];
+        let allowed = |k: &str| -> Vec<String> { names(defs[k]["items"]["enum"].clone()) };
+        assert_eq!(
+            names(serde_json::to_value(approval).unwrap()),
+            allowed("approval_kinds")
+        );
+        assert_eq!(
+            names(serde_json::to_value(deny).unwrap()),
+            allowed("deny_kinds")
+        );
     }
 
     #[test]

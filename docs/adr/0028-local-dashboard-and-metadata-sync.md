@@ -361,7 +361,7 @@ rows hold the record's metadata only and are deleted by `sync disable`.
 ### D10. Amendment (HORO-2936): schema 0.2 adds `replan` and `admission`; `guarantee` is populated
 
 Founder-approved in Jira HORO-2820 (comments 31890 and 31892), tracked in
-HORO-2936. Contract only in this slice: Rust emission is slice G2.
+HORO-2936. The contract is slice G1; Rust emission is slice G2 (built, below).
 
 - **Contents.** [`schemas/sync/0.2/`](../../schemas/sync/0.2/README.md) is 0.1
   plus two blocks. `replan`: `count` (automatic replans, integer or `null`),
@@ -382,26 +382,71 @@ HORO-2936. Contract only in this slice: Rust emission is slice G2.
   `ReplanReason.detail`, `DenyReason::ExternalPolicyRejected{provider_id,
   reason}` text and every projected or ceiling amount stay on the machine, so
   the change adds no new free-text path and the privacy statement of D6 and D7
-  needs no widening. `sync preview --json` will show exactly these values.
-- **Planned, not built (G2 and the control-plane slice).** Everything in the
-  next two bullets describes what will happen when a build that embeds 0.2
-  ships; nothing in this slice emits 0.2, and the Governor still embeds and
-  sends 0.1.
-- **Digest change and re-approval (planned).** Any schema change alters the
-  `field_set_digest` (D6); 0.2's differs from 0.1's. When a build embedding 0.2
-  starts, each enrolled installation goes to `paused_schema_change` and
-  nothing is sent until the operator runs `sync approve --expect <new digest>`.
-  Rows queued under the 0.1 digest are dead-lettered as `schema_changed` and
-  counted in `sync_gap`. There is no automatic backfill and no silent consent
-  migration: 0.2 applies only to tasks closed after the operator approves the
-  new digest, and local governance (admission, budgets, replanning) is fully
-  operational whatever the sync state.
-- **Rollout order (planned).** The control plane first accepts both 0.1 and 0.2
-  (a set of accepted digests, routed by `schema_version`). A Governor emits 0.2
-  only after a control plane that accepts it is deployed; the reverse order
+  needs no widening. `sync preview --json` shows exactly these values.
+- **Emission (G2, built).** The Governor embeds `schemas/sync/0.2` and emits
+  `libra.sync.task-record/0.2` records in `libra.sync.batch/0.2` envelopes; the
+  build's `field_set_digest` is `c2a27d8e3086a006e7f4c91cc61ff13ced20750a0ceeb350e81a024280af314d`
+  (0.1 was `c2a9d393...`), and a test pins it to the digest the contract files
+  record. The facts come from the local ledger when the receipt is written, in
+  the same transaction as before:
+  - `replan.count` is `replan_state.auto_replan_count` (a task that never
+    replanned has no row: a known 0, which holds on the hooks path; a task that
+    closes with no replan evaluation at all, for example a gateway-only task,
+    also reads as that 0 and `stable`); `replan.by_trigger` counts that task's
+    `replan_events` by their closed `trigger`; `replan.final_state` follows the
+    daemon's own mapping (count at or over `max_auto_replans` is
+    `escalated_awaiting_approval`, any count above 0 is `replanned`, else
+    `stable`). `escalated_awaiting_approval` is inferred from the budget, not from
+    a recorded escalation event, and `max_auto_replans` is the configuration at
+    receipt time; `max_auto_replans = 0` reports every task as escalated, as the
+    daemon's own status display does. `gj3.loop_detected` is unchanged and can
+    be `false` while `replan.by_trigger.possible_tool_loop` is above 0. The
+    budget is passed by the daemon at receipt
+    (`SyncReceiptContext`). If the budget was not passed, a trigger text is
+    outside the closed set, the ledger cannot be read, or the automatic events
+    do not add up to the counter, the whole block is unknown: `count` and
+    `by_trigger` null, `final_state` `unknown`; never 0.
+  - `admission` is read from `plans.admission_json` of the task's initial plan
+    (the earliest plan that replaces none), mapped to variant names only. No
+    stored verdict is `not_evaluated`; no such plan or an unreadable verdict is
+    `unknown`; an approval or deny verdict listing no kind is `unknown`. The
+    stored verdict is whatever admission persisted on that plan after any external
+    approval policy decision (an externally approved plan is stored, and sent,
+    as `admit`; an external rejection is `deny` with `external_policy_rejected`);
+    whether a
+    human later granted an approval is not recorded and not inferred. `approval_kinds` and `deny_kinds` are unique and sorted.
+  - A change in either block is a new revision of the task, like any other fact.
+- **Digest change and re-approval (built).** Any schema change alters the
+  `field_set_digest` (D6); 0.2's differs from 0.1's. This reuses the D6
+  `paused_schema_change` state that the enqueue and `sync resume` paths already
+  entered. G2 adds the missing idle edge: the daemon tick calls
+  `sync_pause_if_schema_changed` on every pass that finds sync active and due
+  (the first one interval after the daemon starts; a task closed sooner pauses
+  it through the enqueue path),
+  so an installation approved under 0.1 and `active` goes to
+  `paused_schema_change` before anything is leased (`paused_by_operator` and
+  `paused_delivery` installations send nothing; they are re-approved through
+  `sync approve`, or convert on the next tick after `sync resume`);
+  nothing is sent until the operator runs `sync approve --expect <new digest>`
+  (which is also accepted before the first tick, from an `active` or paused
+  state whose approved digest is not this build's; an explicit approval from
+  `paused_by_operator` ends `active`, because the operator re-consents with the
+  new digest). Rows queued under the 0.1
+  digest stay queued and unsent until then (they show in `outbox_pending`) and
+  are dead-lettered as `schema_changed` and counted in `sync_gap` at that
+  approval. There is no automatic backfill and no
+  silent consent migration: 0.2 applies only to tasks closed after the operator
+  approves the new digest, and local governance (admission, budgets,
+  replanning) is fully operational whatever the sync state: the check writes
+  only the sync state row. `sync preview --json` lists only records of the
+  build's schema and reports the rest as `stale_records_not_sent`.
+- **Rollout order.** The control plane first accepts both 0.1 and 0.2 (a set of
+  accepted digests, routed by `schema_version`; merged in the control plane). A Governor emits 0.2
+  only after a control plane that accepts it is deployed (a release
+  requirement, not something this repository can check); the reverse order
   makes every batch fail the digest check and pauses sync with
-  `field_set_digest_rejected`. Slice order: G1 (this contract), control-plane
-  dual acceptance, G2 (Rust emission, released only after that deployment).
+  `field_set_digest_rejected`. Slice order: G1 (contract), control-plane dual
+  acceptance, G2 (this emission, released only after that deployment).
 - **G0 (built; no schema change).** `guarantee` is populated at receipt from the
   label the shared-budget status document would emit for the mode that was
   running, passed through and never upgraded (D5). Anything not positively

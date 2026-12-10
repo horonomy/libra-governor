@@ -1,4 +1,4 @@
-/** Mirrors the `GuaranteeSlug` enum shared with schemas/sync/0.1. */
+/** Mirrors the `GuaranteeSlug` enum shared with schemas/sync/0.2. */
 export type GuaranteeSlug =
   | "admission_bounded_cooperative"
   | "gateway_reserved_modelled_worst_case"

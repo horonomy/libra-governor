@@ -601,7 +601,7 @@ Truthful, matching the actual implementation — not aspirational copy:
   `libra-governor sync enroll`, read `sync preview --json`, and then run
   `sync approve --expect <digest>` with the digest that preview printed. After
   that, and only while the daemon runs, it sends the closed, versioned
-  task-metadata record described in `schemas/sync/0.1` (never prompts, source,
+  task-metadata record described in `schemas/sync/0.2` (never prompts, source,
   tool output, secrets, file paths, repository, branch, hostname or OS user),
   only for tasks closed after you approve, to the endpoint you enrolled. If you
   never enrol, nothing is queued or sent; `libra-governor doctor`'s telemetry

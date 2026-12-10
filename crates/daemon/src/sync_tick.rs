@@ -530,6 +530,18 @@ fn pass(
     let Some(ctx) = ledger.sync_delivery_due(now)? else {
         return Ok(());
     };
+    // A build whose field set differs from the approved one never sends under
+    // the old consent (ADR-0028 D10): the installation pauses until the
+    // operator approves the new digest. Only reached while sync is active and
+    // due, so a sync-off pass stays one `SELECT`. Sync state only; admission is
+    // untouched.
+    if ledger.sync_pause_if_schema_changed()? {
+        log::append_line(
+            &paths.log_path,
+            "sync: field set changed; paused until `sync approve --expect <digest>`",
+        );
+        return Ok(());
+    }
     // Idle outbox: touch neither the credential nor the network stack, and
     // leave the failure/backoff state alone.
     if !ledger.sync_delivery_work_pending()? {

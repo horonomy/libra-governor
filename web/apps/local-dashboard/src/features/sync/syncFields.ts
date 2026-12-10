@@ -1,6 +1,6 @@
 /**
  * Field names of one synced task record, mirroring
- * schemas/sync/0.1/task-record.schema.json `properties`. A test compares this
+ * schemas/sync/0.2/task-record.schema.json `properties`. A test compares this
  * list with the schema file so it cannot drift silently.
  */
 export const SYNC_RECORD_FIELDS: readonly string[] = [
@@ -22,6 +22,8 @@ export const SYNC_RECORD_FIELDS: readonly string[] = [
   "duration_p90_ms",
   "gj3",
   "guarantee",
+  "replan",
+  "admission",
   "coverage",
   "pricing_version",
   "policy_fingerprint",

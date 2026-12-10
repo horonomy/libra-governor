@@ -2747,7 +2747,13 @@ pub(crate) fn finalize_with_usage(
     // Keep the opt-in metadata sync's pricing version current (a no-op unless
     // sync is active). Sync state never decides whether the receipt is written.
     let _ = ledger.sync_note_pricing_version(libra_governor_gateway::pricing::PRICING_VERSION);
-    ledger.insert_receipt_with_sync_guarantee(&receipt, sync_guarantee)?;
+    ledger.insert_receipt_with_sync_context(
+        &receipt,
+        libra_governor_ledger::SyncReceiptContext {
+            guarantee: sync_guarantee,
+            max_auto_replans: Some(config.replan_hysteresis.max_auto_replans),
+        },
+    )?;
 
     // Event delivery (HORO-1174): an `outcome` event reflecting the
     // receipt's outcome at finalize time. Source is `governor_local` —

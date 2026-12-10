@@ -1,7 +1,9 @@
-//! The batch envelope (`schemas/sync/0.1/batch.schema.json`) and the replay
+//! The batch envelope (`schemas/sync/0.2/batch.schema.json`) and the replay
 //! digest the control plane compares (`sha256(canonical_json(records))`).
 
-use libra_governor_domain::sync_record::{canonical_json, records_digest as digest_of};
+use libra_governor_domain::sync_record::{
+    canonical_json, records_digest as digest_of, BATCH_SCHEMA_VERSION,
+};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -62,7 +64,7 @@ pub fn build_batch(input: &EnvelopeInput<'_>) -> Result<BuiltBatch, EnvelopeErro
     let records = Value::Array(records);
     let records_digest = digest_of(input.records).ok_or(EnvelopeError::BadPayload)?;
     let envelope = json!({
-        "schema_version": "libra.sync.batch/0.1",
+        "schema_version": BATCH_SCHEMA_VERSION,
         "installation_id": input.installation_id.to_string(),
         "batch_id": input.batch_id.to_string(),
         "sent_at": input.sent_at,
@@ -117,7 +119,7 @@ mod tests {
         let recs = vec![REC.to_string()];
         let b = build_batch(&input(&recs, (0, None))).unwrap();
         let v: Value = serde_json::from_slice(&b.body).unwrap();
-        assert_eq!(v["schema_version"], "libra.sync.batch/0.1");
+        assert_eq!(v["schema_version"], "libra.sync.batch/0.2");
         assert_eq!(v["sync_gap"]["count"], 0);
         assert!(v["sync_gap"]["since"].is_null());
         assert!(
