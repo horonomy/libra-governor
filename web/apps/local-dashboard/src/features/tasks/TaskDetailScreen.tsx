@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Link, useParams } from "react-router";
-import { Card, Coverage, Fact, FactList, GuaranteeLabel, Money, Pill, RangeBar, formatAmount, type RangeMark } from "@libra/ui";
+import { AdmissionSection, Card, Coverage, Fact, FactList, GuaranteeLabel, Money, Pill, RangeBar, ReplanSection, formatAmount, type RangeMark } from "@libra/ui";
 import { useTask } from "../../api/hooks";
 import type { AmountT, TaskT } from "../../api/schemas";
 import { describeFreshness, formatDuration, formatTime, triState } from "../../lib/format";
@@ -79,12 +79,9 @@ function TaskContent({ task }: { task: TaskT }): ReactNode {
         <GuaranteeLabel slug={task.guarantee} />
         <Coverage hooks={task.coverage.hooks} gateway={task.coverage.gateway} codex={task.coverage.codex} />
       </Card>
-      <Card title="Admission, replan and receipt detail" id="not-provided">
-        <p>
-          Admission decisions, replan decisions and receipts are not part of the libra.local-dashboard.v1 task view, so this page does
-          not show them.
-        </p>
-      </Card>
+      <ReplanSection replan={task.replan} />
+      <AdmissionSection admission={task.admission} />
+      <p className="muted">Receipt detail is not part of the libra.local-dashboard.v1 task view, so this page does not show it.</p>
     </>
   );
 }

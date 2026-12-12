@@ -122,9 +122,28 @@ describe("Tasks", () => {
     expect(within(gj3).getByText("not evaluable")).toBeInTheDocument();
   });
 
-  it("task detail says admission, replan and receipt detail is not provided", async () => {
+  it("task detail renders the shared replan and admission sections with the cooperative wording", async () => {
     renderApp("/tasks/task-synthetic-0001");
-    expect(await screen.findByText(/are not part of the libra.local-dashboard.v1 task view/)).toBeInTheDocument();
+    const replan = await screen.findByRole("region", { name: "Automatic replans" });
+    expect(within(replan).getByText("count of automatic replans (not a timeline)")).toBeInTheDocument();
+    expect(within(replan).getByTestId("replan-count")).toHaveTextContent("3");
+    const admission = screen.getByRole("region", { name: "Admission" });
+    expect(within(admission).getByText("ran despite a cooperative deny")).toBeInTheDocument();
+    expect(within(admission).getByText("Verdict of the task's initial plan only.")).toBeInTheDocument();
+  });
+
+  it("task detail shows an unreported replan count as unknown, never 0", async () => {
+    renderApp("/tasks/task-synthetic-0002");
+    const replan = await screen.findByRole("region", { name: "Automatic replans" });
+    expect(within(replan).getByTestId("replan-count")).toHaveTextContent("unknown");
+  });
+
+  it("task detail says so when the Governor reports no replan or admission block", async () => {
+    renderApp("/tasks/task-synthetic-0003");
+    const replan = await screen.findByRole("region", { name: "Automatic replans" });
+    expect(within(replan).getByText(/not reported by this Governor version/)).toBeInTheDocument();
+    const admission = screen.getByRole("region", { name: "Admission" });
+    expect(within(admission).getByText(/not reported by this Governor version/)).toBeInTheDocument();
   });
 
   it("a missing task is an error, not an empty page", async () => {
