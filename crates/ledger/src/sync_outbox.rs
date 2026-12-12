@@ -1084,6 +1084,24 @@ fn admission_facts(conn: &Connection, task_id: &str) -> SyncAdmission {
     }
 }
 
+impl LedgerStore {
+    /// The replan and admission facts of one task, read-only, through the same
+    /// derivation the metadata-sync record uses, so the local dashboard and
+    /// the synced record can never disagree about a task (ADR-0028 D10).
+    /// `max_auto_replans` is the replan budget in force; `None` leaves the
+    /// replan block unknown rather than assuming one.
+    pub fn task_replan_admission_facts(
+        &self,
+        task_id: &str,
+        max_auto_replans: Option<u32>,
+    ) -> (SyncReplan, SyncAdmission) {
+        (
+            replan_facts(&self.conn, task_id, max_auto_replans),
+            admission_facts(&self.conn, task_id),
+        )
+    }
+}
+
 /// The `sync_state` columns `enqueue_active` reads: approved digest, salt,
 /// installation id, pool opaque id, policy fingerprint, alias, pricing version.
 type ActiveStateColumns = (
