@@ -5,6 +5,21 @@ Public web workspace for Libra v0.0.6 (HORO-2822, epic HORO-2820). Contract: `do
 - `packages/ui` (`@libra/ui`, Apache-2.0): design tokens, Radix-based primitives, `Money`, `BasisBadge`, guarantee and coverage labels, charts, state components.
 - `apps/local-dashboard`: Vite + React + TypeScript SPA. It reads only the local dashboard API and never recomputes economics.
 
+## Replan and admission sections (`@libra/ui`)
+
+`ReplanSection` and `AdmissionSection` render the sync-0.2 `replan` and `admission` task blocks (ADR-0028 D10) so Local and the control-plane console show identical wording. Both take the block as a prop (`replan?: ReplanBlock | null`, `admission?: AdmissionBlock | null`) and never fetch. The blocks hold integers and closed enums only; the components render no free text, ids or amounts.
+
+| Input | Rendered |
+|---|---|
+| block absent or `null` (schema 0.1, older Governor) | "not reported by this Governor version" (never 0) |
+| `replan.count` / `by_trigger` null, `final_state` `unknown` | "unknown" (never 0) |
+| `replan.count` | the number, with "count of automatic replans (not a timeline)" |
+| `admission.verdict` `approval_required` | "approval required" and "approval decision: not recorded" (never implies the approval was given) |
+| `admission.verdict` `deny` | "ran despite a cooperative deny" (never "blocked") |
+| any admission verdict | "Verdict of the task's initial plan only." and a note that the admission limit is cooperative |
+
+The wording strings are exported as `REPLAN_WORDING`, `ADMISSION_WORDING` and `NOT_REPORTED`. Control-plane vendors this kit with `scripts/vendor-ui.sh`.
+
 The built bundle is committed under `crates/local-ui/assets/` and embedded in the binary (ADR-0028 D3); no Node is needed to run the dashboard.
 
 ## Embedding the bundle (heavy: pnpm install + vite build)
