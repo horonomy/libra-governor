@@ -2539,6 +2539,26 @@ mod tests {
     }
 
     #[test]
+    fn task_replan_admission_facts_match_the_sync_derivation_and_stay_unknown_without_a_budget() {
+        let mut s = LedgerStore::open_in_memory().unwrap();
+        let (id, plan, _c) = seed_task(&mut s);
+        s.set_plan_admission(plan.id, &Admission::Admit).unwrap();
+        insert_replan_rows(&s, &id, &["possible_tool_loop", "manual"], "x");
+        set_auto_count(&s, &id, 1);
+        let task = id.id.to_string();
+        let (replan, admission) = s.task_replan_admission_facts(&task, Some(3));
+        assert_eq!(replan.count, Some(1));
+        assert_eq!(
+            replan.final_state,
+            sync_record::SyncReplanFinalState::Replanned
+        );
+        assert_eq!(admission.verdict, sync_record::SyncAdmissionVerdict::Admit);
+        // No budget given: unknown, never a guessed state or a 0.
+        let (unknown, _) = s.task_replan_admission_facts(&task, None);
+        assert_eq!(unknown, SyncReplan::unknown());
+    }
+
+    #[test]
     fn queued_records_are_schema_0_2() {
         let mut s = active_store();
         let (id, plan, c) = seed_task(&mut s);
