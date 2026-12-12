@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 
 use libra_governor_domain::gj3::{self, CohortAggregator, CohortTask, CoverageFlag, OutcomeClass};
 use libra_governor_domain::sync_record::SyncAmount;
+use libra_governor_domain::ReplanHysteresisConfig;
 use libra_governor_ledger::{
     task_facts_view, ClosedTaskFacts, DashboardTaskFilter, DashboardTaskRow, LedgerError,
     LedgerStore,
@@ -361,9 +362,27 @@ impl DashboardReadModel for LedgerReadModel {
                 ..DashboardTaskFilter::default()
             })
             .map_err(internal)?;
-        Ok(rows
-            .first()
-            .map(|r| with(view("ok", None), json!({"task": task_view(r).json}))))
+        Ok(rows.first().map(|r| {
+            let mut task = task_view(r).json;
+            // Detail only: the list stays light. Same derivation as the sync
+            // record; the budget is the daemon's default, the only one the
+            // `daemon` command runs with.
+            let (replan, admission) = store.task_replan_admission_facts(
+                &r.task_id,
+                Some(ReplanHysteresisConfig::default().max_auto_replans),
+            );
+            if let Value::Object(m) = &mut task {
+                m.insert(
+                    "replan".into(),
+                    serde_json::to_value(replan).unwrap_or(Value::Null),
+                );
+                m.insert(
+                    "admission".into(),
+                    serde_json::to_value(admission).unwrap_or(Value::Null),
+                );
+            }
+            with(view("ok", None), json!({"task": task}))
+        }))
     }
 
     fn metrics(&self, q: &MetricsQuery) -> Result<Value, ReadError> {
