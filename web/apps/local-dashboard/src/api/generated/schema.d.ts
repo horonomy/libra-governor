@@ -391,7 +391,7 @@ export interface components {
              * @description `not_enrolled` is the default; sync is off. Outbox rows are written only in `active`: nothing accumulates while enrolled-but-unapproved, paused or disabled (ADR-0028 D6).
              * @enum {string}
              */
-            sync_state: "not_enrolled" | "enrolled_unapproved" | "active" | "paused_by_operator" | "paused_schema_change" | "disabled";
+            sync_state: "not_enrolled" | "enrolled_unapproved" | "active" | "paused_by_operator" | "paused_schema_change" | "paused_delivery" | "disabled";
             /** @constant */
             schema_version: "libra.sync.task-record/0.2";
             field_set_digest?: string | null;
@@ -419,6 +419,10 @@ export interface components {
             last_ack_at?: string | null;
             /** Format: date-time */
             next_retry_at?: string | null;
+            /** @description Whether an operator-supplied CA bundle (`sync enroll --ca-file`, ADR-0028 D11) is stored and usable. It adds trust anchors for the one enrolled endpoint on top of the built-in roots; false when none. */
+            ca_pinned?: boolean;
+            /** @description SHA-256 fingerprint (hex) of each certificate in the stored CA bundle; empty when none. Never the PEM. */
+            ca_fingerprints?: string[];
         };
     };
     responses: {
