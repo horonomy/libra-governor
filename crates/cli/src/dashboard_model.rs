@@ -750,6 +750,37 @@ mod tests {
     }
 
     #[test]
+    fn detail_carries_replan_and_admission_facts_but_the_list_does_not() {
+        let (_d, path, closed_id, open_id) = ledger_with_tasks();
+        let m = model_with(Some(path.clone()), json!({}));
+        // No stored verdict and no replan row: a known zero, not an unknown.
+        let one = m.task(&closed_id).unwrap().unwrap();
+        assert_eq!(one["task"]["replan"]["count"], 0);
+        assert_eq!(one["task"]["replan"]["final_state"], "stable");
+        assert_eq!(one["task"]["admission"]["verdict"], "not_evaluated");
+        assert_eq!(one["task"]["admission"]["approval_kinds"], json!([]));
+        // A replan counter with no recorded event contradicts itself: unknown, never 0.
+        let mut store = LedgerStore::open(&path).unwrap();
+        let open_task = libra_governor_domain::TaskId(uuid::Uuid::parse_str(&open_id).unwrap());
+        store.record_replan_for_task(open_task, at(150), 4).unwrap();
+        let detail = m.task(&open_id).unwrap().unwrap();
+        assert!(detail["task"]["replan"]["count"].is_null());
+        assert!(detail["task"]["replan"]["by_trigger"].is_null());
+        assert_eq!(detail["task"]["replan"]["final_state"], "unknown");
+        let page = m
+            .list_tasks(&TaskListQuery {
+                limit: 50,
+                cursor: None,
+                since: None,
+                outcome_class: None,
+            })
+            .unwrap();
+        for t in page["tasks"].as_array().unwrap() {
+            assert!(t.get("replan").is_none() && t.get("admission").is_none());
+        }
+    }
+
+    #[test]
     fn metrics_count_closed_tasks_and_report_not_evaluable_separately() {
         let (_d, path, _c, _o) = ledger_with_tasks();
         let m = model_with(Some(path), json!({}));
