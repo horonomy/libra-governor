@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 
 use libra_governor_domain::gj3::{self, CohortAggregator, CohortTask, CoverageFlag, OutcomeClass};
 use libra_governor_domain::sync_record::SyncAmount;
+use libra_governor_domain::ReplanHysteresisConfig;
 use libra_governor_ledger::{
     task_facts_view, ClosedTaskFacts, DashboardTaskFilter, DashboardTaskRow, LedgerError,
     LedgerStore,
@@ -361,9 +362,27 @@ impl DashboardReadModel for LedgerReadModel {
                 ..DashboardTaskFilter::default()
             })
             .map_err(internal)?;
-        Ok(rows
-            .first()
-            .map(|r| with(view("ok", None), json!({"task": task_view(r).json}))))
+        Ok(rows.first().map(|r| {
+            let mut task = task_view(r).json;
+            // Detail only: the list stays light. Same derivation as the sync
+            // record; the budget is the daemon's default, the only one the
+            // `daemon` command runs with.
+            let (replan, admission) = store.task_replan_admission_facts(
+                &r.task_id,
+                Some(ReplanHysteresisConfig::default().max_auto_replans),
+            );
+            if let Value::Object(m) = &mut task {
+                m.insert(
+                    "replan".into(),
+                    serde_json::to_value(replan).unwrap_or(Value::Null),
+                );
+                m.insert(
+                    "admission".into(),
+                    serde_json::to_value(admission).unwrap_or(Value::Null),
+                );
+            }
+            with(view("ok", None), json!({"task": task}))
+        }))
     }
 
     fn metrics(&self, q: &MetricsQuery) -> Result<Value, ReadError> {
@@ -728,6 +747,37 @@ mod tests {
             outcome_class: None,
         });
         assert!(matches!(bad, Err(ReadError::BadRequest(_))));
+    }
+
+    #[test]
+    fn detail_carries_replan_and_admission_facts_but_the_list_does_not() {
+        let (_d, path, closed_id, open_id) = ledger_with_tasks();
+        let m = model_with(Some(path.clone()), json!({}));
+        // No stored verdict and no replan row: a known zero, not an unknown.
+        let one = m.task(&closed_id).unwrap().unwrap();
+        assert_eq!(one["task"]["replan"]["count"], 0);
+        assert_eq!(one["task"]["replan"]["final_state"], "stable");
+        assert_eq!(one["task"]["admission"]["verdict"], "not_evaluated");
+        assert_eq!(one["task"]["admission"]["approval_kinds"], json!([]));
+        // A replan counter with no recorded event contradicts itself: unknown, never 0.
+        let mut store = LedgerStore::open(&path).unwrap();
+        let open_task = libra_governor_domain::TaskId(uuid::Uuid::parse_str(&open_id).unwrap());
+        store.record_replan_for_task(open_task, at(150), 4).unwrap();
+        let detail = m.task(&open_id).unwrap().unwrap();
+        assert!(detail["task"]["replan"]["count"].is_null());
+        assert!(detail["task"]["replan"]["by_trigger"].is_null());
+        assert_eq!(detail["task"]["replan"]["final_state"], "unknown");
+        let page = m
+            .list_tasks(&TaskListQuery {
+                limit: 50,
+                cursor: None,
+                since: None,
+                outcome_class: None,
+            })
+            .unwrap();
+        for t in page["tasks"].as_array().unwrap() {
+            assert!(t.get("replan").is_none() && t.get("admission").is_none());
+        }
     }
 
     #[test]

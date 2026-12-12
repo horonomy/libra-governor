@@ -128,6 +128,32 @@ export const TaskGj3 = z.strictObject({
   overrun_class: z.enum(["none", "rational", "avoidable", "unclassified", "not_evaluable"]),
 });
 
+export const TaskReplan = z.strictObject({
+  count: safeInt.min(0).nullable(),
+  by_trigger: z
+    .strictObject({
+      possible_tool_loop: safeInt.min(0),
+      tool_call_count_exceeded: safeInt.min(0),
+      manual: safeInt.min(0),
+    })
+    .nullable(),
+  final_state: z.enum(["stable", "replanned", "escalated_awaiting_approval", "unknown"]),
+});
+
+export const TaskAdmission = z.strictObject({
+  verdict: z.enum(["admit", "approval_required", "deny", "not_evaluated", "unknown"]),
+  approval_kinds: z.array(z.enum(["resource", "time"])),
+  deny_kinds: z.array(
+    z.enum([
+      "confidence_below_threshold",
+      "external_policy_rejected",
+      "resource_exceeds_hard_ceiling",
+      "resource_exceeds_turn_ceiling",
+      "time_exceeds_hard_ceiling",
+    ]),
+  ),
+});
+
 export const Task = z.strictObject({
   task_id: z.string(),
   state: z.enum(["open", "closed"]),
@@ -143,6 +169,8 @@ export const Task = z.strictObject({
   coverage: Coverage,
   ledger_freshness: LedgerFreshness.nullish(),
   gj3: TaskGj3.nullish(),
+  replan: TaskReplan.nullish(),
+  admission: TaskAdmission.nullish(),
 });
 
 export const TaskListResponse = view({

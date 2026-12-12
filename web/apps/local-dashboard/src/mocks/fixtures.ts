@@ -105,6 +105,8 @@ export const TASKS: TaskT[] = [
     coverage: { hooks: "covered", gateway: "covered", codex: "not_covered" },
     ledger_freshness: { fresh: { age_secs: 600 } },
     gj3: { definitions_version: "gj3-v1", on_budget: false, on_time: true, overrun_class: "rational" },
+    replan: { count: 2, by_trigger: { possible_tool_loop: 1, tool_call_count_exceeded: 1, manual: 1 }, final_state: "replanned" },
+    admission: { verdict: "approval_required", approval_kinds: ["resource", "time"], deny_kinds: [] },
   },
   {
     task_id: "task-synthetic-0003",
@@ -137,6 +139,8 @@ export const TASKS: TaskT[] = [
     coverage: { hooks: "unknown", gateway: "unknown", codex: "unknown" },
     ledger_freshness: { unknown: { reason: "no_timestamp" } },
     gj3: { definitions_version: "gj3-v1", on_budget: null, on_time: true, overrun_class: "not_evaluable" },
+    replan: { count: null, by_trigger: null, final_state: "unknown" },
+    admission: { verdict: "unknown", approval_kinds: [], deny_kinds: [] },
   },
   {
     task_id: "task-synthetic-0001",
@@ -153,6 +157,8 @@ export const TASKS: TaskT[] = [
     coverage: AGENTS,
     ledger_freshness: { fresh: { age_secs: 300 } },
     gj3: { definitions_version: "gj3-v1", on_budget: false, on_time: false, overrun_class: "avoidable" },
+    replan: { count: 3, by_trigger: { possible_tool_loop: 3, tool_call_count_exceeded: 0, manual: 0 }, final_state: "escalated_awaiting_approval" },
+    admission: { verdict: "deny", approval_kinds: [], deny_kinds: ["confidence_below_threshold", "resource_exceeds_hard_ceiling"] },
   },
 ];
 

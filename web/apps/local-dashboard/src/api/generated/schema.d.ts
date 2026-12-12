@@ -307,6 +307,28 @@ export interface components {
             coverage: components["schemas"]["Coverage"];
             ledger_freshness?: components["schemas"]["LedgerFreshness"] | null;
             gj3?: components["schemas"]["TaskGj3"] | null;
+            /** @description Detail view only; absent in the task list and from a Governor that does not report it. Automatic-replan facts, integers and closed enums only. */
+            replan?: components["schemas"]["TaskReplan"] | null;
+            /** @description Detail view only; absent in the task list and from a Governor that does not report it. Verdict of the task's initial plan; the admission limit is cooperative, never a hard cap. */
+            admission?: components["schemas"]["TaskAdmission"] | null;
+        };
+        /** @description Same facts as the sync-0.2 `replan` block. `count` is a count of automatic replans, never a timeline; null when not established, never 0. */
+        TaskReplan: {
+            count: number | null;
+            by_trigger: {
+                possible_tool_loop: number;
+                tool_call_count_exceeded: number;
+                manual: number;
+            } | null;
+            /** @enum {string} */
+            final_state: "stable" | "replanned" | "escalated_awaiting_approval" | "unknown";
+        };
+        /** @description Same facts as the sync-0.2 `admission` block. `approval_required` never implies the approval was granted; `deny` never implies the task was blocked. */
+        TaskAdmission: {
+            /** @enum {string} */
+            verdict: "admit" | "approval_required" | "deny" | "not_evaluated" | "unknown";
+            approval_kinds: ("resource" | "time")[];
+            deny_kinds: ("confidence_below_threshold" | "external_policy_rejected" | "resource_exceeds_hard_ceiling" | "resource_exceeds_turn_ceiling" | "time_exceeds_hard_ceiling")[];
         };
         TaskGj3: {
             /** @constant */
@@ -369,7 +391,7 @@ export interface components {
              * @description `not_enrolled` is the default; sync is off. Outbox rows are written only in `active`: nothing accumulates while enrolled-but-unapproved, paused or disabled (ADR-0028 D6).
              * @enum {string}
              */
-            sync_state: "not_enrolled" | "enrolled_unapproved" | "active" | "paused_by_operator" | "paused_schema_change" | "disabled";
+            sync_state: "not_enrolled" | "enrolled_unapproved" | "active" | "paused_by_operator" | "paused_schema_change" | "paused_delivery" | "disabled";
             /** @constant */
             schema_version: "libra.sync.task-record/0.2";
             field_set_digest?: string | null;
@@ -397,6 +419,10 @@ export interface components {
             last_ack_at?: string | null;
             /** Format: date-time */
             next_retry_at?: string | null;
+            /** @description Whether an operator-supplied CA bundle (`sync enroll --ca-file`, ADR-0028 D11) is stored and usable. It adds trust anchors for the one enrolled endpoint on top of the built-in roots; false when none. */
+            ca_pinned?: boolean;
+            /** @description SHA-256 fingerprint (hex) of each certificate in the stored CA bundle; empty when none. Never the PEM. */
+            ca_fingerprints?: string[];
         };
     };
     responses: {

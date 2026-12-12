@@ -1084,6 +1084,24 @@ fn admission_facts(conn: &Connection, task_id: &str) -> SyncAdmission {
     }
 }
 
+impl LedgerStore {
+    /// The replan and admission facts of one task, read-only, through the same
+    /// derivation the metadata-sync record uses, so the local dashboard and
+    /// the synced record can never disagree about a task (ADR-0028 D10).
+    /// `max_auto_replans` is the replan budget in force; `None` leaves the
+    /// replan block unknown rather than assuming one.
+    pub fn task_replan_admission_facts(
+        &self,
+        task_id: &str,
+        max_auto_replans: Option<u32>,
+    ) -> (SyncReplan, SyncAdmission) {
+        (
+            replan_facts(&self.conn, task_id, max_auto_replans),
+            admission_facts(&self.conn, task_id),
+        )
+    }
+}
+
 /// The `sync_state` columns `enqueue_active` reads: approved digest, salt,
 /// installation id, pool opaque id, policy fingerprint, alias, pricing version.
 type ActiveStateColumns = (
@@ -2518,6 +2536,26 @@ mod tests {
         s.set_plan_admission(plan3.id, &Admission::Admit).unwrap();
         s.insert_receipt(&receipt(&id3, &plan3, &c3, 12)).unwrap();
         assert_eq!(queued(&s)[2]["admission"]["verdict"], "admit");
+    }
+
+    #[test]
+    fn task_replan_admission_facts_match_the_sync_derivation_and_stay_unknown_without_a_budget() {
+        let mut s = LedgerStore::open_in_memory().unwrap();
+        let (id, plan, _c) = seed_task(&mut s);
+        s.set_plan_admission(plan.id, &Admission::Admit).unwrap();
+        insert_replan_rows(&s, &id, &["possible_tool_loop", "manual"], "x");
+        set_auto_count(&s, &id, 1);
+        let task = id.id.to_string();
+        let (replan, admission) = s.task_replan_admission_facts(&task, Some(3));
+        assert_eq!(replan.count, Some(1));
+        assert_eq!(
+            replan.final_state,
+            sync_record::SyncReplanFinalState::Replanned
+        );
+        assert_eq!(admission.verdict, sync_record::SyncAdmissionVerdict::Admit);
+        // No budget given: unknown, never a guessed state or a 0.
+        let (unknown, _) = s.task_replan_admission_facts(&task, None);
+        assert_eq!(unknown, SyncReplan::unknown());
     }
 
     #[test]
