@@ -417,6 +417,47 @@ components:
           oneOf:
             - $ref: "#/components/schemas/TaskGj3"
             - type: "null"
+        replan:
+          description: Detail view only; absent in the task list and from a Governor that does not report it. Automatic-replan facts, integers and closed enums only.
+          oneOf:
+            - $ref: "#/components/schemas/TaskReplan"
+            - type: "null"
+        admission:
+          description: Detail view only; absent in the task list and from a Governor that does not report it. Verdict of the task's initial plan; the admission limit is cooperative, never a hard cap.
+          oneOf:
+            - $ref: "#/components/schemas/TaskAdmission"
+            - type: "null"
+    TaskReplan:
+      type: object
+      additionalProperties: false
+      required: [count, by_trigger, final_state]
+      description: Same facts as the sync-0.2 `replan` block. `count` is a count of automatic replans, never a timeline; null when not established, never 0.
+      properties:
+        count: { type: [integer, "null"], minimum: 0 }
+        by_trigger:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [possible_tool_loop, tool_call_count_exceeded, manual]
+              properties:
+                possible_tool_loop: { type: integer, minimum: 0 }
+                tool_call_count_exceeded: { type: integer, minimum: 0 }
+                manual: { type: integer, minimum: 0 }
+            - type: "null"
+        final_state: { type: string, enum: [stable, replanned, escalated_awaiting_approval, unknown] }
+    TaskAdmission:
+      type: object
+      additionalProperties: false
+      required: [verdict, approval_kinds, deny_kinds]
+      description: Same facts as the sync-0.2 `admission` block. `approval_required` never implies the approval was granted; `deny` never implies the task was blocked.
+      properties:
+        verdict: { type: string, enum: [admit, approval_required, deny, not_evaluated, unknown] }
+        approval_kinds: { type: array, items: { type: string, enum: [resource, time] } }
+        deny_kinds:
+          type: array
+          items:
+            type: string
+            enum: [confidence_below_threshold, external_policy_rejected, resource_exceeds_hard_ceiling, resource_exceeds_turn_ceiling, time_exceeds_hard_ceiling]
     TaskGj3:
       type: object
       additionalProperties: false
