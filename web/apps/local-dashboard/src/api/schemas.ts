@@ -11,6 +11,7 @@
  * (`pnpm openapi:check`), zod is written by hand and pinned to those generated
  * types in conformance.ts, which fails typecheck if the two diverge.
  */
+import "../zodConfig";
 import { z } from "zod";
 
 export const ViewState = z.enum(["ok", "empty", "stale", "unavailable"]);
