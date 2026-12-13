@@ -1,12 +1,12 @@
 {
   "schema": "libra.hybrid-e2e-manifest/1",
-  "generated_at": "2026-12-13T05:18:13Z",
+  "generated_at": "2026-12-13T05:25:36Z",
   "tested": {
     "libra_governor_sha": "b61bd7ab48a0d72e0acc2a3dce3e862525db989d",
     "libra_governor_binary_sha256": "f29381f701d3572b427980a28ab41ebcbcc93ee0efa3b95b85aab3cd5bbe6116",
     "libra_control_plane_image_build_sha": "7ed16cde2db51e56635c881ba29ffea6a5380afe",
     "libra_control_plane_base_main_sha": "0672fd5",
-    "libra_control_plane_harness_head_sha": "e23fc720aeb9e0787c141ad3aaa64563b0674576",
+    "libra_control_plane_harness_head_sha": "12ba8ba4e1e77dbfec2a8ec684c374ce973a35ea",
     "note": "The image was built from the harness branch head (main plus the Dockerfile fixes and test-only tooling); no product source differs from the base main SHA."
   },
   "image": {
@@ -19,7 +19,7 @@
     "playwright": "1.65.1"
   },
   "tls": {
-    "mode": "test-only CA, TLS terminator bound to one RFC1918 address (192.168.0.0/16), per-run CA valid 7 days; Chromium trusts the leaf by SPKI pin (--ignore-certificate-errors-spki-list); the Governor trusts the CA via --ca-file; keychain and /etc/hosts untouched",
+    "mode": "test-only CA, TLS terminator bound to one RFC1918 address (address class recorded, not the address), per-run CA valid 7 days; Chromium trusts the leaf by SPKI pin (--ignore-certificate-errors-spki-list); the Governor trusts the CA via --ca-file; keychain and /etc/hosts untouched",
     "ca_sha256": "f70f90ce06cfa906bd5cab6bbe210445bfb8175b4a83696af2af5a634407eb06",
     "leaf_sha256": "42d72ce7654e860adc9e69448cf502222655c66a02f5f545cf1df7f9083cfa4f"
   },
@@ -49,6 +49,31 @@
     }
   },
   "workload": "6 synthetic sessions per Governor through the real Claude Code hooks (no provider calls, no spend); settled/estimate amounts are therefore unknown and shown as unknown",
+  "axe": {
+    "version": "4.14.1",
+    "viewport": "1280x800 only",
+    "scanned": [
+      "selfhost/overview",
+      "selfhost/forecast",
+      "selfhost/exceptions",
+      "selfhost/budget",
+      "selfhost/policies",
+      "selfhost/tasks",
+      "selfhost/task-detail",
+      "managed/overview",
+      "managed/forecast",
+      "managed/exceptions",
+      "managed/budget",
+      "managed/policies",
+      "managed/tasks",
+      "managed/task-detail",
+      "local/budget",
+      "local/tasks",
+      "local/metrics",
+      "local/sync",
+      "local/task-detail"
+    ]
+  },
   "screenshots": [
     {
       "target": "selfhost",
@@ -592,15 +617,16 @@
       "unknown_rendered_not_zero": true,
       "never_the_word_bill": true,
       "hard_cap_not_claimed": true,
-      "privacy_never_sent_statement": true
+      "local_read_only_footer": true
     }
   },
   "not_verified": [
     "Settled and estimate amounts, replan counts above zero, and deny/approval_required admission verdicts: the no-provider hook workload cannot produce them; the views show them as unknown or zero exactly as recorded",
     "Hosted CI: unavailable for the horonomy org; all results are local",
     "Dark theme, Firefox and WebKit: not run (Chromium, light theme only)",
-    "Cloud or production deployment: not performed; no Libra control-plane service exists in horonom-lab and none was authorized",
+    "Cloud or production deployment: not performed and not authorized in this run; the deployments here are local Docker only",
     "Operator re-approval of the new field-set digest: the test account approved it on test installations only; real operators must re-approve",
-    "Cross-tenant isolation: covered by the test suite, not exercised in this live run"
+    "Cross-tenant isolation: covered by the test suite, not exercised in this live run",
+    "Parity checks are text-presence checks on the rendered task detail at 1280x800, not full visual parity; the local dashboard has no per-task privacy sentence (its read-only footer is checked instead; the never-synced list is on its Sync page)"
   ]
 }

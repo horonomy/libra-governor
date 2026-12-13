@@ -1,7 +1,8 @@
 # Libra v0.0.6 hybrid end-to-end evidence (HORO-2936)
 
-Real, non-mock run of the hybrid dashboard: two private control-plane deployments of one image,
-each with a real (non-synthetic) tenant and a real Governor enrolled over TLS, plus the local
+Real (no mocks) run of the hybrid dashboard: two private control-plane deployments of one image,
+each with a real, non-synthetic tenant account and a real Governor enrolled over TLS (the task
+data itself comes from synthetic hook sessions, see Workload), plus the local
 dashboard of the self-host Governor, all driven by one Chromium (159.0.8154.6, Playwright 1.65.1)
 at 1280x800, 820x1180 and 390x844 (light). Everything is local-equivalent evidence; hosted CI is
 unavailable for the `horonomy` organization and this is not a hosted-CI pass.
@@ -28,10 +29,14 @@ no spend). Both control planes received 6 task records, schema `libra.sync.task-
 ## Result
 - 57 screenshots (console: overview, forecast, exceptions, budget, policies, tasks, task detail for
   two deployments; local: budget, tasks, metrics, sync, task detail), 0 console errors or CSP
-  violations, 0 serious or critical Axe violations at 1280x800.
-- Parity (rendered task detail, every configuration): replan section, admission section,
-  "The admission limit is cooperative" wording, unknown rendered as unknown, never the word
-  "bill", no hard-cap claim, privacy statement present.
+  violations, 0 serious or critical Axe violations (axe-core 4.14.1, 1280x800 only; the manifest
+  lists the 19 pages scanned).
+- Parity, as text-presence checks on the rendered task detail at 1280x800 (not a full visual
+  comparison), every configuration: replan section, admission section, "The admission limit is
+  cooperative" wording, unknown rendered as unknown, never the word "bill", no hard-cap claim. The
+  consoles also show the "never sent to the control plane" privacy sentence; the local dashboard
+  has no such per-task sentence, so its read-only footer is checked instead (its "never synced"
+  list is on the Sync page).
 - The first run of this harness found a real defect: the local dashboard violated its own CSP
   (`script-src` `eval`, zod JIT). Fixed in libra-governor #371 (HORO-2903); this evidence is from
   the fixed Governor (`b61bd7a`).
