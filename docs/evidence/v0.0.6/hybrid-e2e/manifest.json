@@ -1,0 +1,632 @@
+{
+  "schema": "libra.hybrid-e2e-manifest/1",
+  "generated_at": "2026-12-13T05:25:36Z",
+  "tested": {
+    "libra_governor_sha": "b61bd7ab48a0d72e0acc2a3dce3e862525db989d",
+    "libra_governor_binary_sha256": "f29381f701d3572b427980a28ab41ebcbcc93ee0efa3b95b85aab3cd5bbe6116",
+    "libra_control_plane_image_build_sha": "7ed16cde2db51e56635c881ba29ffea6a5380afe",
+    "libra_control_plane_base_main_sha": "0672fd5",
+    "libra_control_plane_harness_head_sha": "12ba8ba4e1e77dbfec2a8ec684c374ce973a35ea",
+    "note": "The image was built from the harness branch head (main plus the Dockerfile fixes and test-only tooling); no product source differs from the base main SHA."
+  },
+  "image": {
+    "id_selfhost": "sha256:c66399ac2fca217751892a44db9a213eba4ce8ee992d1cd58cec88d6786060b4",
+    "id_managed": "sha256:c66399ac2fca217751892a44db9a213eba4ce8ee992d1cd58cec88d6786060b4",
+    "identical": true
+  },
+  "browser": {
+    "chromium": "159.0.8154.6",
+    "playwright": "1.65.1"
+  },
+  "tls": {
+    "mode": "test-only CA, TLS terminator bound to one RFC1918 address (address class recorded, not the address), per-run CA valid 7 days; Chromium trusts the leaf by SPKI pin (--ignore-certificate-errors-spki-list); the Governor trusts the CA via --ca-file; keychain and /etc/hosts untouched",
+    "ca_sha256": "f70f90ce06cfa906bd5cab6bbe210445bfb8175b4a83696af2af5a634407eb06",
+    "leaf_sha256": "42d72ce7654e860adc9e69448cf502222655c66a02f5f545cf1df7f9083cfa4f"
+  },
+  "deployments": {
+    "selfhost": {
+      "compose_project": "libra-e2e-selfhost",
+      "compose_files": [
+        "docker-compose.yml"
+      ],
+      "real_tenant_non_synthetic": true,
+      "installation_id": "1bf87516-8715-4ab7-b242-1bfa107006b9",
+      "field_set_digest_approved_by_the_test_operator_account": "c2a27d8e3086a006e7f4c91cc61ff13ced20750a0ceeb350e81a024280af314d",
+      "task_records_in_control_plane": 6,
+      "schema_version_emitted": "libra.sync.task-record/0.2"
+    },
+    "managed": {
+      "compose_project": "libra-e2e-managed",
+      "compose_files": [
+        "docker-compose.yml",
+        "docker-compose.managed-equivalent.yml"
+      ],
+      "real_tenant_non_synthetic": true,
+      "installation_id": "13c9edda-ca44-4748-a87a-f0e6627dac79",
+      "field_set_digest_approved_by_the_test_operator_account": "c2a27d8e3086a006e7f4c91cc61ff13ced20750a0ceeb350e81a024280af314d",
+      "task_records_in_control_plane": 6,
+      "schema_version_emitted": "libra.sync.task-record/0.2"
+    }
+  },
+  "workload": "6 synthetic sessions per Governor through the real Claude Code hooks (no provider calls, no spend); settled/estimate amounts are therefore unknown and shown as unknown",
+  "axe": {
+    "version": "4.14.1",
+    "viewport": "1280x800 only",
+    "scanned": [
+      "selfhost/overview",
+      "selfhost/forecast",
+      "selfhost/exceptions",
+      "selfhost/budget",
+      "selfhost/policies",
+      "selfhost/tasks",
+      "selfhost/task-detail",
+      "managed/overview",
+      "managed/forecast",
+      "managed/exceptions",
+      "managed/budget",
+      "managed/policies",
+      "managed/tasks",
+      "managed/task-detail",
+      "local/budget",
+      "local/tasks",
+      "local/metrics",
+      "local/sync",
+      "local/task-detail"
+    ]
+  },
+  "screenshots": [
+    {
+      "target": "selfhost",
+      "viewport": "1280x800",
+      "view": "overview",
+      "file": "selfhost/overview-1280x800.png",
+      "sha256": "4eeb2af2b82fa5a75704777226c19ecd4f673fc870c62286cdfab8c02fc65ad3",
+      "bytes": 311891,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "1280x800",
+      "view": "forecast",
+      "file": "selfhost/forecast-1280x800.png",
+      "sha256": "6859fec6f184787c870d222706c95f5590385eac63fe01df65cead2632b54fee",
+      "bytes": 276518,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "1280x800",
+      "view": "exceptions",
+      "file": "selfhost/exceptions-1280x800.png",
+      "sha256": "bb4b5cbbe7598a328b1dbb86f2927259aa2e5fca3cafafba1d346d9ff3e34025",
+      "bytes": 305036,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "1280x800",
+      "view": "budget",
+      "file": "selfhost/budget-1280x800.png",
+      "sha256": "d5e6c3639d3040fec49f7ac03d66e36ce39118b606b236792865ca09c19b3f68",
+      "bytes": 116976,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "1280x800",
+      "view": "policies",
+      "file": "selfhost/policies-1280x800.png",
+      "sha256": "8544b5a06457d940845ae4ad0c3753a2c39165ff4b86048e4dc62f726e84795f",
+      "bytes": 101443,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "1280x800",
+      "view": "tasks",
+      "file": "selfhost/tasks-1280x800.png",
+      "sha256": "9beb8a197e9d095319c4220f811566154f6faeb2b27972e961597dbe9ba754b9",
+      "bytes": 131640,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "1280x800",
+      "view": "task-detail",
+      "file": "selfhost/task-detail-1280x800.png",
+      "sha256": "907f26760d8dbbae0bb1409e4cbd087ce80abdda8c6604957cb45d8a8fc330ce",
+      "bytes": 263863,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "820x1180",
+      "view": "overview",
+      "file": "selfhost/overview-820x1180.png",
+      "sha256": "116f0592b00fc6fed4f0ecfa090c007d2716fd64e8514b65850c461fcda861c1",
+      "bytes": 307198,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "820x1180",
+      "view": "forecast",
+      "file": "selfhost/forecast-820x1180.png",
+      "sha256": "e8571157b58edd78f2c401da695798ab878f9d75041f8defbfd64ba74062961c",
+      "bytes": 277579,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "820x1180",
+      "view": "exceptions",
+      "file": "selfhost/exceptions-820x1180.png",
+      "sha256": "b94d7816a69e7abc18d62dd6e0f2828de95a3c86d6c9581fb06c2a5e6552a424",
+      "bytes": 303567,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "820x1180",
+      "view": "budget",
+      "file": "selfhost/budget-820x1180.png",
+      "sha256": "656a3f035303b1609b074076d4a3f08120593c026fa14da121a6f0734da1a359",
+      "bytes": 117566,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "820x1180",
+      "view": "policies",
+      "file": "selfhost/policies-820x1180.png",
+      "sha256": "0fef150786b93761b998a273e52744cd14b53c3bae85f1c52c58b243fa53a7b6",
+      "bytes": 103430,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "820x1180",
+      "view": "tasks",
+      "file": "selfhost/tasks-820x1180.png",
+      "sha256": "e683647674f188ed1f8985dcbc31d5b488bceb9a7b97e471f7035fc36fa6bf0b",
+      "bytes": 137603,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "820x1180",
+      "view": "task-detail",
+      "file": "selfhost/task-detail-820x1180.png",
+      "sha256": "4db8bd8032576cddd5a875ceb7aeeed0b0c44e6d9cc51698ca3d0477aa866101",
+      "bytes": 264173,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "390x844",
+      "view": "overview",
+      "file": "selfhost/overview-390x844.png",
+      "sha256": "4011d73e98426119327fcaa1fcc923fb2c464d0deeb66dcf7b83c9486e404496",
+      "bytes": 309675,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "390x844",
+      "view": "forecast",
+      "file": "selfhost/forecast-390x844.png",
+      "sha256": "260658a68bd8ae733dfe9f5deaa3b5ebd2c412a51099bd32ad5f77bab7c64719",
+      "bytes": 276417,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "390x844",
+      "view": "exceptions",
+      "file": "selfhost/exceptions-390x844.png",
+      "sha256": "62bcedc9064a996bf6af0e546cb58ed95e06412228e1cd762182155185e62ecf",
+      "bytes": 362450,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "390x844",
+      "view": "budget",
+      "file": "selfhost/budget-390x844.png",
+      "sha256": "136dc3e7cd9e6ac88d3c8b1a08ec8c6b77dbf032eeb71934630d655fc282c9a5",
+      "bytes": 121637,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "390x844",
+      "view": "policies",
+      "file": "selfhost/policies-390x844.png",
+      "sha256": "ac5ff716c35b87aeceff8ec28fa117b8a06875f4dd8a5a2b61a600c98352431c",
+      "bytes": 96919,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "390x844",
+      "view": "tasks",
+      "file": "selfhost/tasks-390x844.png",
+      "sha256": "b6bd52d99a3189e0caacaec668a10e004fd63ad1b9a342b9f4346ca12beacb5f",
+      "bytes": 174330,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "390x844",
+      "view": "task-detail",
+      "file": "selfhost/task-detail-390x844.png",
+      "sha256": "ef404e7eaa6c0577b6b4824f129150dba682d12cacc3de9cf9308623ef2676b1",
+      "bytes": 259787,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "1280x800",
+      "view": "overview",
+      "file": "managed/overview-1280x800.png",
+      "sha256": "a485032b36e42271f9eb3bb252c82d2f63781ea0f2c493b97fab1db641b90424",
+      "bytes": 312003,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "1280x800",
+      "view": "forecast",
+      "file": "managed/forecast-1280x800.png",
+      "sha256": "190b94454818017d6a2f3c99cdcc308f9e0cf854a9119c714119931250ce6a3a",
+      "bytes": 276865,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "1280x800",
+      "view": "exceptions",
+      "file": "managed/exceptions-1280x800.png",
+      "sha256": "8cf59f82ed21c14ec74caff3d7a1147c7f688de53df7471b094f7faf304eb127",
+      "bytes": 305030,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "1280x800",
+      "view": "budget",
+      "file": "managed/budget-1280x800.png",
+      "sha256": "753c261d4d179bd75ea76347fbf7d5250ee2ceb1bfe252072410953e7542681d",
+      "bytes": 117308,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "1280x800",
+      "view": "policies",
+      "file": "managed/policies-1280x800.png",
+      "sha256": "c87e58c9f3e97e3f3233e000ba44a0f8ade6e00b65eec0c148012c5cc7e0168e",
+      "bytes": 101433,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "1280x800",
+      "view": "tasks",
+      "file": "managed/tasks-1280x800.png",
+      "sha256": "a5eff2aefecffec5325d760ef42a45e92f522c894a01d074b9b659b9d7d0b850",
+      "bytes": 131351,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "1280x800",
+      "view": "task-detail",
+      "file": "managed/task-detail-1280x800.png",
+      "sha256": "ecc03e0d20422f5e4f503d8bd47ce6634366aca3fd72e624a71f1df065037425",
+      "bytes": 263706,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "820x1180",
+      "view": "overview",
+      "file": "managed/overview-820x1180.png",
+      "sha256": "ddeb49028f6d8de9c71d24e42167a51b300c6d3c556a957a01ab628a871ff78c",
+      "bytes": 307271,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "820x1180",
+      "view": "forecast",
+      "file": "managed/forecast-820x1180.png",
+      "sha256": "801beaacd5d8df57eeeddfc14791bce803b5e5cbe32e79fce7b5fb854ec1c053",
+      "bytes": 277568,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "820x1180",
+      "view": "exceptions",
+      "file": "managed/exceptions-820x1180.png",
+      "sha256": "395b005c52765110b3665352f28d8a0b6621e53acd4eb83e47c62909390b7f62",
+      "bytes": 303557,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "820x1180",
+      "view": "budget",
+      "file": "managed/budget-820x1180.png",
+      "sha256": "b6e8e4c6dc6d02a0081fb9f3d932d71b985f341eca1707ea153ce38f4c227a2c",
+      "bytes": 117589,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "820x1180",
+      "view": "policies",
+      "file": "managed/policies-820x1180.png",
+      "sha256": "b886a36c2c518660ba7169f7a4fad3a338371842ee4f3a50eebd5465ed477248",
+      "bytes": 103423,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "820x1180",
+      "view": "tasks",
+      "file": "managed/tasks-820x1180.png",
+      "sha256": "389c39ad9f0fa5f2e0f055549b79069a27ef7aead19839922572dbf0ad42965c",
+      "bytes": 137539,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "820x1180",
+      "view": "task-detail",
+      "file": "managed/task-detail-820x1180.png",
+      "sha256": "500fe09550480c517fdcad0d63d4ce57f0b8e90463a71f7b250b4fe4bdedd60c",
+      "bytes": 263415,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "390x844",
+      "view": "overview",
+      "file": "managed/overview-390x844.png",
+      "sha256": "93163f0b47b28eec88065af612724b00855ada72808d0ec43d8370a78de5acaa",
+      "bytes": 309927,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "390x844",
+      "view": "forecast",
+      "file": "managed/forecast-390x844.png",
+      "sha256": "0ec98852a8d3872d913973d09eced2cbe7e1fcacf9b7e5e15bc85e10ba9d0045",
+      "bytes": 276618,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "390x844",
+      "view": "exceptions",
+      "file": "managed/exceptions-390x844.png",
+      "sha256": "7b530bba6d48c84fbaf06ca1f33fdbea2ef28fce5e083c2605ae35da1d5d2118",
+      "bytes": 362664,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "390x844",
+      "view": "budget",
+      "file": "managed/budget-390x844.png",
+      "sha256": "9e35c7875dc29cec3323da32f930bb9bd856320d337938f9276a297138454bd7",
+      "bytes": 121867,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "390x844",
+      "view": "policies",
+      "file": "managed/policies-390x844.png",
+      "sha256": "54f23967720b3d97a1fe110d007704c37e07fa98293ae644353ff60fc3d01764",
+      "bytes": 97128,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "390x844",
+      "view": "tasks",
+      "file": "managed/tasks-390x844.png",
+      "sha256": "0920c685237bc0d42bf53b7a0cf8b239073f684af90ef3bc88754971a2852b41",
+      "bytes": 174546,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "390x844",
+      "view": "task-detail",
+      "file": "managed/task-detail-390x844.png",
+      "sha256": "bea940d4386185058b891e6534e803c86b82ab6539cec10e910ea43ac6aa30ee",
+      "bytes": 259460,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "local",
+      "viewport": "1280x800",
+      "view": "budget",
+      "file": "local/budget-1280x800.png",
+      "sha256": "079d279cbad027280ee0531bf2b47835a8d4f532015951702d3eb76b1b13da80",
+      "bytes": 31633,
+      "stored_in": "libra-governor"
+    },
+    {
+      "target": "local",
+      "viewport": "1280x800",
+      "view": "tasks",
+      "file": "local/tasks-1280x800.png",
+      "sha256": "fd4b753588b645d8accfb34bf33ec962b087a4494b067ea6b1b79a64390ecd19",
+      "bytes": 155404,
+      "stored_in": "libra-governor"
+    },
+    {
+      "target": "local",
+      "viewport": "1280x800",
+      "view": "metrics",
+      "file": "local/metrics-1280x800.png",
+      "sha256": "25c941fe33f126d2fbbe832ca48f4457890b352386f8a8b9d1a8a84f0ee8a06a",
+      "bytes": 148290,
+      "stored_in": "libra-governor"
+    },
+    {
+      "target": "local",
+      "viewport": "1280x800",
+      "view": "sync",
+      "file": "local/sync-1280x800.png",
+      "sha256": "2fd479272b10ede88e6bb6d692c4308e999ba6d1952894aa729fdcfe7914c11a",
+      "bytes": 151893,
+      "stored_in": "libra-governor"
+    },
+    {
+      "target": "local",
+      "viewport": "1280x800",
+      "view": "task-detail",
+      "file": "local/task-detail-1280x800.png",
+      "sha256": "2440df10d75c2c9631c5a2ea1ad695323498f804e4501bcfd49b02bc0cf6cffa",
+      "bytes": 185897,
+      "stored_in": "libra-governor"
+    },
+    {
+      "target": "local",
+      "viewport": "820x1180",
+      "view": "budget",
+      "file": "local/budget-820x1180.png",
+      "sha256": "743e28f741463d7bdcbded1b5e07e26d1da5e25579289040a9074ea4e2b85e6a",
+      "bytes": 35456,
+      "stored_in": "libra-governor"
+    },
+    {
+      "target": "local",
+      "viewport": "820x1180",
+      "view": "tasks",
+      "file": "local/tasks-820x1180.png",
+      "sha256": "c181a04db86761bcbabc03ee8be8b4237ef601a56a57216c8b4f7d16e95562fc",
+      "bytes": 154212,
+      "stored_in": "libra-governor"
+    },
+    {
+      "target": "local",
+      "viewport": "820x1180",
+      "view": "metrics",
+      "file": "local/metrics-820x1180.png",
+      "sha256": "1b3f1f793720128826fd34f478d34f1e25b6e0aae58601db82df7afa3c4f3b6d",
+      "bytes": 152648,
+      "stored_in": "libra-governor"
+    },
+    {
+      "target": "local",
+      "viewport": "820x1180",
+      "view": "sync",
+      "file": "local/sync-820x1180.png",
+      "sha256": "2cdf142d3ee75eb1c266355a875b0b57934597190b434519652bb32834cb0626",
+      "bytes": 149906,
+      "stored_in": "libra-governor"
+    },
+    {
+      "target": "local",
+      "viewport": "820x1180",
+      "view": "task-detail",
+      "file": "local/task-detail-820x1180.png",
+      "sha256": "6f7ed040bcd49c6ee97dea977c835600bdc7c46994c15837ffd26c06f08656d7",
+      "bytes": 184503,
+      "stored_in": "libra-governor"
+    },
+    {
+      "target": "local",
+      "viewport": "390x844",
+      "view": "budget",
+      "file": "local/budget-390x844.png",
+      "sha256": "818898cffa60e8bbebfaa594b560196dd467d575846de38088ba4e82e52b9076",
+      "bytes": 28142,
+      "stored_in": "libra-governor"
+    },
+    {
+      "target": "local",
+      "viewport": "390x844",
+      "view": "tasks",
+      "file": "local/tasks-390x844.png",
+      "sha256": "662273c72d7ef801691349f4e2ddf2120d2498d1ead1aaa9569a27c05554f07f",
+      "bytes": 180690,
+      "stored_in": "libra-governor"
+    },
+    {
+      "target": "local",
+      "viewport": "390x844",
+      "view": "metrics",
+      "file": "local/metrics-390x844.png",
+      "sha256": "04cf6e88dff1f722f3b6fd873a90b440be9facd8cef881828da480f32bb571bd",
+      "bytes": 146436,
+      "stored_in": "libra-governor"
+    },
+    {
+      "target": "local",
+      "viewport": "390x844",
+      "view": "sync",
+      "file": "local/sync-390x844.png",
+      "sha256": "9a41377aa4b2ac29fe8dbe032f47a4902d88826b64755c8367a85e32b7cb4f91",
+      "bytes": 157797,
+      "stored_in": "libra-governor"
+    },
+    {
+      "target": "local",
+      "viewport": "390x844",
+      "view": "task-detail",
+      "file": "local/task-detail-390x844.png",
+      "sha256": "e83d4873a11f658347e6536f8c33a0f8b6f085af58af3b155d034124951fea3a",
+      "bytes": 182316,
+      "stored_in": "libra-governor"
+    }
+  ],
+  "axe_serious_or_critical": {},
+  "console_problems": [],
+  "parity_matrix": {
+    "selfhost": {
+      "replan_section": true,
+      "admission_section": true,
+      "admission_cooperative_wording": true,
+      "unknown_rendered_not_zero": true,
+      "never_the_word_bill": true,
+      "hard_cap_not_claimed": true,
+      "privacy_never_sent_statement": true
+    },
+    "managed": {
+      "replan_section": true,
+      "admission_section": true,
+      "admission_cooperative_wording": true,
+      "unknown_rendered_not_zero": true,
+      "never_the_word_bill": true,
+      "hard_cap_not_claimed": true,
+      "privacy_never_sent_statement": true
+    },
+    "local": {
+      "replan_section": true,
+      "admission_section": true,
+      "admission_cooperative_wording": true,
+      "unknown_rendered_not_zero": true,
+      "never_the_word_bill": true,
+      "hard_cap_not_claimed": true,
+      "local_read_only_footer": true
+    }
+  },
+  "not_verified": [
+    "Settled and estimate amounts, replan counts above zero, and deny/approval_required admission verdicts: the no-provider hook workload cannot produce them; the views show them as unknown or zero exactly as recorded",
+    "Hosted CI: unavailable for the horonomy org; all results are local",
+    "Dark theme, Firefox and WebKit: not run (Chromium, light theme only)",
+    "Cloud or production deployment: not performed and not authorized in this run; the deployments here are local Docker only",
+    "Operator re-approval of the new field-set digest: the test account approved it on test installations only; real operators must re-approve",
+    "Cross-tenant isolation: covered by the test suite, not exercised in this live run",
+    "Parity checks are text-presence checks on the rendered task detail at 1280x800, not full visual parity; the local dashboard has no per-task privacy sentence (its read-only footer is checked instead; the never-synced list is on its Sync page)"
+  ]
+}
