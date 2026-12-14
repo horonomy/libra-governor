@@ -1064,7 +1064,7 @@ pub(crate) fn after_outcome_attested(conn: &Connection, task_id: &str) {
     if !state.state.is_paused() && state.state != SyncLifecycle::Active {
         return;
     }
-    let previous: Option<RevisionContext> = match conn
+    let previous: RevisionContext = match conn
         .query_row(
             "SELECT outcome_class, guarantee, max_auto_replans, context_recorded
              FROM sync_task_revisions WHERE local_task_id = ?1",
