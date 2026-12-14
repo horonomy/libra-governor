@@ -15,8 +15,8 @@
 //! the pinned provider UID from a root/provider-owned executable path, and
 //! `connect_verified` checks the server's kernel-attested UID is the
 //! provider's. It never spawns a daemon and never reads an env-derived
-//! path. It exits 0 only when the daemon answers `Recorded` with
-//! `authoritative: true`; anything else is non-zero, so a failed
+//! path. It exits 0 only when the daemon answers `Recorded` with the
+//! authoritative flag set; anything else is non-zero, so a failed
 //! attestation is never silent.
 
 use std::time::Duration;
