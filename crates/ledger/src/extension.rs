@@ -351,6 +351,12 @@ impl LedgerStore {
             }
         }
 
+        if authoritative {
+            // Same transaction: a late authoritative outcome that changes the
+            // resolved class queues a new sync revision (ADR-0028 D6).
+            crate::sync_outbox::after_outcome_attested(&tx, &task_id.to_string());
+        }
+
         tx.commit()?;
         Ok(RecordAttestationOutcome::Recorded {
             contract_revision,
