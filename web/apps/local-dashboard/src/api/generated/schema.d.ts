@@ -313,7 +313,7 @@ export interface components {
             admission?: components["schemas"]["TaskAdmission"] | null;
             outcome_provenance?: components["schemas"]["TaskOutcomeProvenance"];
         };
-        /** @description Detail view only; absent in the task list and from a Governor that does not report it. How `outcome_class` was resolved; never synced. `attested` means one authoritative outcome exists for the latest receipt's contract revision; `unattested` means none does (an unverified claim never counts); `conflict` means authoritative attestations disagree, so the outcome is shown as unknown. */
+        /** @description Detail view only; absent in the task list and from a Governor that does not report it. How `outcome_class` was resolved; never synced. `attested` means one authoritative outcome exists for the latest receipt's contract revision; `unattested` means none does (an unverified claim never counts); `conflict` means authoritative attestations disagree, so the outcome is shown as unknown. `source` is set only when attested. */
         TaskOutcomeProvenance: {
             /** @enum {string} */
             state: "attested" | "unattested" | "conflict";
