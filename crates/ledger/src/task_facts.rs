@@ -194,7 +194,7 @@ pub fn task_facts_view(row: &DashboardTaskRow) -> TaskFactsView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::DashboardReceipt;
+    use crate::{DashboardReceipt, OutcomeProvenance};
 
     fn row(receipt: Option<DashboardReceipt>, outcome: Option<&str>) -> DashboardTaskRow {
         DashboardTaskRow {
@@ -203,6 +203,7 @@ mod tests {
             plan_estimate_json: None,
             receipt,
             authoritative_outcome_kind: outcome.map(str::to_string),
+            outcome_provenance: OutcomeProvenance::default(),
         }
     }
 
