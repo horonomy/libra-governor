@@ -285,9 +285,14 @@ pub fn handle_trusted_connection(
                 envelope.protocol_version
             ),
         },
-        Ok(envelope) => {
-            handle_trusted_request(envelope.request, class, ledger, current_task, config, trusted)
-        }
+        Ok(envelope) => handle_trusted_request(
+            envelope.request,
+            class,
+            ledger,
+            current_task,
+            config,
+            trusted,
+        ),
         Err(e) => {
             crate::log::append_line(
                 &config.log_path,
