@@ -2809,7 +2809,7 @@ pub(crate) fn finalize_with_usage(
 
 /// The closed-set tag of an [`ExecutionOutcome`] — used for both the
 /// `outcome` event's `outcome_kind` field and `outcome_attestations.outcome_kind`.
-fn outcome_kind_str(outcome: &ExecutionOutcome) -> &'static str {
+pub(crate) fn outcome_kind_str(outcome: &ExecutionOutcome) -> &'static str {
     match outcome {
         ExecutionOutcome::Completed { .. } => "completed",
         ExecutionOutcome::Failed { .. } => "failed",

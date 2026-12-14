@@ -94,6 +94,93 @@ pub fn verify_claim(
     Some((source, provider_id))
 }
 
+/// What a trusted-principal `AttestOutcome` is about (ADR-0019, HORO-2904).
+/// Deliberately has no `source_id` field: the stored provider identity is
+/// the pinned configuration's `provider_id`, never anything the request
+/// named.
+#[cfg(feature = "trusted-principal")]
+pub(crate) struct TrustedAttestation<'a> {
+    pub task_id: libra_governor_domain::TaskId,
+    pub plan_id: Option<libra_governor_domain::PlanId>,
+    pub idempotency_key: &'a str,
+    pub outcome: libra_governor_domain::ExecutionOutcome,
+}
+
+/// Records an authoritative attestation on the trusted-principal path
+/// (ADR-0019 §1/§3: authority is a kernel-attested peer UID, not a key).
+///
+/// The CALLER must already have established that the connection's peer UID
+/// is the configured provider UID; this function performs no check of its
+/// own and is `pub(crate)` for that reason. It is reached only from
+/// `trusted_principal::serve::handle_trusted_request`, behind the
+/// non-default `trusted-principal` feature.
+///
+/// `provider_id` is the pinned config's value (validated non-empty and not
+/// starting with `unverified:`, so it can never share a dedupe namespace
+/// with an agent's `RecordOutcome`). Trusted mode runs no extensions, so
+/// unlike `server::handle_record_outcome` this enqueues no outcome event.
+#[cfg(feature = "trusted-principal")]
+pub(crate) fn attest_as_trusted_provider(
+    ledger: &mut libra_governor_ledger::LedgerStore,
+    provider_id: &str,
+    attestation: TrustedAttestation<'_>,
+    now: time::OffsetDateTime,
+) -> Result<libra_governor_protocol::OutcomeRecordedOutcome, crate::server::DaemonError> {
+    use libra_governor_protocol::{OutcomeRecordedOutcome, OutcomeRecordedResult};
+
+    let TrustedAttestation {
+        task_id,
+        plan_id,
+        idempotency_key,
+        outcome,
+    } = attestation;
+
+    let outcome_kind = crate::server::outcome_kind_str(&outcome);
+    let evidence_json = serde_json::to_string(outcome.evidence())?;
+
+    let source = AttestationSource::Provider {
+        provider_id: provider_id.to_string(),
+    };
+    let authoritative = source.is_authoritative();
+
+    let result = ledger.record_outcome_attestation(
+        &uuid::Uuid::new_v4().to_string(),
+        task_id,
+        plan_id,
+        "provider",
+        Some(provider_id),
+        outcome_kind,
+        &evidence_json,
+        idempotency_key,
+        authoritative,
+        now,
+    )?;
+
+    Ok(match result {
+        libra_governor_ledger::RecordAttestationOutcome::NoSuchTask => {
+            OutcomeRecordedOutcome::NoSuchTask
+        }
+        libra_governor_ledger::RecordAttestationOutcome::NoSuchPlan => {
+            OutcomeRecordedOutcome::NoSuchPlan
+        }
+        libra_governor_ledger::RecordAttestationOutcome::Duplicate => {
+            OutcomeRecordedOutcome::Duplicate
+        }
+        libra_governor_ledger::RecordAttestationOutcome::IdempotencyKeyReused => {
+            OutcomeRecordedOutcome::IdempotencyKeyReused
+        }
+        libra_governor_ledger::RecordAttestationOutcome::Recorded {
+            contract_revision,
+            receipt_updated,
+        } => OutcomeRecordedOutcome::Recorded(Box::new(OutcomeRecordedResult {
+            attested: outcome,
+            authoritative,
+            contract_revision,
+            receipt_updated,
+        })),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

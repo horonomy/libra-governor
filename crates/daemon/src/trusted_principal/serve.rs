@@ -16,7 +16,7 @@ use crate::server::{
     bind_or_detect_running, dispatch, reconcile_stale_reservations, DaemonConfig, DaemonError,
 };
 
-use super::peer::{classify, peer_uid};
+use super::peer::{classify, peer_uid, PeerClass};
 use super::{TrustedPrincipalConfig, MAX_REQUEST_BYTES};
 
 /// Binds the trusted-mode socket. Reuses `bind_or_detect_running`
@@ -175,20 +175,93 @@ pub fn serve_trusted(
         );
 
         let deadline = Instant::now() + trusted.connection_timeout();
-        if let Err(e) =
-            handle_trusted_connection(stream, &mut ledger, &mut current_task, config, deadline)
-        {
+        if let Err(e) = handle_trusted_connection(
+            stream,
+            class,
+            &mut ledger,
+            &mut current_task,
+            config,
+            trusted,
+            deadline,
+        ) {
             crate::log::append_line(&config.log_path, &format!("trusted connection error: {e}"));
         }
     }
     Ok(())
 }
 
-fn handle_trusted_connection(
-    stream: UnixStream,
+/// Sanitizes `request`, then answers it. `AttestOutcome` is the one verb
+/// handled here instead of in `dispatch`: it needs the connection's
+/// [`PeerClass`] and the pinned `provider_id`, neither of which `dispatch`
+/// has. Authority comes only from `class` (the kernel-attested peer UID
+/// classified right after `accept`); nothing in the request can change it.
+/// An agent-class peer gets `Error` and nothing is written (ADR-0019 §3).
+/// Every other request goes to `dispatch` unchanged, so an agent's
+/// `RecordOutcome` — signed claim or not — is still stored `Unverified`.
+pub fn handle_trusted_request(
+    mut request: Request,
+    class: PeerClass,
     ledger: &mut LedgerStore,
     current_task: &mut Option<TaskSummary>,
     config: &DaemonConfig,
+    trusted: &TrustedPrincipalConfig,
+) -> Response {
+    strip_agent_named_paths(&mut request);
+    match request {
+        Request::AttestOutcome {
+            task_id,
+            plan_id,
+            idempotency_key,
+            outcome,
+        } => {
+            if class != PeerClass::Provider {
+                crate::log::append_line(
+                    &config.log_path,
+                    "trusted: refused AttestOutcome from a non-provider peer",
+                );
+                return Response::Error {
+                    message: "AttestOutcome requires the provider principal".to_string(),
+                };
+            }
+            match crate::outcome_authority_wiring::attest_as_trusted_provider(
+                ledger,
+                &trusted.provider_id,
+                crate::outcome_authority_wiring::TrustedAttestation {
+                    task_id,
+                    plan_id,
+                    idempotency_key: &idempotency_key,
+                    outcome,
+                },
+                time::OffsetDateTime::now_utc(),
+            ) {
+                Ok(result) => Response::OutcomeRecorded(result),
+                Err(e) => {
+                    crate::log::append_line(
+                        &config.log_path,
+                        &format!("trusted: attest_outcome error: {e}"),
+                    );
+                    Response::Error {
+                        message: "internal error attesting outcome".to_string(),
+                    }
+                }
+            }
+        }
+        other => dispatch(other, ledger, current_task, config),
+    }
+}
+
+/// Handles exactly one request/response exchange on an already-classified
+/// connection. `pub` (not `pub(crate)`) so an integration test can drive
+/// it over a real socket one connection at a time, the same shape
+/// `crate::server::handle_connection`'s own canaries use, without the
+/// never-returning accept loop.
+pub fn handle_trusted_connection(
+    stream: UnixStream,
+    class: PeerClass,
+    ledger: &mut LedgerStore,
+    current_task: &mut Option<TaskSummary>,
+    config: &DaemonConfig,
+    trusted: &TrustedPrincipalConfig,
     deadline: Instant,
 ) -> Result<(), DaemonError> {
     let write_timeout = deadline.saturating_duration_since(Instant::now());
@@ -212,9 +285,8 @@ fn handle_trusted_connection(
                 envelope.protocol_version
             ),
         },
-        Ok(mut envelope) => {
-            strip_agent_named_paths(&mut envelope.request);
-            dispatch(envelope.request, ledger, current_task, config)
+        Ok(envelope) => {
+            handle_trusted_request(envelope.request, class, ledger, current_task, config, trusted)
         }
         Err(e) => {
             crate::log::append_line(
