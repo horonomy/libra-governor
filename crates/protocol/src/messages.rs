@@ -191,6 +191,24 @@ pub enum Request {
         /// repeated here either.
         signed_claim: Option<SignedOutcomeClaimWire>,
     },
+    /// An authoritative outcome attestation (ADR-0019, HORO-2904 PR-3).
+    /// Accepted ONLY by a daemon running in the non-default
+    /// `trusted-principal` mode, and only over a connection whose
+    /// kernel-attested peer UID is the configured provider UID; every
+    /// other daemon (and every agent-UID peer) answers
+    /// [`Response::Error`] and writes nothing.
+    ///
+    /// Deliberately carries no `source_id` and no `signed_claim`: the
+    /// stored provider identity comes from the daemon's pinned
+    /// configuration, never from the request, and no key exists on this
+    /// path. The shape otherwise mirrors [`Request::RecordOutcome`] so the
+    /// answer is the same [`Response::OutcomeRecorded`].
+    AttestOutcome {
+        task_id: TaskId,
+        plan_id: Option<PlanId>,
+        idempotency_key: String,
+        outcome: ExecutionOutcome,
+    },
     /// The launch-gate IPC (HORO-1766): admit/renew/release/status over
     /// an opt-in shared slot pool. See `crate::launch` module docs. A
     /// struct variant wrapping the inner [`crate::LaunchRequest`] enum
@@ -1310,6 +1328,23 @@ mod tests {
             signed_claim: None,
         };
         let json = serde_json::to_string(&request).unwrap();
+        let round_tripped: Request = serde_json::from_str(&json).unwrap();
+        assert_eq!(request, round_tripped);
+    }
+
+    #[test]
+    fn attest_outcome_request_round_trips_and_has_no_source_id_field() {
+        let request = Request::AttestOutcome {
+            task_id: TaskId::new(),
+            plan_id: Some(PlanId::new()),
+            idempotency_key: "operator-attest-1".to_string(),
+            outcome: libra_governor_domain::ExecutionOutcome::Completed {
+                evidence: vec!["https://ci.example.com/runs/42".to_string()],
+            },
+        };
+        let json = serde_json::to_string(&request).unwrap();
+        assert!(!json.contains("source_id"));
+        assert!(!json.contains("signed_claim"));
         let round_tripped: Request = serde_json::from_str(&json).unwrap();
         assert_eq!(request, round_tripped);
     }

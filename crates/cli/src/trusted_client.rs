@@ -38,6 +38,14 @@ pub(crate) struct PinnedEndpoint {
     provider_uid: u32,
 }
 
+impl PinnedEndpoint {
+    /// The provider uid the pinned config names. Used by `outcome attest`
+    /// to check it is itself running as that user.
+    pub(crate) fn provider_uid(&self) -> u32 {
+        self.provider_uid
+    }
+}
+
 /// Resolves the pinned trusted-principal configuration, if one is
 /// present.
 ///

@@ -1,6 +1,6 @@
 # ADR 0019: Two-Principal Deployment (Separate OS User for the Outcome Provider and Ledger of Record) and Its Disposable Harness
 
-- **Status:** Proposed. This is a design only. Every code path it describes lands default-off, and stays off until an independent review accepts the harness evidence.
+- **Status:** Proposed design; implementation in progress, all of it default-off. PR-1 (harness infrastructure), PR-2 (trusted-mode plumbing) and PR-3 (`AttestOutcome` and the attest CLI, HORO-2904) are implemented behind the non-default `trusted-principal` Cargo feature. It stays off until an independent review accepts the harness evidence and R6 is decided; the feature gate has not been removed and the default deployment is unchanged.
 - **Date:** 2026-10-11
 - **Ticket:** HORO-1835 (design). The founder decision is recorded on HORO-1749.
 - **Extends:** ADR-0017 and ADR-0018. See "Amendments and cross-references" at the end.
@@ -311,6 +311,7 @@ This is too large for one PR and mixes evidence-gathering with gated product cod
 4. **PR-3: `AttestOutcome` and the attest CLI** (feature-gated).
    - Authority construction in the allowlisted wiring file, plus the guard additions from §1.
    - Harness: T1, T2, T4 (startup refusal), T9 (no-oracle static check), T10(a), T11(b), the authoritative positive control, and the R2 characterization test.
+   - **Done (HORO-2904).** See "PR-3 as implemented" below for what shipped, what deviates from this list, and which harness cases are written but not yet run.
 5. **Independent review of the harness evidence**, reproduced locally by the reviewer. Removing the feature gate is a **separate decision** after that review, and also requires R6's deployment decision before any real use.
 
 None of this touches the v0.0.4 launcher, calibrated-budget, or pacing work (HORO-1749, ADR-0015, ADR-0016). Those continue on the unchanged default deployment.
@@ -322,6 +323,24 @@ This work does **not** unblock HORO-1727's calibration evidence. That needs all 
 3. client-side usage parsing (R9), so that trusted mode can also produce measured actuals.
 
 The third is a real v0.0.4 calibrated-budget dependency and should be ticketed as such, not dropped.
+
+### PR-3 as implemented (HORO-2904)
+
+What exists, all of it feature-gated except the wire type and the refusal:
+
+- `Request::AttestOutcome { task_id, plan_id, idempotency_key, outcome }` in `crates/protocol`. It carries no `source_id` and no `signed_claim`. The variant is **not** feature-gated (the protocol crate cannot name the feature without breaking the manifest guard), and `PROTOCOL_VERSION` is **not** bumped. Every default daemon answers it with `Error` and writes nothing; a default build contains no code that sends it.
+- `trusted_principal::serve::handle_trusted_request` answers it. A provider-class peer's request is recorded through `outcome_authority_wiring::attest_as_trusted_provider`, the single allowlisted construction site of `AttestationSource::Provider`, with `source = "provider"`, `source_id =` the pinned `provider_id`, `authoritative = 1`. An agent-class peer gets `Error` and nothing is written. `RecordOutcome`, with or without a `signed_claim`, still goes to the unchanged default handler from either class and is stored `Unverified` with the `unverified:` namespace.
+- `libra-governor outcome attest` (hidden, absent from `--help`, compiled only with the feature). Stdin JSON is `outcome record`'s shape without `source_id`; an unknown key, including `source_id`, is rejected. It refuses unless it runs as the pinned provider uid, from a root- or provider-owned non-writable executable path, against a server whose kernel-attested uid is the provider uid. It exits 0 only on `Recorded` with the authoritative flag set. A `Duplicate` replay, an error, a timeout or any other answer exits non-zero.
+- Tests: default build refusal (`daemon/tests/attest_outcome_default_build.rs`, `cli/tests/trusted_principal_default_build_refuses.rs`); the authority gate over real peer-credential classification (`daemon/tests/trusted_attest_outcome.rs`, feature on); a guard that only the gated CLI module constructs the verb. Docker harness cases T1, T2, T10(a), T11(b) and the R2 characterization test `a_preflight_after_attestation_unscopes_completion_today` are **written but not run**: the authoring session had no Docker. The T9 no-oracle static check and the T4 startup refusal were not added here (T4's startup half already lives in `x_startup_checks.rs`).
+
+### Operator procedure (what a real deployment requires; none of it is done by this change)
+
+1. Build the binary with `cargo build --release -p libra-governor-cli --features trusted-principal`; install it at the root-owned libexec path; never use `scripts/install.sh` for this.
+2. A separate, non-admin agent account and a provider account exist (R6). The default single-user deployment has neither: there outcomes stay unattested and `RecordOutcome` stays `Unverified`. This development machine cannot host the design (R6: the agent runs as an admin who can capture the operator's sudo password).
+3. Install the pinned config as root, start the daemon only from the service manager as the provider user with `daemon run --trusted-principal-config <path>`.
+4. The operator attests with `sudo -u <provider> /usr/local/libexec/libra-governor/libra-governor outcome attest < attestation.json`, always by absolute path. Exit status 0 is the only success signal.
+5. Omission (R1) and revision churn (R2) remain open: an attestation the operator never makes does not exist, and one more `Preflight` leaves an attested completion bound to a superseded contract revision.
+6. macOS peer-UID semantics (`getpeereid`, socket-mode behaviour) are `NOT_VERIFIED`: the harness is Linux-only (R8).
 
 ## Amendments and cross-references
 

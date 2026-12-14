@@ -2,12 +2,14 @@
 //! `#[cfg(feature = "trusted-principal")]`, a non-default Cargo feature:
 //! the release binary and every default build cannot reach any of this.
 //!
-//! This module tree adds no authority. It wires a pinned configuration,
-//! kernel-attested peer classification, a hardened accept loop, and a
-//! confused-deputy sanitizer on top of the existing protocol and daemon —
-//! see PR-2's design doc (`docs/adr/0019-pr2-trusted-principal-mode-plumbing-design.md`)
-//! for the full rationale. `AttestOutcome` and any authoritative
-//! attestation construction remain out of scope for this PR (PR-3).
+//! This module tree wires a pinned configuration, kernel-attested peer
+//! classification, a hardened accept loop, and a confused-deputy sanitizer
+//! on top of the existing protocol and daemon — see PR-2's design doc
+//! (`docs/adr/0019-pr2-trusted-principal-mode-plumbing-design.md`) for the
+//! full rationale. Authority itself arrives with PR-3 (HORO-2904):
+//! `serve::handle_trusted_request` answers `Request::AttestOutcome` only
+//! for a provider-class peer, and the one construction of the
+//! authoritative attestation source stays in `crate::outcome_authority_wiring`.
 //!
 //! This module never resolves an env-derived state directory and never
 //! spawns a subprocess — enforced both by code review and by the static
@@ -36,9 +38,8 @@ pub const MAX_REQUEST_BYTES: u64 = 8 * 1024 * 1024;
 pub struct TrustedPrincipalConfig {
     pub provider_uid: u32,
     pub agent_uids: Vec<u32>,
-    /// Stored as the provider source_id by PR-3's AttestOutcome.
-    /// Validated now so a later PR cannot discover the validation gap
-    /// only after real attestations already depend on it.
+    /// Stored as the provider source_id by `AttestOutcome` (PR-3); never
+    /// taken from a request.
     pub provider_id: String,
     /// e.g. `/var/lib/libra-governor`.
     pub state_dir: PathBuf,
