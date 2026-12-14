@@ -266,12 +266,18 @@ shown as-is, with explicit empty/stale/unavailable states in the API.
   the batch that would be sent, from the same serializer), `sync pause`, `sync resume`,
   `sync disable` (disable also clears the outbox).
 
-> **v0.0.6 known limitation (implementation note, not a decision change):** the
-> outbox row is written when the task's receipt is recorded. An outcome attested
-> after the receipt does not create a new revision, so the task stays
-> `unattested` on the control plane until a later receipt changes its facts.
-> Founder-approved for v0.0.6 (HORO-2902 comment 31659); follow-up evaluation is
-> tracked as HORO-2904. See `docs/design/sync-delivery-b2-b3.md`.
+> **v0.0.6 outcome-attestation note (implementation note, not a decision
+> change; HORO-2904):** the receipt is still the close event that queues a
+> record, but an authoritative outcome attested later that changes the task's
+> resolved outcome class now queues a new revision from the transaction that
+> records the attestation. The guarantee and replan budget passed in at receipt
+> time are persisted with the task's latest revision for this; a task without
+> them gets no revision and is counted in `sync_gap`, a paused sync counts it
+> the same way, and a task that never entered sync is never back-filled. The
+> outcome resolves per contract revision, and authoritative claims that
+> disagree resolve to `unattested`, never to the most recent claim (ADR-0017).
+> What remains unattested on a default single-user install, and why, is in
+> `docs/design/sync-delivery-b2-b3.md` (*Outcome provenance*).
 
 ### D7. Public egress claim
 
