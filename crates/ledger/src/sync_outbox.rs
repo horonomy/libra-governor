@@ -1562,6 +1562,194 @@ mod tests {
         assert_eq!(rows[0]["task_id"], rows[1]["task_id"]);
     }
 
+    /// An authoritative attestation bound to the receipt's plan.
+    fn attest_authoritative(
+        s: &mut LedgerStore,
+        id: &TaskIdentity,
+        plan: &ExecutionPlan,
+        key: &str,
+        kind: &str,
+    ) -> crate::RecordAttestationOutcome {
+        s.record_outcome_attestation(
+            key,
+            id.id,
+            Some(plan.id),
+            "provider",
+            Some("example-provider"),
+            kind,
+            "[]",
+            key,
+            true,
+            now(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_receipt_persists_the_context_a_late_attestation_needs() {
+        use libra_governor_domain::sync_record::SyncGuarantee as G;
+        let mut s = active_store();
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt_with_sync_context(
+            &receipt(&id, &plan, &c, 10),
+            SyncReceiptContext {
+                guarantee: G::GatewayReservedModelledWorstCase,
+                max_auto_replans: Some(3),
+            },
+        )
+        .unwrap();
+        let stored: (Option<String>, Option<i64>, i64, Option<String>) = s
+            .conn
+            .query_row(
+                "SELECT guarantee, max_auto_replans, context_recorded, outcome_class
+                 FROM sync_task_revisions WHERE local_task_id = ?1",
+                [id.id.to_string()],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            stored,
+            (
+                Some("gateway_reserved_modelled_worst_case".to_string()),
+                Some(3),
+                1,
+                Some("unattested".to_string())
+            )
+        );
+    }
+
+    #[test]
+    fn a_late_authoritative_outcome_queues_the_next_revision_with_the_persisted_context() {
+        use libra_governor_domain::sync_record::SyncGuarantee as G;
+        let mut s = active_store();
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt_with_sync_context(
+            &receipt(&id, &plan, &c, 10),
+            SyncReceiptContext {
+                guarantee: G::GatewayReservedModelledWorstCase,
+                max_auto_replans: Some(3),
+            },
+        )
+        .unwrap();
+        assert_eq!(queued(&s)[0]["outcome_class"], "unattested");
+
+        attest_authoritative(&mut s, &id, &plan, "late-1", "completed");
+
+        let rows = queued(&s);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1]["revision"], 2);
+        assert_eq!(rows[1]["outcome_class"], "succeeded");
+        assert_eq!(rows[1]["guarantee"], "gateway_reserved_modelled_worst_case");
+        assert_eq!(rows[1]["replan"], rows[0]["replan"]);
+        assert_eq!(rows[1]["task_id"], rows[0]["task_id"]);
+        assert_eq!(s.sync_state().unwrap().gap_count, 0);
+    }
+
+    #[test]
+    fn an_unverified_attestation_never_queues_a_revision() {
+        let mut s = active_store();
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        s.record_outcome_attestation(
+            "u1",
+            id.id,
+            Some(plan.id),
+            "unverified",
+            Some("unverified:self-claim"),
+            "completed",
+            "[]",
+            "u1",
+            false,
+            now(),
+        )
+        .unwrap();
+        assert_eq!(s.sync_outbox_pending().unwrap(), 1);
+        assert_eq!(s.sync_state().unwrap().gap_count, 0);
+    }
+
+    #[test]
+    fn a_duplicate_attestation_queues_no_further_revision() {
+        let mut s = active_store();
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        attest_authoritative(&mut s, &id, &plan, "late-1", "completed");
+        assert_eq!(s.sync_outbox_pending().unwrap(), 2);
+        assert_eq!(
+            attest_authoritative(&mut s, &id, &plan, "late-1", "completed"),
+            crate::RecordAttestationOutcome::Duplicate
+        );
+        assert_eq!(s.sync_outbox_pending().unwrap(), 2);
+    }
+
+    #[test]
+    fn a_conflicting_late_attestation_queues_the_task_back_as_unattested() {
+        let mut s = active_store();
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        attest_authoritative(&mut s, &id, &plan, "late-1", "completed");
+        attest_authoritative(&mut s, &id, &plan, "late-2", "failed");
+        let rows = queued(&s);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[1]["outcome_class"], "succeeded");
+        assert_eq!(rows[2]["revision"], 3);
+        assert_eq!(rows[2]["outcome_class"], "unattested");
+    }
+
+    #[test]
+    fn a_late_attestation_while_paused_is_counted_in_sync_gap_and_queues_nothing() {
+        let mut s = active_store();
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        s.sync_pause().unwrap();
+        attest_authoritative(&mut s, &id, &plan, "late-1", "completed");
+        assert_eq!(s.sync_outbox_pending().unwrap(), 1);
+        assert_eq!(s.sync_state().unwrap().gap_count, 1);
+    }
+
+    #[test]
+    fn a_late_attestation_never_guesses_missing_context() {
+        let mut s = active_store();
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        // A revision queued before the context was persisted.
+        s.conn
+            .execute(
+                "UPDATE sync_task_revisions SET context_recorded = 0, guarantee = NULL",
+                [],
+            )
+            .unwrap();
+        attest_authoritative(&mut s, &id, &plan, "late-1", "completed");
+        assert_eq!(s.sync_outbox_pending().unwrap(), 1);
+        assert_eq!(s.sync_state().unwrap().gap_count, 1);
+    }
+
+    #[test]
+    fn a_late_attestation_for_a_task_that_never_entered_sync_writes_nothing() {
+        // Not enrolled: nothing anywhere.
+        let mut off = LedgerStore::open_in_memory().unwrap();
+        let (id, plan, c) = seed_task(&mut off);
+        off.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        attest_authoritative(&mut off, &id, &plan, "late-1", "completed");
+        let revisions: i64 = off
+            .conn
+            .query_row("SELECT COUNT(*) FROM sync_task_revisions", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!((off.sync_outbox_pending().unwrap(), revisions), (0, 0));
+        assert_eq!(off.sync_state().unwrap().gap_count, 0);
+
+        // Closed before sync was enabled: approval never back-fills.
+        let mut s = LedgerStore::open_in_memory().unwrap();
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        s.sync_enroll(Uuid::new_v4(), SALT, "https://sync.example.test", false)
+            .unwrap();
+        s.sync_approve(&sync_record::field_set_digest(), &approval())
+            .unwrap();
+        attest_authoritative(&mut s, &id, &plan, "late-1", "completed");
+        assert_eq!(s.sync_outbox_pending().unwrap(), 0);
+        assert_eq!(s.sync_state().unwrap().gap_count, 0);
+    }
+
     #[test]
     fn pause_counts_each_close_in_sync_gap_and_resume_restores_queueing() {
         let mut s = active_store();
