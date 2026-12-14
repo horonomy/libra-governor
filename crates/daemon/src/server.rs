@@ -813,6 +813,13 @@ pub(crate) fn dispatch(
                 }
             }
         },
+        // Authoritative attestation exists only in trusted-principal mode,
+        // where `serve_trusted` answers it before reaching `dispatch`
+        // (ADR-0019, HORO-2904). Every default daemon, and the trusted
+        // daemon's own fallthrough, refuses it and writes nothing.
+        Request::AttestOutcome { .. } => Response::Error {
+            message: "AttestOutcome is not available on this daemon".to_string(),
+        },
         Request::Launch { launch } => {
             let now = time::OffsetDateTime::now_utc();
             let outcome = match launch {

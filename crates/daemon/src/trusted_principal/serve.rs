@@ -62,7 +62,7 @@ impl Read for DeadlineReader {
     }
 }
 
-/// An exhaustive `match` over all 9 [`Request`] variants, with no `_ =>`
+/// An exhaustive `match` over every [`Request`] variant, with no `_ =>`
 /// arm: `Request` is not `#[non_exhaustive]`, so a future path-bearing
 /// variant becomes a compile error in feature builds rather than a
 /// silently-missed sink. Blanks every agent-named path before `dispatch`
@@ -111,7 +111,8 @@ pub(crate) fn strip_agent_named_paths(request: &mut Request) {
         | Request::CalibrationReport
         | Request::GatewayStatus
         | Request::Doctor
-        | Request::RecordOutcome { .. } => {}
+        | Request::RecordOutcome { .. }
+        | Request::AttestOutcome { .. } => {}
         // `LaunchRequest`'s variants carry only `pool_alias: String`,
         // `launch_id`/`reservation_id` (opaque identifiers, never a
         // filesystem path) — see `crates/protocol/src/launch.rs`. No
