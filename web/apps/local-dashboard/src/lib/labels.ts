@@ -10,6 +10,18 @@ export const OUTCOME_LABEL: Record<S["OutcomeClass"], string> = {
   unattested: "Outcome not attested",
 };
 
+/** How an outcome was resolved; closed enums, so a missing or extra key fails typecheck. */
+export const PROVENANCE_LABEL: Record<S["TaskOutcomeProvenance"]["state"], string> = {
+  attested: "Attested by an authoritative source",
+  unattested: "No authoritative attestation (unverified claims do not count)",
+  conflict: "Attestations disagree, so the outcome is shown as unknown",
+};
+
+export const OUTCOME_SOURCE_LABEL: Record<NonNullable<S["TaskOutcomeProvenance"]["source"]>, string> = {
+  provider: "an outcome provider",
+  governor_local: "this Governor",
+};
+
 export const OVERRUN_LABEL: Record<S["TaskGj3"]["overrun_class"], { name: string; explain: string }> = {
   none: { name: "No overrun", explain: "Settled at or under the admission P90." },
   rational: { name: "Rational overrun", explain: "Over the P90 on a successful outcome with no unauthorised boundary crossing." },

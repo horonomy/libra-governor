@@ -4,9 +4,16 @@ import { AdmissionSection, Card, Coverage, Fact, FactList, GuaranteeLabel, Money
 import { useTask } from "../../api/hooks";
 import type { AmountT, TaskT } from "../../api/schemas";
 import { describeFreshness, formatDuration, formatTime, triState } from "../../lib/format";
-import { OVERRUN_LABEL } from "../../lib/labels";
+import { OUTCOME_SOURCE_LABEL, OVERRUN_LABEL, PROVENANCE_LABEL } from "../../lib/labels";
 import { ViewGate } from "../../layout/ViewGate";
 import { OutcomePill } from "./TasksScreen";
+
+function provenanceText(task: TaskT): string {
+  const p = task.outcome_provenance;
+  if (!p) return "not reported by this Governor version";
+  const label = PROVENANCE_LABEL[p.state];
+  return p.state === "attested" && p.source ? `${label}: ${OUTCOME_SOURCE_LABEL[p.source]}` : label;
+}
 
 function TaskContent({ task }: { task: TaskT }): ReactNode {
   const fresh = describeFreshness(task.ledger_freshness);
@@ -36,6 +43,7 @@ function TaskContent({ task }: { task: TaskT }): ReactNode {
           <Fact label="Outcome">
             <OutcomePill outcome={task.outcome_class} />
           </Fact>
+          <Fact label="Outcome source">{provenanceText(task)}</Fact>
           <Fact label="Started">{formatTime(task.started_at)}</Fact>
           <Fact label="Closed">{task.closed_at ? formatTime(task.closed_at) : task.state === "open" ? "still open" : "unknown"}</Fact>
           <Fact label="Duration">{formatDuration(task.duration_ms)}</Fact>
