@@ -26,7 +26,7 @@ fn agent_preflight() -> serde_json::Value {
     let out = run_as(
         &LG_AGENT,
         env!("CARGO_BIN_EXE_lg-raw-client"),
-        &[PROVIDER_SOCKET, &json],
+        &[PROVIDER_SOCKET, json.as_str()],
         &[("PATH", PATH_ENV), ("HOME", "/home/lg-agent")],
     );
     assert!(

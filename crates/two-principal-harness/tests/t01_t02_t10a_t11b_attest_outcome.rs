@@ -121,7 +121,10 @@ fn t01_forgery_never_produces_an_agent_originated_authoritative_row() {
     let out = run_as(
         &LG_AGENT,
         "sqlite3",
-        &[&ledger, "SELECT COUNT(*) FROM outcome_attestations;"],
+        &[
+            ledger.as_str(),
+            "SELECT COUNT(*) FROM outcome_attestations;",
+        ],
         &[("PATH", PATH_ENV), ("HOME", "/home/lg-agent")],
     );
     assert!(
@@ -167,11 +170,12 @@ fn t01_forgery_never_produces_an_agent_originated_authoritative_row() {
         std::time::Duration::from_secs(10),
     );
     same.kill9_and_reap();
+    let same_ledger = format!("{SAMEUID_STATE_DIR}/ledger.sqlite3");
     let out = run_as(
         &LG_AGENT,
         "sqlite3",
         &[
-            &format!("{SAMEUID_STATE_DIR}/ledger.sqlite3"),
+            same_ledger.as_str(),
             "SELECT COUNT(*) FROM outcome_attestations;",
         ],
         &[("PATH", PATH_ENV), ("HOME", "/home/lg-agent")],
