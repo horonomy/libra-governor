@@ -148,6 +148,8 @@ mod hook_subagent_stop;
 mod install_cmd;
 mod launch_cmd;
 mod metered_pool_cmd;
+#[cfg(feature = "trusted-principal")]
+mod outcome_attest_cmd;
 mod outcome_cmd;
 mod presentation;
 mod quota_cmd;
@@ -299,6 +301,12 @@ fn main() {
         ["evidence-report"] => evidence_report_cmd::run(),
         ["dogfood-evidence", "export"] => dogfood_evidence_cmd::run(),
         ["outcome", "record"] => outcome_cmd::run(),
+        // Hidden, undocumented, feature-gated (ADR-0019 PR-3, HORO-2904):
+        // the operator's authoritative attestation. Deliberately absent
+        // from USAGE/--help, and absent from a default build entirely —
+        // that argv reaches the fallback arm below and exits 2.
+        #[cfg(feature = "trusted-principal")]
+        ["outcome", "attest"] => std::process::exit(outcome_attest_cmd::run()),
         ["quota", "explain", ..] => std::process::exit(quota_cmd::run(&args[2..])),
         ["quota-observation", ..] => std::process::exit(quota_observation_cmd::run(&args[1..])),
         ["run", ..] => std::process::exit(run_cmd::run(&args[1..])),

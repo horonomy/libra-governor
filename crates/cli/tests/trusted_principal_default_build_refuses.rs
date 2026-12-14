@@ -52,3 +52,35 @@ fn default_build_exits_2_and_never_advertises_the_flag() {
         "--help must never advertise the hidden trusted-principal entry point: {stdout}"
     );
 }
+
+/// HORO-2904 (ADR-0019 PR-3): `outcome attest` does not exist in a default
+/// build — the argv reaches the unknown-subcommand fallback, writes
+/// nothing, and `--help` never mentions it.
+#[test]
+fn default_build_has_no_outcome_attest_subcommand() {
+    let output = Command::new(bin())
+        .args(["outcome", "attest"])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("spawn libra-governor");
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "a default build must treat `outcome attest` as an unknown subcommand, got: {output:?}"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("unknown or missing subcommand"),
+        "expected the ordinary unknown-subcommand path: {stderr}"
+    );
+
+    let help = Command::new(bin())
+        .arg("--help")
+        .output()
+        .expect("spawn libra-governor --help");
+    let stdout = String::from_utf8_lossy(&help.stdout);
+    assert!(
+        !stdout.contains("outcome attest"),
+        "--help must never advertise `outcome attest`: {stdout}"
+    );
+}

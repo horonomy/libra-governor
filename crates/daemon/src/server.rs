@@ -813,6 +813,13 @@ pub(crate) fn dispatch(
                 }
             }
         },
+        // Authoritative attestation exists only in trusted-principal mode,
+        // where `serve_trusted` answers it before reaching `dispatch`
+        // (ADR-0019, HORO-2904). Every default daemon, and the trusted
+        // daemon's own fallthrough, refuses it and writes nothing.
+        Request::AttestOutcome { .. } => Response::Error {
+            message: "AttestOutcome is not available on this daemon".to_string(),
+        },
         Request::Launch { launch } => {
             let now = time::OffsetDateTime::now_utc();
             let outcome = match launch {
@@ -2802,7 +2809,7 @@ pub(crate) fn finalize_with_usage(
 
 /// The closed-set tag of an [`ExecutionOutcome`] — used for both the
 /// `outcome` event's `outcome_kind` field and `outcome_attestations.outcome_kind`.
-fn outcome_kind_str(outcome: &ExecutionOutcome) -> &'static str {
+pub(crate) fn outcome_kind_str(outcome: &ExecutionOutcome) -> &'static str {
     match outcome {
         ExecutionOutcome::Completed { .. } => "completed",
         ExecutionOutcome::Failed { .. } => "failed",

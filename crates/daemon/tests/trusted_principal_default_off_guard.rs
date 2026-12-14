@@ -196,3 +196,37 @@ fn trusted_mode_code_never_resolves_env_paths_or_spawns() {
         }
     }
 }
+
+/// HORO-2904 (ADR-0019 PR-3): the only client-side construction of
+/// `Request::AttestOutcome` is the `outcome attest` command, and that
+/// module is compiled only with the feature — so a default build contains
+/// no code that can send the verb.
+#[test]
+fn attest_outcome_is_constructed_only_by_the_feature_gated_cli_command() {
+    let root = repo_root();
+    let cli_src = root.join("crates/cli/src");
+    let mut files = Vec::new();
+    collect_files_with_ext(&cli_src, "rs", &mut files);
+
+    let allowed = Path::new("crates/cli/src/outcome_attest_cmd.rs");
+    for file in &files {
+        let relative = file.strip_prefix(&root).unwrap_or(file);
+        if relative == allowed {
+            continue;
+        }
+        let Ok(contents) = std::fs::read_to_string(file) else {
+            continue;
+        };
+        assert!(
+            !contents.contains("Request::AttestOutcome"),
+            "ADR-0019 PR-3: only {allowed:?} may construct Request::AttestOutcome. Found a \
+             reference in {relative:?}"
+        );
+    }
+
+    let main_rs = std::fs::read_to_string(cli_src.join("main.rs")).expect("read cli main.rs");
+    assert!(
+        main_rs.contains("#[cfg(feature = \"trusted-principal\")]\nmod outcome_attest_cmd;"),
+        "ADR-0019 PR-3: `mod outcome_attest_cmd;` must be gated on the trusted-principal feature"
+    );
+}
