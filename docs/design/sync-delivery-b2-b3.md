@@ -215,15 +215,37 @@ libra-governor sync pause | resume | disable
   still open: add that helper or document the control-plane-first order only.
 - **D-8** `sync status` states that delivery happens only while the daemon runs.
 
-## v0.0.6 known limitation: receipt-only trigger (M2)
+## Outcome provenance and late attestation (HORO-2904)
 
-A record is queued when the task's receipt is recorded (ADR-0028 D6 names no
-later trigger; founder-approved, HORO-2902 comment 31659). An outcome attested
-**after** the receipt does not create a new revision, so that task stays
-`unattested` on the control plane until a later receipt changes its facts.
-Follow-up evaluation is tracked as HORO-2904. Dashboards and the metrics built
-on `outcome_class` therefore under-count attested outcomes for late
-attestations; this is labelled, not corrected.
+A record is queued when the task's receipt is recorded. An authoritative
+outcome attested **after** the receipt that changes the task's resolved outcome
+class queues the next revision from the same transaction (ADR-0028 D6). The
+guarantee and replan budget in force at receipt time are persisted with the
+task's latest revision (migration 28); a task without them queues nothing and
+is counted in `sync_gap`, as is a paused sync. A task that never entered sync
+is not back-filled, and an unverified or duplicate attestation never queues a
+revision.
+
+The outcome of a task resolves like receipt promotion (ADR-0017): scoped to the
+latest receipt's contract revision, claims for another revision are ignored,
+and authoritative claims that disagree resolve to `unattested`, never to the
+most recent claim. Only a `provider` or `governor_local` attestation is
+authoritative. The local dashboard task detail shows the resolution as a closed
+enum (`attested`, `unattested` or `conflict`, plus the source kind when
+attested); the sync record carries only the resulting outcome class and no
+provenance, so its field set is unchanged.
+
+What stays unattested on a default single-user build:
+
+- `outcome record` stores an unverified claim, and an unverified claim is never
+  authoritative, so a task's outcome stays `unattested` unless a
+  separate-principal outcome provider attests it (ADR-0017).
+- Loop detection, post-hoc regret and boundary crossing are not recorded by the
+  ledger and stay unknown in the GJ3 inputs.
+- `rational` needs a successful outcome and a known absence of an unauthorised
+  boundary crossing. The first needs an attestation this build does not have
+  and the second is never recorded, so `rational` stays unreachable on such an
+  install.
 
 ## B2/B3 acceptance items from the static review (L2, L3, L4, L6)
 

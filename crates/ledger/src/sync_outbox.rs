@@ -4,11 +4,14 @@
 //! queued only in state `active` (enrolled and operator-approved), in the same
 //! transaction that records the task's receipt, and never back-filled.
 //!
-//! Known limitation (ADR-0028 D6 says "closes or settles" and names no later
-//! trigger): a record is queued when the receipt is recorded. An outcome
-//! attested after the receipt does not produce a new revision, so such a task
-//! stays `unattested` on the control plane until a later receipt changes its
-//! facts. The ledger's `receipts` insert is the only close event.
+//! Late outcome attestation (ADR-0028 D6, HORO-2904): the receipt is the close
+//! event, but an authoritative outcome attested later that changes the task's
+//! resolved outcome class queues a new revision from the same transaction that
+//! records the attestation. The guarantee and replan budget passed in at
+//! receipt time are persisted with the task's latest revision for that; a task
+//! whose context was never recorded gets no revision and is counted in
+//! `sync_gap`, never given a guessed context. Unverified attestations never
+//! reach this path.
 //!
 //! Counting notes: `sync_gap` is incremented once per receipt while paused
 //! (a second receipt for the same task counts again), and the row cap drops
@@ -42,6 +45,26 @@ pub struct SyncReceiptContext {
     /// `None` leaves the record's `replan` block unknown rather than assuming
     /// a budget.
     pub max_auto_replans: Option<u32>,
+}
+
+fn outcome_class_text(o: libra_governor_domain::gj3::OutcomeClass) -> &'static str {
+    use libra_governor_domain::gj3::OutcomeClass;
+    match o {
+        OutcomeClass::Succeeded => "succeeded",
+        OutcomeClass::Failed => "failed",
+        OutcomeClass::Abandoned => "abandoned",
+        OutcomeClass::Unattested => "unattested",
+    }
+}
+
+fn guarantee_text(g: SyncGuarantee) -> Option<String> {
+    serde_json::to_value(g)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_string))
+}
+
+fn guarantee_from_text(text: &str) -> Option<SyncGuarantee> {
+    serde_json::from_value(serde_json::Value::String(text.to_string())).ok()
 }
 
 /// Maximum queued rows. The ADR names a row cap but no value; on overflow the
@@ -1017,6 +1040,105 @@ pub(crate) fn after_receipt_recorded(
     }
 }
 
+/// What `sync_task_revisions` remembers about a task's latest queued revision.
+struct RevisionContext {
+    outcome_class: Option<String>,
+    guarantee: Option<String>,
+    max_auto_replans: Option<i64>,
+    context_recorded: bool,
+}
+
+/// Called inside the transaction that records an AUTHORITATIVE outcome
+/// attestation. Queues a new revision only when sync is active, the task
+/// already entered sync (a `sync_task_revisions` row exists: nothing is
+/// back-filled) and the resolved outcome class differs from the one the last
+/// revision carried. The record is rebuilt from the context persisted at
+/// receipt time; a task without it queues nothing and is counted in
+/// `sync_gap`. Paused sync counts the lost update the same way. Never returns
+/// an error: a failure rolls back only the enqueue and is counted as lost.
+pub(crate) fn after_outcome_attested(conn: &Connection, task_id: &str) {
+    let state = match read_state(conn) {
+        Ok(s) => s,
+        Err(_) => return,
+    };
+    if !state.state.is_paused() && state.state != SyncLifecycle::Active {
+        return;
+    }
+    let previous: RevisionContext = match conn
+        .query_row(
+            "SELECT outcome_class, guarantee, max_auto_replans, context_recorded
+             FROM sync_task_revisions WHERE local_task_id = ?1",
+            [task_id],
+            |r| {
+                Ok(RevisionContext {
+                    outcome_class: r.get(0)?,
+                    guarantee: r.get(1)?,
+                    max_auto_replans: r.get(2)?,
+                    context_recorded: r.get::<_, i64>(3)? == 1,
+                })
+            },
+        )
+        .optional()
+    {
+        Ok(Some(p)) => p,
+        // The task never entered sync (or the read failed): nothing to update.
+        Ok(None) | Err(_) => return,
+    };
+    let row = match LedgerStore::task_rows_on(
+        conn,
+        &DashboardTaskFilter {
+            limit: 1,
+            task_id: Some(task_id.to_string()),
+            ..Default::default()
+        },
+    ) {
+        Ok(rows) => match rows.into_iter().next() {
+            Some(row) => row,
+            None => return,
+        },
+        Err(_) => return,
+    };
+    let resolved = outcome_class_text(task_facts_view(&row).outcome);
+    if previous.outcome_class.as_deref() == Some(resolved) {
+        return;
+    }
+    let now = now_text();
+    if state.state.is_paused() {
+        let _ = bump_gap(conn, 1, &now);
+        return;
+    }
+    let context = previous
+        .context_recorded
+        .then(|| previous.guarantee.as_deref().and_then(guarantee_from_text))
+        .flatten()
+        .and_then(|guarantee| {
+            let max_auto_replans = match previous.max_auto_replans {
+                None => Some(None),
+                Some(m) => u32::try_from(m).ok().map(Some),
+            }?;
+            Some(SyncReceiptContext {
+                guarantee,
+                max_auto_replans,
+            })
+        });
+    let Some(context) = context else {
+        let _ = bump_gap(conn, 1, &now);
+        return;
+    };
+    if conn.execute_batch("SAVEPOINT sync_enqueue").is_err() {
+        return;
+    }
+    match enqueue_active(conn, task_id, &now, context) {
+        Ok(()) => {
+            let _ = conn.execute_batch("RELEASE sync_enqueue");
+        }
+        Err(_) => {
+            let _ = conn.execute_batch("ROLLBACK TO sync_enqueue; RELEASE sync_enqueue");
+            let _ = bump_gap(conn, 1, &now);
+        }
+    }
+}
+
 /// The task's replan facts (ADR-0028 D10): the automatic count from
 /// `replan_state` (a task that never replanned has no row: that is a known 0),
 /// the recorded events by closed trigger kind. Never `replan_events.detail`.
@@ -1232,11 +1354,22 @@ fn enqueue_active(
         ],
     )?;
     conn.execute(
-        "INSERT INTO sync_task_revisions (local_task_id, revision, facts_digest)
-         VALUES (?1, ?2, ?3)
+        "INSERT INTO sync_task_revisions (
+            local_task_id, revision, facts_digest, guarantee, max_auto_replans,
+            context_recorded, outcome_class)
+         VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6)
          ON CONFLICT(local_task_id) DO UPDATE SET
-            revision = excluded.revision, facts_digest = excluded.facts_digest",
-        params![task_id, revision, digest],
+            revision = excluded.revision, facts_digest = excluded.facts_digest,
+            guarantee = excluded.guarantee, max_auto_replans = excluded.max_auto_replans,
+            context_recorded = 1, outcome_class = excluded.outcome_class",
+        params![
+            task_id,
+            revision,
+            digest,
+            guarantee_text(context.guarantee),
+            context.max_auto_replans.map(i64::from),
+            outcome_class_text(closed.outcome)
+        ],
     )?;
 
     // Backpressure: drop the oldest unleased rows over the cap and count them.
@@ -1427,6 +1560,194 @@ mod tests {
         assert_eq!(rows[1]["revision"], 2);
         assert_ne!(rows[0]["record_id"], rows[1]["record_id"]);
         assert_eq!(rows[0]["task_id"], rows[1]["task_id"]);
+    }
+
+    /// An authoritative attestation bound to the receipt's plan.
+    fn attest_authoritative(
+        s: &mut LedgerStore,
+        id: &TaskIdentity,
+        plan: &ExecutionPlan,
+        key: &str,
+        kind: &str,
+    ) -> crate::RecordAttestationOutcome {
+        s.record_outcome_attestation(
+            key,
+            id.id,
+            Some(plan.id),
+            "provider",
+            Some("example-provider"),
+            kind,
+            "[]",
+            key,
+            true,
+            now(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_receipt_persists_the_context_a_late_attestation_needs() {
+        use libra_governor_domain::sync_record::SyncGuarantee as G;
+        let mut s = active_store();
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt_with_sync_context(
+            &receipt(&id, &plan, &c, 10),
+            SyncReceiptContext {
+                guarantee: G::GatewayReservedModelledWorstCase,
+                max_auto_replans: Some(3),
+            },
+        )
+        .unwrap();
+        let stored: (Option<String>, Option<i64>, i64, Option<String>) = s
+            .conn
+            .query_row(
+                "SELECT guarantee, max_auto_replans, context_recorded, outcome_class
+                 FROM sync_task_revisions WHERE local_task_id = ?1",
+                [id.id.to_string()],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            stored,
+            (
+                Some("gateway_reserved_modelled_worst_case".to_string()),
+                Some(3),
+                1,
+                Some("unattested".to_string())
+            )
+        );
+    }
+
+    #[test]
+    fn a_late_authoritative_outcome_queues_the_next_revision_with_the_persisted_context() {
+        use libra_governor_domain::sync_record::SyncGuarantee as G;
+        let mut s = active_store();
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt_with_sync_context(
+            &receipt(&id, &plan, &c, 10),
+            SyncReceiptContext {
+                guarantee: G::GatewayReservedModelledWorstCase,
+                max_auto_replans: Some(3),
+            },
+        )
+        .unwrap();
+        assert_eq!(queued(&s)[0]["outcome_class"], "unattested");
+
+        attest_authoritative(&mut s, &id, &plan, "late-1", "completed");
+
+        let rows = queued(&s);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1]["revision"], 2);
+        assert_eq!(rows[1]["outcome_class"], "succeeded");
+        assert_eq!(rows[1]["guarantee"], "gateway_reserved_modelled_worst_case");
+        assert_eq!(rows[1]["replan"], rows[0]["replan"]);
+        assert_eq!(rows[1]["task_id"], rows[0]["task_id"]);
+        assert_eq!(s.sync_state().unwrap().gap_count, 0);
+    }
+
+    #[test]
+    fn an_unverified_attestation_never_queues_a_revision() {
+        let mut s = active_store();
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        s.record_outcome_attestation(
+            "u1",
+            id.id,
+            Some(plan.id),
+            "unverified",
+            Some("unverified:self-claim"),
+            "completed",
+            "[]",
+            "u1",
+            false,
+            now(),
+        )
+        .unwrap();
+        assert_eq!(s.sync_outbox_pending().unwrap(), 1);
+        assert_eq!(s.sync_state().unwrap().gap_count, 0);
+    }
+
+    #[test]
+    fn a_duplicate_attestation_queues_no_further_revision() {
+        let mut s = active_store();
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        attest_authoritative(&mut s, &id, &plan, "late-1", "completed");
+        assert_eq!(s.sync_outbox_pending().unwrap(), 2);
+        assert_eq!(
+            attest_authoritative(&mut s, &id, &plan, "late-1", "completed"),
+            crate::RecordAttestationOutcome::Duplicate
+        );
+        assert_eq!(s.sync_outbox_pending().unwrap(), 2);
+    }
+
+    #[test]
+    fn a_conflicting_late_attestation_queues_the_task_back_as_unattested() {
+        let mut s = active_store();
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        attest_authoritative(&mut s, &id, &plan, "late-1", "completed");
+        attest_authoritative(&mut s, &id, &plan, "late-2", "failed");
+        let rows = queued(&s);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[1]["outcome_class"], "succeeded");
+        assert_eq!(rows[2]["revision"], 3);
+        assert_eq!(rows[2]["outcome_class"], "unattested");
+    }
+
+    #[test]
+    fn a_late_attestation_while_paused_is_counted_in_sync_gap_and_queues_nothing() {
+        let mut s = active_store();
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        s.sync_pause().unwrap();
+        attest_authoritative(&mut s, &id, &plan, "late-1", "completed");
+        assert_eq!(s.sync_outbox_pending().unwrap(), 1);
+        assert_eq!(s.sync_state().unwrap().gap_count, 1);
+    }
+
+    #[test]
+    fn a_late_attestation_never_guesses_missing_context() {
+        let mut s = active_store();
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        // A revision queued before the context was persisted.
+        s.conn
+            .execute(
+                "UPDATE sync_task_revisions SET context_recorded = 0, guarantee = NULL",
+                [],
+            )
+            .unwrap();
+        attest_authoritative(&mut s, &id, &plan, "late-1", "completed");
+        assert_eq!(s.sync_outbox_pending().unwrap(), 1);
+        assert_eq!(s.sync_state().unwrap().gap_count, 1);
+    }
+
+    #[test]
+    fn a_late_attestation_for_a_task_that_never_entered_sync_writes_nothing() {
+        // Not enrolled: nothing anywhere.
+        let mut off = LedgerStore::open_in_memory().unwrap();
+        let (id, plan, c) = seed_task(&mut off);
+        off.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        attest_authoritative(&mut off, &id, &plan, "late-1", "completed");
+        let revisions: i64 = off
+            .conn
+            .query_row("SELECT COUNT(*) FROM sync_task_revisions", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!((off.sync_outbox_pending().unwrap(), revisions), (0, 0));
+        assert_eq!(off.sync_state().unwrap().gap_count, 0);
+
+        // Closed before sync was enabled: approval never back-fills.
+        let mut s = LedgerStore::open_in_memory().unwrap();
+        let (id, plan, c) = seed_task(&mut s);
+        s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
+        s.sync_enroll(Uuid::new_v4(), SALT, "https://sync.example.test", false)
+            .unwrap();
+        s.sync_approve(&sync_record::field_set_digest(), &approval())
+            .unwrap();
+        attest_authoritative(&mut s, &id, &plan, "late-1", "completed");
+        assert_eq!(s.sync_outbox_pending().unwrap(), 0);
+        assert_eq!(s.sync_state().unwrap().gap_count, 0);
     }
 
     #[test]

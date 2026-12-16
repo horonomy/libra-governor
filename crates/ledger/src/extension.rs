@@ -298,17 +298,7 @@ impl LedgerStore {
         let mut receipt_updated = false;
         if authoritative {
             if let Some(revision) = contract_revision {
-                let mut stmt = tx.prepare(
-                    "SELECT DISTINCT outcome_kind FROM outcome_attestations
-                     WHERE task_id = ?1 AND contract_revision = ?2 AND authoritative = 1
-                       AND outcome_kind IN ('completed', 'failed', 'aborted')",
-                )?;
-                let kinds: Vec<String> = stmt
-                    .query_map(rusqlite::params![task_id.to_string(), revision], |row| {
-                        row.get(0)
-                    })?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                drop(stmt);
+                let kinds = authoritative_terminal_kinds(&tx, &task_id.to_string(), revision)?;
 
                 let to_json = |outcome: &ExecutionOutcome| {
                     serde_json::to_string(outcome).map_err(|e| {
@@ -361,12 +351,39 @@ impl LedgerStore {
             }
         }
 
+        if authoritative {
+            // Same transaction: a late authoritative outcome that changes the
+            // resolved class queues a new sync revision (ADR-0028 D6).
+            crate::sync_outbox::after_outcome_attested(&tx, &task_id.to_string());
+        }
+
         tx.commit()?;
         Ok(RecordAttestationOutcome::Recorded {
             contract_revision,
             receipt_updated,
         })
     }
+}
+
+/// The distinct terminal outcome kinds (`completed`/`failed`/`aborted`)
+/// that are authoritative for one `(task, contract revision)`. The single
+/// definition of "which claims count", shared by the receipt promotion
+/// above and the dashboard/sync read path so neither can fall back to
+/// "most recent wins" (ADR-0017).
+pub(crate) fn authoritative_terminal_kinds(
+    conn: &rusqlite::Connection,
+    task_id: &str,
+    revision: u32,
+) -> Result<Vec<String>, LedgerError> {
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT outcome_kind FROM outcome_attestations
+         WHERE task_id = ?1 AND contract_revision = ?2 AND authoritative = 1
+           AND outcome_kind IN ('completed', 'failed', 'aborted')",
+    )?;
+    let kinds = stmt
+        .query_map(rusqlite::params![task_id, revision], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    Ok(kinds)
 }
 
 // `promote_receipt_outcome` (two separate statements, "most recent

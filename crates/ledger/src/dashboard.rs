@@ -8,7 +8,7 @@
 
 use rusqlite::{params, OptionalExtension};
 
-use crate::{store::LedgerStore, LedgerError};
+use crate::{extension::authoritative_terminal_kinds, store::LedgerStore, LedgerError};
 
 /// Which tasks to read. Newest first by `(created_at, task_id)`.
 #[derive(Debug, Clone, Default)]
@@ -37,6 +37,37 @@ pub struct DashboardReceipt {
     pub provider: Option<String>,
 }
 
+/// How a task's outcome was resolved from its attestations (ADR-0017).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OutcomeState {
+    /// Exactly one terminal outcome kind is authoritative for the latest
+    /// receipt's contract revision.
+    Attested,
+    /// No authoritative terminal outcome exists for that revision (unverified
+    /// claims, claims for another revision and unbound claims never count).
+    #[default]
+    Unattested,
+    /// Authoritative attestations for that revision disagree. The outcome is
+    /// unknown; nothing picks the most recent claim.
+    Conflict,
+}
+
+/// Which authoritative source kind backs an attested outcome.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutcomeSourceKind {
+    Provider,
+    GovernorLocal,
+}
+
+/// Closed-vocabulary provenance of a task's resolved outcome. Local-dashboard
+/// detail only; never part of the sync record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct OutcomeProvenance {
+    pub state: OutcomeState,
+    /// Present only when `state` is [`OutcomeState::Attested`].
+    pub source: Option<OutcomeSourceKind>,
+}
+
 /// One task with the facts the dashboard needs, raw.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DashboardTaskRow {
@@ -45,8 +76,58 @@ pub struct DashboardTaskRow {
     /// `estimate_json` of the task's newest plan that has one.
     pub plan_estimate_json: Option<String>,
     pub receipt: Option<DashboardReceipt>,
-    /// `outcome_kind` of the newest authoritative attestation, if any.
+    /// The one terminal `outcome_kind` that is authoritative for the latest
+    /// receipt's contract revision. `None` when unattested or in conflict.
     pub authoritative_outcome_kind: Option<String>,
+    pub outcome_provenance: OutcomeProvenance,
+}
+
+/// Resolve a task's outcome exactly as `record_outcome_attestation` promotes
+/// receipts: scoped to one contract revision, a disagreement is a conflict,
+/// never "most recent wins".
+fn resolve_outcome(
+    conn: &rusqlite::Connection,
+    task_id: &str,
+    revision: Option<u32>,
+) -> Result<(Option<String>, OutcomeProvenance), LedgerError> {
+    let Some(revision) = revision else {
+        return Ok((None, OutcomeProvenance::default()));
+    };
+    let mut kinds = authoritative_terminal_kinds(conn, task_id, revision)?;
+    if kinds.len() > 1 {
+        return Ok((
+            None,
+            OutcomeProvenance {
+                state: OutcomeState::Conflict,
+                source: None,
+            },
+        ));
+    }
+    let Some(kind) = kinds.pop() else {
+        return Ok((None, OutcomeProvenance::default()));
+    };
+    let source: Option<String> = conn
+        .query_row(
+            "SELECT source FROM outcome_attestations
+             WHERE task_id = ?1 AND contract_revision = ?2 AND authoritative = 1
+               AND outcome_kind = ?3
+             ORDER BY attested_at DESC, rowid DESC LIMIT 1",
+            params![task_id, revision, kind],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let source = match source.as_deref() {
+        Some("provider") => Some(OutcomeSourceKind::Provider),
+        Some("governor_local") => Some(OutcomeSourceKind::GovernorLocal),
+        _ => None,
+    };
+    Ok((
+        Some(kind),
+        OutcomeProvenance {
+            state: OutcomeState::Attested,
+            source,
+        },
+    ))
 }
 
 impl LedgerStore {
@@ -102,39 +183,40 @@ impl LedgerStore {
                     |r| r.get(0),
                 )
                 .optional()?;
-            let receipt = conn
+            let latest_receipt = conn
                 .query_row(
                     "SELECT recorded_at, actual_duration_secs, actual_usage_json,
-                            usage_basis, provider
+                            usage_basis, provider, contract_revision
                      FROM receipts WHERE task_id = ?1
                      ORDER BY recorded_at DESC LIMIT 1",
                     params![task_id],
                     |r| {
-                        Ok(DashboardReceipt {
-                            recorded_at: r.get(0)?,
-                            actual_duration_secs: r.get(1)?,
-                            actual_usage_json: r.get(2)?,
-                            usage_basis: r.get(3)?,
-                            provider: r.get(4)?,
-                        })
+                        Ok((
+                            DashboardReceipt {
+                                recorded_at: r.get(0)?,
+                                actual_duration_secs: r.get(1)?,
+                                actual_usage_json: r.get(2)?,
+                                usage_basis: r.get(3)?,
+                                provider: r.get(4)?,
+                            },
+                            r.get::<_, u32>(5)?,
+                        ))
                     },
                 )
                 .optional()?;
-            let authoritative_outcome_kind: Option<String> = conn
-                .query_row(
-                    "SELECT outcome_kind FROM outcome_attestations
-                     WHERE task_id = ?1 AND authoritative = 1
-                     ORDER BY attested_at DESC LIMIT 1",
-                    params![task_id],
-                    |r| r.get(0),
-                )
-                .optional()?;
+            let (receipt, revision) = match latest_receipt {
+                Some((receipt, revision)) => (Some(receipt), Some(revision)),
+                None => (None, None),
+            };
+            let (authoritative_outcome_kind, outcome_provenance) =
+                resolve_outcome(conn, &task_id, revision)?;
             rows.push(DashboardTaskRow {
                 task_id,
                 created_at,
                 plan_estimate_json,
                 receipt,
                 authoritative_outcome_kind,
+                outcome_provenance,
             });
         }
         Ok(rows)

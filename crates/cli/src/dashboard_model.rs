@@ -24,7 +24,7 @@ use libra_governor_domain::sync_record::SyncAmount;
 use libra_governor_domain::ReplanHysteresisConfig;
 use libra_governor_ledger::{
     task_facts_view, ClosedTaskFacts, DashboardTaskFilter, DashboardTaskRow, LedgerError,
-    LedgerStore,
+    LedgerStore, OutcomeProvenance, OutcomeSourceKind, OutcomeState,
 };
 use libra_governor_local_ui::{DashboardReadModel, MetricsQuery, ReadError, TaskListQuery};
 use serde_json::{json, Map, Value};
@@ -150,6 +150,21 @@ fn outcome_name(o: OutcomeClass) -> &'static str {
         OutcomeClass::Abandoned => "abandoned",
         OutcomeClass::Unattested => "unattested",
     }
+}
+
+/// Closed-enum provenance of the resolved outcome. Detail view only and never
+/// part of the sync record.
+fn provenance_json(p: OutcomeProvenance) -> Value {
+    let state = match p.state {
+        OutcomeState::Attested => "attested",
+        OutcomeState::Unattested => "unattested",
+        OutcomeState::Conflict => "conflict",
+    };
+    let source = p.source.map(|s| match s {
+        OutcomeSourceKind::Provider => "provider",
+        OutcomeSourceKind::GovernorLocal => "governor_local",
+    });
+    json!({"state": state, "source": source})
 }
 
 fn flag_name(f: CoverageFlag) -> &'static str {
@@ -379,6 +394,10 @@ impl DashboardReadModel for LedgerReadModel {
                 m.insert(
                     "admission".into(),
                     serde_json::to_value(admission).unwrap_or(Value::Null),
+                );
+                m.insert(
+                    "outcome_provenance".into(),
+                    provenance_json(r.outcome_provenance),
                 );
             }
             with(view("ok", None), json!({"task": task}))
@@ -705,6 +724,31 @@ mod tests {
         assert_eq!(closed["gj3"]["definitions_version"], "gj3-v1");
         assert!(closed["gj3"]["on_budget"].is_null());
         assert_eq!(closed["gj3"]["overrun_class"], "not_evaluable");
+    }
+
+    #[test]
+    fn outcome_provenance_is_detail_only_closed_enums() {
+        let (_d, path, closed_id, _open) = ledger_with_tasks();
+        let m = model_with(Some(path), json!({}));
+        let page = m
+            .list_tasks(&TaskListQuery {
+                limit: 50,
+                cursor: None,
+                since: None,
+                outcome_class: None,
+            })
+            .unwrap();
+        assert!(page["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|t| t.get("outcome_provenance").is_none()));
+        let detail = m.task(&closed_id).unwrap().unwrap();
+        assert_eq!(
+            detail["task"]["outcome_provenance"],
+            json!({"state": "unattested", "source": null})
+        );
+        assert_eq!(detail["task"]["outcome_class"], "unattested");
     }
 
     #[test]

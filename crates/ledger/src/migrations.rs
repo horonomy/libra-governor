@@ -127,6 +127,10 @@ const MIGRATIONS: &[Migration] = &[
         version: 27,
         sql: include_str!("../migrations/0027_sync_lease_gap.sql"),
     },
+    Migration {
+        version: 28,
+        sql: include_str!("../migrations/0028_sync_revision_context.sql"),
+    },
 ];
 
 /// The highest migration version this build of the crate knows about
@@ -827,12 +831,15 @@ mod tests {
         let before_schema = schema_snapshot(&conn);
         apply_all(&mut conn).unwrap();
         let after_schema = schema_snapshot(&conn);
-        // `sync_state` itself gains columns; every other object is untouched.
-        for object in before_schema.iter().filter(|o| o.1 != "sync_state") {
+        // `sync_state` itself gains columns (and migration 28 later adds
+        // columns to `sync_task_revisions`); every other object is untouched.
+        for object in before_schema
+            .iter()
+            .filter(|o| o.1 != "sync_state" && o.1 != "sync_task_revisions")
+        {
             assert!(after_schema.contains(object), "changed: {object:?}");
         }
-        assert_eq!(applied_versions(&conn).last(), Some(&27));
-        assert_eq!(latest_known_version(), 27);
+        assert!(applied_versions(&conn).contains(&27));
         let (count, since, lease_count, lease_since): (i64, String, Option<i64>, Option<String>) =
             conn.query_row(
                 "SELECT gap_count, gap_since, lease_gap_count, lease_gap_since FROM sync_state",
@@ -844,6 +851,60 @@ mod tests {
         assert_eq!((lease_count, lease_since), (None, None));
         assert!(conn
             .execute("UPDATE sync_state SET lease_gap_count = -1", [])
+            .is_err());
+        apply_all(&mut conn).unwrap();
+    }
+
+    #[test]
+    fn migration_28_adds_unrecorded_context_columns_and_leaves_existing_revisions_unchanged() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        apply_known_through(&mut conn, 27);
+        conn.execute(
+            "INSERT INTO sync_task_revisions (local_task_id, revision, facts_digest)
+             VALUES ('t1', 3, 'digest-1')",
+            [],
+        )
+        .unwrap();
+        let before_schema = schema_snapshot(&conn);
+        apply_all(&mut conn).unwrap();
+        let after_schema = schema_snapshot(&conn);
+        for object in before_schema
+            .iter()
+            .filter(|o| o.1 != "sync_task_revisions")
+        {
+            assert!(after_schema.contains(object), "changed: {object:?}");
+        }
+        assert!(applied_versions(&conn).contains(&28));
+        assert_eq!(latest_known_version(), 28);
+        let (revision, digest, guarantee, max, recorded, outcome): (
+            i64,
+            String,
+            Option<String>,
+            Option<i64>,
+            i64,
+            Option<String>,
+        ) = conn
+            .query_row(
+                "SELECT revision, facts_digest, guarantee, max_auto_replans, context_recorded,
+                        outcome_class FROM sync_task_revisions WHERE local_task_id = 't1'",
+                [],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!((revision, digest.as_str()), (3, "digest-1"));
+        assert_eq!((guarantee, max, recorded, outcome), (None, None, 0, None));
+        assert!(conn
+            .execute("UPDATE sync_task_revisions SET max_auto_replans = -1", [])
             .is_err());
         apply_all(&mut conn).unwrap();
     }

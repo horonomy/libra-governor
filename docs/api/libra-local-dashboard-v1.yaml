@@ -427,6 +427,18 @@ components:
           oneOf:
             - $ref: "#/components/schemas/TaskAdmission"
             - type: "null"
+        outcome_provenance: { $ref: "#/components/schemas/TaskOutcomeProvenance" }
+    TaskOutcomeProvenance:
+      type: object
+      additionalProperties: false
+      required: [state, source]
+      description: "Detail view only; absent in the task list and from a Governor that does not report it. How `outcome_class` was resolved; never synced. `attested` means one authoritative outcome exists for the latest receipt's contract revision; `unattested` means none does (an unverified claim never counts); `conflict` means authoritative attestations disagree, so the outcome is shown as unknown. `source` is set only when attested."
+      properties:
+        state: { type: string, enum: [attested, unattested, conflict] }
+        source:
+          type: [string, "null"]
+          enum: [null, provider, governor_local]
+          description: Set only when `state` is `attested`; null otherwise.
     TaskReplan:
       type: object
       additionalProperties: false

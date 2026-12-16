@@ -146,6 +146,25 @@ describe("Tasks", () => {
     expect(within(admission).getByText(/not reported by this Governor version/)).toBeInTheDocument();
   });
 
+  it("task detail says where an attested outcome came from", async () => {
+    renderApp("/tasks/task-synthetic-0004");
+    const summary = await screen.findByRole("region", { name: "Summary" });
+    expect(within(summary).getByText("Attested by an authoritative source: an outcome provider")).toBeInTheDocument();
+  });
+
+  it("task detail says attestations disagree and never presents a conflict as an outcome", async () => {
+    renderApp("/tasks/task-synthetic-0003");
+    const summary = await screen.findByRole("region", { name: "Summary" });
+    expect(within(summary).getByText("Attestations disagree, so the outcome is shown as unknown")).toBeInTheDocument();
+    expect(within(summary).getByText("Outcome not attested")).toBeInTheDocument();
+  });
+
+  it("task detail says an unattested outcome has no authoritative attestation", async () => {
+    renderApp("/tasks/task-synthetic-0005");
+    const summary = await screen.findByRole("region", { name: "Summary" });
+    expect(within(summary).getByText("No authoritative attestation (unverified claims do not count)")).toBeInTheDocument();
+  });
+
   it("a missing task is an error, not an empty page", async () => {
     renderApp("/tasks/nope");
     expect(await screen.findByText("Request failed")).toBeInTheDocument();

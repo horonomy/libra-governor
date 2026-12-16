@@ -12,15 +12,15 @@ pub const ASSETS: &[Asset] = &[
         bytes: include_bytes!("../assets/assets/index-CAJZL5zg.css"),
     },
     Asset {
-        path: "assets/index-gu4PGKgR.js",
+        path: "assets/index-CDPwm4V7.js",
         content_type: "text/javascript; charset=utf-8",
-        sha256: "cdd24da8b4b6a548f15b38624779a8609264489ccb77f27e5ac91f47914979a3",
-        bytes: include_bytes!("../assets/assets/index-gu4PGKgR.js"),
+        sha256: "596ffc35026f18c0f085d89cf15f1c26e8507f8a5039775176f7bfa22007a2e2",
+        bytes: include_bytes!("../assets/assets/index-CDPwm4V7.js"),
     },
     Asset {
         path: "index.html",
         content_type: "text/html; charset=utf-8",
-        sha256: "526e3cc69f5d97e536f0e196f20d6d706b150f0057aae09aac3d6f36e28560bc",
+        sha256: "7278724bcad508b57494b2f17dc5d2cf48c2dcc88c8e8dfd65cc18977a75e236",
         bytes: include_bytes!("../assets/index.html"),
     },
 ];

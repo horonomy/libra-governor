@@ -155,6 +155,11 @@ export const TaskAdmission = z.strictObject({
   ),
 });
 
+export const TaskOutcomeProvenance = z.strictObject({
+  state: z.enum(["attested", "unattested", "conflict"]),
+  source: z.enum(["provider", "governor_local"]).nullable(),
+});
+
 export const Task = z.strictObject({
   task_id: z.string(),
   state: z.enum(["open", "closed"]),
@@ -172,6 +177,7 @@ export const Task = z.strictObject({
   gj3: TaskGj3.nullish(),
   replan: TaskReplan.nullish(),
   admission: TaskAdmission.nullish(),
+  outcome_provenance: TaskOutcomeProvenance.optional(),
 });
 
 export const TaskListResponse = view({

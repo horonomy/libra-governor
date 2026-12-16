@@ -311,6 +311,17 @@ export interface components {
             replan?: components["schemas"]["TaskReplan"] | null;
             /** @description Detail view only; absent in the task list and from a Governor that does not report it. Verdict of the task's initial plan; the admission limit is cooperative, never a hard cap. */
             admission?: components["schemas"]["TaskAdmission"] | null;
+            outcome_provenance?: components["schemas"]["TaskOutcomeProvenance"];
+        };
+        /** @description Detail view only; absent in the task list and from a Governor that does not report it. How `outcome_class` was resolved; never synced. `attested` means one authoritative outcome exists for the latest receipt's contract revision; `unattested` means none does (an unverified claim never counts); `conflict` means authoritative attestations disagree, so the outcome is shown as unknown. `source` is set only when attested. */
+        TaskOutcomeProvenance: {
+            /** @enum {string} */
+            state: "attested" | "unattested" | "conflict";
+            /**
+             * @description Set only when `state` is `attested`; null otherwise.
+             * @enum {string|null}
+             */
+            source: null | "provider" | "governor_local";
         };
         /** @description Same facts as the sync-0.2 `replan` block. `count` is a count of automatic replans, never a timeline; null when not established, never 0. */
         TaskReplan: {

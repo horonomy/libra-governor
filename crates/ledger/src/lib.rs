@@ -27,7 +27,10 @@ mod dashboard;
 mod economic_truth;
 mod enterprise_ops;
 mod execution_owner;
-pub use dashboard::{DashboardReceipt, DashboardTaskFilter, DashboardTaskRow};
+pub use dashboard::{
+    DashboardReceipt, DashboardTaskFilter, DashboardTaskRow, OutcomeProvenance, OutcomeSourceKind,
+    OutcomeState,
+};
 pub use enterprise_ops::{
     backoff_delay, next_attempt_at, AbandonedOps, EnterpriseOp, EnterpriseOpError,
     EnterpriseOpKind, EnterpriseOpState, EnterpriseReserveOutcome, MirrorBacklogItem, NewMirrorOp,
