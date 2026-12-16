@@ -544,7 +544,8 @@ fn build_empty(dir: &Path) {
 
 /// Write every set under `out`, one complete state directory each.
 fn write_all(out: &Path) -> Vec<PathBuf> {
-    let builders: [(&str, fn(&Path)); 3] = [
+    type Builder = (&'static str, fn(&Path));
+    let builders: [Builder; 3] = [
         (SETS[0], build_full),
         (SETS[1], build_stale),
         (SETS[2], build_empty),
