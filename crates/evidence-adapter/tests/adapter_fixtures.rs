@@ -342,7 +342,7 @@ fn dropped_count_zero_is_provable_no_eviction_path_exists_in_ledger() {
     assert_eq!(summary.dropped_total, 0);
 }
 
-/// The only tables the retention prune may delete from (HORO-2219).
+/// The only tables `sync_outbox.rs` may delete from (HORO-2902/2912): delivery state, no evidence.
 const SYNC_DELIVERY_DELETE_TARGETS: [&str; 4] = [
     "sync_outbox",
     "sync_dead_letter",
@@ -350,6 +350,7 @@ const SYNC_DELIVERY_DELETE_TARGETS: [&str; 4] = [
     "schema_migrations",
 ];
 
+/// The only tables the retention prune may delete from (HORO-2219).
 const RETENTION_DELETE_TARGETS: [&str; 3] = [
     "shared_pool_reservations",
     "shared_pool_provider_snapshots",
