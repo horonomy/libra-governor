@@ -134,6 +134,8 @@ mod corporate_budget_cmd;
 mod daemon_cmd;
 mod dashboard_cmd;
 mod dashboard_model;
+#[cfg(test)]
+mod dashboard_state_fixtures;
 mod doctor_cmd;
 mod dogfood_evidence_cmd;
 mod economics_cmd;
