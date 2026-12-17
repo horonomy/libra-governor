@@ -1322,7 +1322,7 @@ fn enqueue_active(
         held: view.held,
         admission_p50: view.admission_p50,
         admission_p90: view.admission_p90,
-        duration_p90_ms: view.duration_p90_ms,
+        duration_p90_ms: closed.duration_p90_ms,
         // Passed in by the caller from the enforcement mode that was running at
         // receipt; the ledger neither derives nor upgrades it.
         guarantee: context.guarantee,

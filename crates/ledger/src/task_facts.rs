@@ -17,6 +17,10 @@ use crate::{DashboardTaskRow, USAGE_BASIS_FRESH_DEDUP_V1};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClosedTaskFacts {
     pub duration_ms: u64,
+    /// The duration P90 the on-time fact was computed against: `None` when the recorded
+    /// duration is corrupt (negative), so on-time is unknown. Sync reads this, not the
+    /// view-level estimate, so the dashboard and the sync record cannot disagree.
+    pub duration_p90_ms: Option<u64>,
     pub outcome: OutcomeClass,
     pub facts: TaskFacts,
     pub coverage: Coverage,
@@ -150,6 +154,14 @@ pub fn task_facts_view(row: &DashboardTaskRow) -> TaskFactsView {
         .and_then(|e| e.duration_p90_secs)
         .map(|s| s.saturating_mul(1000));
     let closed = row.receipt.as_ref().map(|r| {
+        // A negative recorded duration is corrupt data, not "zero milliseconds": keep the
+        // shown duration at 0 but pass no duration P90, so on-time is unknown, not met.
+        let duration_valid = r.actual_duration_secs >= 0;
+        let gated_p90_ms = if duration_valid {
+            duration_p90_ms
+        } else {
+            None
+        };
         let duration_ms = u64::try_from(r.actual_duration_secs.max(0))
             .unwrap_or(0)
             .saturating_mul(1000);
@@ -164,15 +176,22 @@ pub fn task_facts_view(row: &DashboardTaskRow) -> TaskFactsView {
                 value: p90.value,
                 unit: p90.unit,
             },
-            duration_p90_ms,
-            // The ledger records no loop detection, post-hoc regret or
-            // boundary crossing; they stay unknown (gap).
+            duration_p90_ms: if duration_valid {
+                duration_p90_ms
+            } else {
+                None
+            },
+            // The ledger records no post-hoc regret or boundary crossing (unknown). Loop
+            // detection is passed as `false` (not detected): the gj3 input has no unknown
+            // state for it, so a possible_tool_loop replan never makes a task 'avoidable'.
+            // Mapping loops to the overrun class is the pending founder decision (F1/F3).
             loop_detected: false,
             post_hoc_regret: None,
             unauthorized_boundary_crossing: None,
         });
         ClosedTaskFacts {
             duration_ms,
+            duration_p90_ms: gated_p90_ms,
             outcome,
             facts,
             coverage,
@@ -268,5 +287,45 @@ mod tests {
         assert_eq!(v.settled.value, None);
         assert_eq!(v.settled.basis, SyncBasis::Unknown);
         assert_eq!(v.outcome, OutcomeClass::Unattested);
+    }
+    #[test]
+    fn a_negative_recorded_duration_never_counts_as_on_time() {
+        let usage = serde_json::to_string(&vec![ResourceAmount::Tokens(10)]).unwrap();
+        let mk = |secs: i64| {
+            let mut r = receipt(
+                &usage,
+                Some(USAGE_BASIS_FRESH_DEDUP_V1),
+                Some("claude-code"),
+            );
+            r.actual_duration_secs = secs;
+            let mut row = row(Some(r), Some("completed"));
+            let mut estimate = Estimate::cold_start();
+            estimate.duration_p90_secs = Some(60);
+            row.plan_estimate_json = Some(serde_json::to_string(&estimate).unwrap());
+            task_facts_view(&row).closed.unwrap()
+        };
+        // `on_time` and the P90 the sync record is built from must move together: the sync
+        // path reads `closed.duration_p90_ms`, so a corrupt duration is unknown in both.
+        let ok = mk(30);
+        assert_eq!(
+            ok.facts.on_time,
+            Some(true),
+            "control: a valid in-budget duration is on time"
+        );
+        assert_eq!(ok.duration_p90_ms, Some(60_000));
+        assert_eq!(
+            mk(90).facts.on_time,
+            Some(false),
+            "control: a valid long duration is late"
+        );
+        let bad = mk(-5);
+        assert_eq!(
+            bad.facts.on_time, None,
+            "corrupt duration is unknown, not 0 ms and on time"
+        );
+        assert_eq!(
+            bad.duration_p90_ms, None,
+            "sync must receive no P90 for a corrupt duration"
+        );
     }
 }

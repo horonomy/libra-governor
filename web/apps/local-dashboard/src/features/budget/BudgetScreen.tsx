@@ -127,7 +127,10 @@ export function BudgetScreen(): ReactNode {
       <h1>Budget</h1>
       <ViewGate
         query={query}
-        empty={{ title: "Nothing recorded yet", body: "No budget activity has been recorded in this period." }}
+        empty={{
+          title: "No shared budget to show",
+          body: "Either no shared budget is configured on this machine, or no activity has been recorded in this period.",
+        }}
       >
         {(data) => <BudgetContent data={data} />}
       </ViewGate>
