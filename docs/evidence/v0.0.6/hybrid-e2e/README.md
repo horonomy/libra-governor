@@ -38,7 +38,7 @@ image built from `42eb809`.
 
 ## Result
 - 150 screenshots (console: overview, forecast, exceptions, budget, policies, tasks, task
-  detail for two deployments; the first task detail at all viewports and ten further task details
+  detail for two deployments; the first task detail at all viewports and nine further task details
   (denied, replanned, overrun, known amounts) at 1280x800; local: budget, tasks, metrics, sync, task
   detail), light and dark, 0 console errors or CSP violations, 0 serious or critical Axe violations
   (axe-core 4.14.1, every captured page: the manifest lists the 150 scans).
@@ -98,14 +98,13 @@ records closed 45 and 2 days ago, retention set with `PATCH /v1/tenant/settings`
 `libra-cp expire` (compose `expire`, profile ops). Tenant C (30 days): 3 old records removed, 2
 recent kept. Tenant D (default 395 days) and the seeded tenant: untouched. A floored run
 (`--retention-days-floor 30 --restore-id`) then removed D's 2 old records and kept the recent one;
-`restore ack` succeeded for all 4 tenants. Counts only are printed or recorded.
+`restore ack` succeeded for all 4 tenants. The floored run applies to every tenant in the stack, so it also deleted the 3 older records of the disposable isolation tenant B; "other tenants untouched" is asserted for the first run only, and the floored run's effect on other tenants is disclosed, not asserted. Counts only are printed or recorded.
 
 ## Local dashboard states (SYNTHETIC ledger fixtures, not real-provider evidence)
 `local_dashboard_states` in the manifest and `screenshots/states/`: the real `libra-governor
 dashboard` over ledgers built by the test-only generator (`docs/design/local-dashboard-state-
 fixtures.md`), six sets at 1280x800, 820x1180 and 390x844 (168 screenshots: light and dark at three viewports,
-including the offline set; axe on every page:
-0 serious/critical, 0 console problems):
+including the offline set; the states run reported axe 0 serious/critical and 0 console problems, but the manifest's per-page axe list covers only the 150 console and local pages):
 
 | Set | What it shows |
 |---|---|
