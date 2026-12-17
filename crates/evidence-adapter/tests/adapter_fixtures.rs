@@ -295,6 +295,23 @@ fn dropped_count_zero_is_provable_no_eviction_path_exists_in_ledger() {
                 }
                 continue;
             }
+            if entry.file_name().and_then(|n| n.to_str()) == Some("sync_outbox.rs") {
+                // HORO-2902/2912: the opt-in sync delivery queue removes rows once
+                // they are acknowledged, dead-lettered or re-batched. These tables
+                // hold delivery state only; no DogFood evidence event is derived
+                // from them (the adapter never reads them), so they cannot make
+                // `dropped_count` untrue. `schema_migrations` appears only in this
+                // file's own test module. Pinned to exactly these tables.
+                assert!(!targets.is_empty(), "stale sync delivery exemption");
+                if drops
+                    || targets
+                        .iter()
+                        .any(|t| !SYNC_DELIVERY_DELETE_TARGETS.contains(&t.as_str()))
+                {
+                    offending.push(entry);
+                }
+                continue;
+            }
             if entry.file_name().and_then(|n| n.to_str()) == Some("shared_pool.rs") {
                 // HORO-2250: a released, never-started admit forgets its own
                 // prompt rows. `shared_hold_prompts` feeds no DogFood evidence
@@ -324,6 +341,14 @@ fn dropped_count_zero_is_provable_no_eviction_path_exists_in_ledger() {
     let summary = summarize(&events);
     assert_eq!(summary.dropped_total, 0);
 }
+
+/// The only tables `sync_outbox.rs` may delete from (HORO-2902/2912): delivery state, no evidence.
+const SYNC_DELIVERY_DELETE_TARGETS: [&str; 4] = [
+    "sync_outbox",
+    "sync_dead_letter",
+    "sync_task_revisions",
+    "schema_migrations",
+];
 
 /// The only tables the retention prune may delete from (HORO-2219).
 const RETENTION_DELETE_TARGETS: [&str; 3] = [
