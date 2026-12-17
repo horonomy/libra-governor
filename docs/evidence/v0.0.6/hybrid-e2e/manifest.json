@@ -1,12 +1,12 @@
 {
   "schema": "libra.hybrid-e2e-manifest/1",
-  "generated_at": "2026-12-17T04:09:50Z",
+  "generated_at": "2026-12-17T06:56:00Z",
   "tested": {
-    "libra_governor_sha": "494def08bae91b997bf6ec792d39094a5c5079ed",
+    "libra_governor_sha": "437c1e5ce16360402c6841f821b9031175c4ad4b",
     "libra_governor_binary_sha256": "f0e61efb5a7e5529c7cd29b6649c1dd07ee381534a5a47f374cade876e566b59",
-    "libra_control_plane_image_build_sha": "0b77deb8f4c217514ec5dcb5f12744ce69157c65",
-    "libra_control_plane_base_main_sha": "0b77deb8f4c217514ec5dcb5f12744ce69157c65",
-    "libra_control_plane_harness_head_sha": "182a007c61411f0a84168c3e228a195cd6dc6c33",
+    "libra_control_plane_image_build_sha": "42eb809a67d3c6dbd848b6bd13d1ba3dc3065692",
+    "libra_control_plane_base_main_sha": "42eb809a67d3c6dbd848b6bd13d1ba3dc3065692",
+    "libra_control_plane_harness_head_sha": "117451c72ec179e614a33f16b62d53e0c24723b3",
     "note": "The image was built from the control-plane commit named above; it is the same commit as the base main SHA, so no product source differs. harness_head_sha is the checkout that drove this run (it may be later than the image commit and differ only in test tooling and evidence)."
   },
   "image": {
@@ -20,8 +20,8 @@
   },
   "tls": {
     "mode": "test-only CA, TLS terminator bound to one RFC1918 address (address class recorded, not the address), per-run CA valid 7 days; Chromium trusts the leaf by SPKI pin (--ignore-certificate-errors-spki-list); the Governor trusts the CA via --ca-file; keychain and /etc/hosts untouched",
-    "ca_sha256": "f48be221d75a0ef9feb60b9b41bfba9dab1c1a8b3bb334f050da7fb3a595a767",
-    "leaf_sha256": "4fa4a0986c4a486c64d474ce52a9b7bc3d8ec1117132fb51a59dbc4614bb4e59"
+    "ca_sha256": "77548347fc3322e9923b9171c512f4a69fea4d7ead1cbe160bf2cb60f527926c",
+    "leaf_sha256": "51a084f5db93924b2f85fcb660897f037457c110a7e9681422ef2d33903ee9b9"
   },
   "deployments": {
     "selfhost": {
@@ -30,9 +30,10 @@
         "docker-compose.yml"
       ],
       "real_tenant_non_synthetic": true,
-      "installation_id": "0cbc2f70-80ad-49cc-a0b6-b4c7adeb1d53",
+      "installation_id": "e1ddfc4b-cc69-44ea-bd03-714ca132c9ad",
       "field_set_digest_approved_by_the_test_operator_account": "c2a27d8e3086a006e7f4c91cc61ff13ced20750a0ceeb350e81a024280af314d",
-      "task_records_in_control_plane": 6,
+      "task_records_in_control_plane": 20,
+      "task_records_note": "tasks present when the screenshots were taken; the outage and block-outage steps run afterwards and add more (see live_outage, live_block_outage)",
       "schema_version_emitted": "libra.sync.task-record/0.2"
     },
     "managed": {
@@ -42,13 +43,14 @@
         "docker-compose.managed-equivalent.yml"
       ],
       "real_tenant_non_synthetic": true,
-      "installation_id": "2993d571-ef02-4547-957d-1e9c073dda18",
+      "installation_id": "e7cf1da1-9ca1-4476-b979-7345e9232a85",
       "field_set_digest_approved_by_the_test_operator_account": "c2a27d8e3086a006e7f4c91cc61ff13ced20750a0ceeb350e81a024280af314d",
-      "task_records_in_control_plane": 6,
+      "task_records_in_control_plane": 17,
+      "task_records_note": "tasks present when the screenshots were taken; the outage and block-outage steps run afterwards and add more (see live_outage, live_block_outage)",
       "schema_version_emitted": "libra.sync.task-record/0.2"
     }
   },
-  "workload": "6 synthetic sessions per Governor through the real Claude Code hooks (no provider calls, no spend); settled/estimate amounts are therefore unknown and shown as unknown",
+  "workload": "synthetic sessions per Governor through the real Claude Code hooks and the real sync path (no provider calls, no spend): 6 plain sessions (amounts unknown), then the rich workload (known amounts from synthetic transcripts, policy denials, replans, an overrun, a configured shared budget); see rich_workload",
   "axe": {
     "version": "4.14.1",
     "coverage": "every captured page at every captured viewport, light and dark",
@@ -60,6 +62,15 @@
       "selfhost/policies/1280x800/light",
       "selfhost/tasks/1280x800/light",
       "selfhost/task-detail/1280x800/light",
+      "selfhost/task-detail-r1/1280x800/light",
+      "selfhost/task-detail-r2/1280x800/light",
+      "selfhost/task-detail-r3/1280x800/light",
+      "selfhost/task-detail-r4/1280x800/light",
+      "selfhost/task-detail-r5/1280x800/light",
+      "selfhost/task-detail-r6/1280x800/light",
+      "selfhost/task-detail-r7/1280x800/light",
+      "selfhost/task-detail-r8/1280x800/light",
+      "selfhost/task-detail-r9/1280x800/light",
       "selfhost/overview/820x1180/light",
       "selfhost/forecast/820x1180/light",
       "selfhost/exceptions/820x1180/light",
@@ -81,6 +92,15 @@
       "selfhost/policies/1280x800/dark",
       "selfhost/tasks/1280x800/dark",
       "selfhost/task-detail/1280x800/dark",
+      "selfhost/task-detail-r1/1280x800/dark",
+      "selfhost/task-detail-r2/1280x800/dark",
+      "selfhost/task-detail-r3/1280x800/dark",
+      "selfhost/task-detail-r4/1280x800/dark",
+      "selfhost/task-detail-r5/1280x800/dark",
+      "selfhost/task-detail-r6/1280x800/dark",
+      "selfhost/task-detail-r7/1280x800/dark",
+      "selfhost/task-detail-r8/1280x800/dark",
+      "selfhost/task-detail-r9/1280x800/dark",
       "selfhost/overview/820x1180/dark",
       "selfhost/forecast/820x1180/dark",
       "selfhost/exceptions/820x1180/dark",
@@ -102,6 +122,15 @@
       "managed/policies/1280x800/light",
       "managed/tasks/1280x800/light",
       "managed/task-detail/1280x800/light",
+      "managed/task-detail-r1/1280x800/light",
+      "managed/task-detail-r2/1280x800/light",
+      "managed/task-detail-r3/1280x800/light",
+      "managed/task-detail-r4/1280x800/light",
+      "managed/task-detail-r5/1280x800/light",
+      "managed/task-detail-r6/1280x800/light",
+      "managed/task-detail-r7/1280x800/light",
+      "managed/task-detail-r8/1280x800/light",
+      "managed/task-detail-r9/1280x800/light",
       "managed/overview/820x1180/light",
       "managed/forecast/820x1180/light",
       "managed/exceptions/820x1180/light",
@@ -123,6 +152,15 @@
       "managed/policies/1280x800/dark",
       "managed/tasks/1280x800/dark",
       "managed/task-detail/1280x800/dark",
+      "managed/task-detail-r1/1280x800/dark",
+      "managed/task-detail-r2/1280x800/dark",
+      "managed/task-detail-r3/1280x800/dark",
+      "managed/task-detail-r4/1280x800/dark",
+      "managed/task-detail-r5/1280x800/dark",
+      "managed/task-detail-r6/1280x800/dark",
+      "managed/task-detail-r7/1280x800/dark",
+      "managed/task-detail-r8/1280x800/dark",
+      "managed/task-detail-r9/1280x800/dark",
       "managed/overview/820x1180/dark",
       "managed/forecast/820x1180/dark",
       "managed/exceptions/820x1180/dark",
@@ -176,8 +214,8 @@
       "scheme": "light",
       "view": "overview",
       "file": "selfhost/overview-1280x800.png",
-      "sha256": "56972478303943402621763216b4ab90d2927b883583de4bcb763b925cc0fb93",
-      "bytes": 317156,
+      "sha256": "b18bf378c4d0dcc85b0b6080aacaf3d97e61e91faf2aec62e90eceb810e7d775",
+      "bytes": 344418,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -186,8 +224,8 @@
       "scheme": "light",
       "view": "forecast",
       "file": "selfhost/forecast-1280x800.png",
-      "sha256": "6859fec6f184787c870d222706c95f5590385eac63fe01df65cead2632b54fee",
-      "bytes": 276518,
+      "sha256": "f0e973c1bf1de871dcf7dacc9ad954589f63a2d2fd747b024eea82b5d2a5ec1f",
+      "bytes": 276534,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -196,8 +234,8 @@
       "scheme": "light",
       "view": "exceptions",
       "file": "selfhost/exceptions-1280x800.png",
-      "sha256": "ccdc401c7136b6876944a1bf1ff005747ac71a17235635fe2edf03de30ebcc6c",
-      "bytes": 326847,
+      "sha256": "e460b152ed0e9e7f1802729be2075ebe328975139dc2e43db8f9fef2245f31e0",
+      "bytes": 326565,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -206,8 +244,8 @@
       "scheme": "light",
       "view": "budget",
       "file": "selfhost/budget-1280x800.png",
-      "sha256": "35f7ce578f9da636170fc74cdf0ee7e02ef5e3c126a9d11ce37537a6563b9ce0",
-      "bytes": 117955,
+      "sha256": "e082314eab488ff1b9519d1227043f94393131bace9a33a103d471fcd966c312",
+      "bytes": 198094,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -216,8 +254,8 @@
       "scheme": "light",
       "view": "policies",
       "file": "selfhost/policies-1280x800.png",
-      "sha256": "d4cd7d57ba526b60f863a6c4a46af7626b64efeedeb4c8407feffc6cf18e1729",
-      "bytes": 101446,
+      "sha256": "7dc81d2f430c3e14ff0132cb0199a75d251de63bae60a129d6316ea13b0264ea",
+      "bytes": 101442,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -226,8 +264,8 @@
       "scheme": "light",
       "view": "tasks",
       "file": "selfhost/tasks-1280x800.png",
-      "sha256": "a916d3bebff7c44ab8030d7ebb88d5bd104dfd3bbe291050315ed708b1f05c50",
-      "bytes": 129561,
+      "sha256": "ad7674eb507be6f4ef2dbb34f820a08cfbca880deb9fa9792cdd79b1c61c9a39",
+      "bytes": 347390,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -236,8 +274,98 @@
       "scheme": "light",
       "view": "task-detail",
       "file": "selfhost/task-detail-1280x800.png",
-      "sha256": "b0bce7a0548891bbf99d16bd09872bb1bc896a3a8cc1e56d509a2349753c7b1b",
-      "bytes": 276059,
+      "sha256": "11591b79c65bf2f1789f373446782b476f2e7f5ea47b31d64e7348938852c474",
+      "bytes": 272640,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "1280x800",
+      "scheme": "light",
+      "view": "task-detail-r1",
+      "file": "selfhost/task-detail-r1-1280x800.png",
+      "sha256": "44016a6be07b2afa383ce88c86c9a330340d1742eca5ce24b39ba037e77c6531",
+      "bytes": 279555,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "1280x800",
+      "scheme": "light",
+      "view": "task-detail-r2",
+      "file": "selfhost/task-detail-r2-1280x800.png",
+      "sha256": "ca04d9fb89d26baf91229710ea7995eeb15b1e110d97fa89e7c25db638fc73f2",
+      "bytes": 272591,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "1280x800",
+      "scheme": "light",
+      "view": "task-detail-r3",
+      "file": "selfhost/task-detail-r3-1280x800.png",
+      "sha256": "36a08f3da4d0e3c7d7192bed50c63d16a11f1a54e75132db8cb43571a97334dd",
+      "bytes": 283294,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "1280x800",
+      "scheme": "light",
+      "view": "task-detail-r4",
+      "file": "selfhost/task-detail-r4-1280x800.png",
+      "sha256": "d3b9d520447adb7e82721df10b7ec16621c2f834d455ca385b7805a6509455bc",
+      "bytes": 284765,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "1280x800",
+      "scheme": "light",
+      "view": "task-detail-r5",
+      "file": "selfhost/task-detail-r5-1280x800.png",
+      "sha256": "494b4b48e0a17336b43d9ae5168cf1f9f76eea7acb62ab8a6325db4e2c384628",
+      "bytes": 276738,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "1280x800",
+      "scheme": "light",
+      "view": "task-detail-r6",
+      "file": "selfhost/task-detail-r6-1280x800.png",
+      "sha256": "439b64450cdf75feb9cee814103a78686f90e3e65eb667ae83303c8950da63c9",
+      "bytes": 290458,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "1280x800",
+      "scheme": "light",
+      "view": "task-detail-r7",
+      "file": "selfhost/task-detail-r7-1280x800.png",
+      "sha256": "c00ba8ed94e893073df1daa99f1439ad7c29ad6fbf7ae75812b9e30062f5faa1",
+      "bytes": 290343,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "1280x800",
+      "scheme": "light",
+      "view": "task-detail-r8",
+      "file": "selfhost/task-detail-r8-1280x800.png",
+      "sha256": "fa1790e1c9c8f1a79acb0a41f8b61131476881ece56182872111c5107329f578",
+      "bytes": 276500,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "1280x800",
+      "scheme": "light",
+      "view": "task-detail-r9",
+      "file": "selfhost/task-detail-r9-1280x800.png",
+      "sha256": "dcb5a3a85ee09d1ff1dffc05273bf1cdea0534ce92487ddccf984fdcaeb52ab9",
+      "bytes": 276467,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -246,8 +374,8 @@
       "scheme": "light",
       "view": "overview",
       "file": "selfhost/overview-820x1180.png",
-      "sha256": "d39cf79888f70ad07d0029fc71213195ee581e83ebf60c2bad0dba83b80c84a3",
-      "bytes": 312604,
+      "sha256": "b03b13181d3b148f4a607556eb470198fe1073f3139131fc076ded0f953360d2",
+      "bytes": 337972,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -256,8 +384,8 @@
       "scheme": "light",
       "view": "forecast",
       "file": "selfhost/forecast-820x1180.png",
-      "sha256": "e8571157b58edd78f2c401da695798ab878f9d75041f8defbfd64ba74062961c",
-      "bytes": 277579,
+      "sha256": "6431c32a22343545614b6b40c4e28cc02abd3eeff7e525bf435d3484c81a2f86",
+      "bytes": 277425,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -266,8 +394,8 @@
       "scheme": "light",
       "view": "exceptions",
       "file": "selfhost/exceptions-820x1180.png",
-      "sha256": "ff1d77b0c7fcb8bcf6d4e528c9d817a05856f4b36e82b3c5e0b82938f3f1ad31",
-      "bytes": 332022,
+      "sha256": "7ba74abeb7f213d6d9d58ee81dfa59b282e03e908f3ee93f94d7b3e6efd28965",
+      "bytes": 330685,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -276,8 +404,8 @@
       "scheme": "light",
       "view": "budget",
       "file": "selfhost/budget-820x1180.png",
-      "sha256": "3005ab3912282b3f5be66cc312a782a62372db20633017a1dcd46808bb85eb3e",
-      "bytes": 117829,
+      "sha256": "5b0ef2a9641ec4368b70115e24548f1b0d594448464f3132da3d529badad9846",
+      "bytes": 196529,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -286,8 +414,8 @@
       "scheme": "light",
       "view": "policies",
       "file": "selfhost/policies-820x1180.png",
-      "sha256": "ba525dc2e130709a7ba51ed5ab34ce5b59886a93538d1765ef8457f4ef1cd5b1",
-      "bytes": 103432,
+      "sha256": "09d088eb2d7d5d352bf258be209b0405e6fbb7543b3cc926d12d0e79da953847",
+      "bytes": 103430,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -296,8 +424,8 @@
       "scheme": "light",
       "view": "tasks",
       "file": "selfhost/tasks-820x1180.png",
-      "sha256": "7f7cd794e941c31c9eee0acfc6cd104ed53433be2df8864193889fcd2b9772af",
-      "bytes": 141576,
+      "sha256": "00a0f19691f63fcdab86205aa46fdb6d94105d6f547f18a84f18270943182954",
+      "bytes": 344999,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -306,8 +434,8 @@
       "scheme": "light",
       "view": "task-detail",
       "file": "selfhost/task-detail-820x1180.png",
-      "sha256": "db77e6d0d9a25bb882d763a30c97414c50f7715199b8e3ea2237c6edee221c27",
-      "bytes": 274533,
+      "sha256": "ee9d0de45d997350f9da46005be65cec0b87e122e26a283adab1d4d692b09e23",
+      "bytes": 269310,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -316,8 +444,8 @@
       "scheme": "light",
       "view": "overview",
       "file": "selfhost/overview-390x844.png",
-      "sha256": "703dc9b05b01d6575a8fa5edc04b4c7cb4297af69c60436f0da2e119793f970f",
-      "bytes": 315279,
+      "sha256": "f9e4ff079cb89bc5d9f01215447715fb0effdf6342305e86595aa03983f6bfe3",
+      "bytes": 340123,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -326,8 +454,8 @@
       "scheme": "light",
       "view": "forecast",
       "file": "selfhost/forecast-390x844.png",
-      "sha256": "260658a68bd8ae733dfe9f5deaa3b5ebd2c412a51099bd32ad5f77bab7c64719",
-      "bytes": 276417,
+      "sha256": "2a1afa1027cab1a8a2f8c934903a07f421a88390e4f17c0cb1a078e2dbe3c15f",
+      "bytes": 277091,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -336,8 +464,8 @@
       "scheme": "light",
       "view": "exceptions",
       "file": "selfhost/exceptions-390x844.png",
-      "sha256": "5a0bbd0b52b0bbfdd8b5922feea358fd539fc692d176bac9297fd2c0618239c7",
-      "bytes": 387821,
+      "sha256": "c04a1fe2c5a50e5246ce9ea01bc7e8cbdf38a9705585a20f743a79a3b681410e",
+      "bytes": 387429,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -346,8 +474,8 @@
       "scheme": "light",
       "view": "budget",
       "file": "selfhost/budget-390x844.png",
-      "sha256": "3905cb92fd15b6522d04bbdd8590fcf5ab0ca9867210634d2070df0a3404ed91",
-      "bytes": 122824,
+      "sha256": "c0cda6a8830e000d989158e18dced5be8931bb9abc80b6d484559ca1824d03ad",
+      "bytes": 207633,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -356,8 +484,8 @@
       "scheme": "light",
       "view": "policies",
       "file": "selfhost/policies-390x844.png",
-      "sha256": "095a226dd57414befa41b2486cf24385ee9c6a4b248a32b8b85b72e2ff140754",
-      "bytes": 96920,
+      "sha256": "de63bd8903b8c560c1ec1c8da163bce3805a4c921c8d5a42c417a9299e0fa64b",
+      "bytes": 96921,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -366,8 +494,8 @@
       "scheme": "light",
       "view": "tasks",
       "file": "selfhost/tasks-390x844.png",
-      "sha256": "1ebf2a0b274f745c2ec4aeecedb30244abb80e95bf66158235ad144f72954478",
-      "bytes": 177761,
+      "sha256": "e695d79a588bbd100878bdb0e6410a3daacbde63385bc06fcb2e0f33c936973c",
+      "bytes": 482605,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -376,8 +504,8 @@
       "scheme": "light",
       "view": "task-detail",
       "file": "selfhost/task-detail-390x844.png",
-      "sha256": "e6de00a53bc4a4f5b60ae7ec98e9c684b5ffbe10f91fefaf98403fb35d673abf",
-      "bytes": 268094,
+      "sha256": "ce793dd45aba534d4c7d5838fd196f9a948e31eb21cd16c79003eaee1260a20d",
+      "bytes": 271508,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -386,8 +514,8 @@
       "scheme": "dark",
       "view": "overview",
       "file": "selfhost/overview-1280x800-dark.png",
-      "sha256": "10bfc0763bdf546b7b0ffe2efb3c945e573805fc54d750170ce2e7d35b8ccc24",
-      "bytes": 324248,
+      "sha256": "62aabb017f2a606b24e412b29fd135950e4ddfc286f40aa1f60a0df1e0381ee9",
+      "bytes": 352157,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -396,8 +524,8 @@
       "scheme": "dark",
       "view": "forecast",
       "file": "selfhost/forecast-1280x800-dark.png",
-      "sha256": "844228577c3ab307b267f6725eaf31973eb39b1da460aaef3cbb98ca5da6882c",
-      "bytes": 280427,
+      "sha256": "a591fc15e91665fb803e71fe2293240e0b315da8a33227588d5a66f2f40a091b",
+      "bytes": 280446,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -406,8 +534,8 @@
       "scheme": "dark",
       "view": "exceptions",
       "file": "selfhost/exceptions-1280x800-dark.png",
-      "sha256": "6aa5ed6746e936c86745e38381a87f479df32885e4f58e4a9e40ee21fb7e2f5a",
-      "bytes": 334781,
+      "sha256": "21b1843f0069d5678f81881ccf9aea079fab212448ce051ae384d299fcc55c17",
+      "bytes": 334376,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -416,8 +544,8 @@
       "scheme": "dark",
       "view": "budget",
       "file": "selfhost/budget-1280x800-dark.png",
-      "sha256": "deec121a4ef39368ccc1e49e80284f09d7f80bbc28109a30634c400e9f209cd8",
-      "bytes": 119978,
+      "sha256": "81888ae29513dcd078ceeea4c908b5cc5a4315aa6912ae57a9f9dbfd554ae6c1",
+      "bytes": 201432,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -426,8 +554,8 @@
       "scheme": "dark",
       "view": "policies",
       "file": "selfhost/policies-1280x800-dark.png",
-      "sha256": "8fb01131279f404a62956432109ad5a74ab2fd2a3dfe73ced02f62af74ff4359",
-      "bytes": 102977,
+      "sha256": "6389c2df780fdc0a776a60ad58fcfadb2bca25e1db926a3d1d8299dd386b7eef",
+      "bytes": 102972,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -436,8 +564,8 @@
       "scheme": "dark",
       "view": "tasks",
       "file": "selfhost/tasks-1280x800-dark.png",
-      "sha256": "9967eaa4fe55900fe16126294c638f9613e75d7ebfd3f7740c6688e5277fadeb",
-      "bytes": 131437,
+      "sha256": "081aef58b1193b8a29ccc69e248c79b9e6d976376d44e9d2746d78031954cb26",
+      "bytes": 353980,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -446,8 +574,98 @@
       "scheme": "dark",
       "view": "task-detail",
       "file": "selfhost/task-detail-1280x800-dark.png",
-      "sha256": "ded65f6d3f2a3ee73a6054d7eb53205b3c94cd797a6a276a8317c343e178cc96",
-      "bytes": 280243,
+      "sha256": "d29763dee7f41d6c5eedaf85629e8f1dc2a5298096831eb2c4347e34c5ad3de9",
+      "bytes": 276988,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "task-detail-r1",
+      "file": "selfhost/task-detail-r1-1280x800-dark.png",
+      "sha256": "1a41b2578fcb6633603c51fd0771a83b6d457905de5f09456aa22b7c3b9a5dd1",
+      "bytes": 283985,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "task-detail-r2",
+      "file": "selfhost/task-detail-r2-1280x800-dark.png",
+      "sha256": "d36aa4a1c228daaa11b106c57e3fb6c15b629bd2476c939afacd885f355b95bc",
+      "bytes": 276960,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "task-detail-r3",
+      "file": "selfhost/task-detail-r3-1280x800-dark.png",
+      "sha256": "1b2ec91941121cb896d1e9ebb148eb3e571b337ce6c93b6bb33ddf44a4cfd5fd",
+      "bytes": 287768,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "task-detail-r4",
+      "file": "selfhost/task-detail-r4-1280x800-dark.png",
+      "sha256": "84b1d271ce60179a03b0260406147710da5b977488e00fa479f9ce141555299d",
+      "bytes": 289250,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "task-detail-r5",
+      "file": "selfhost/task-detail-r5-1280x800-dark.png",
+      "sha256": "14eb8e004a362a28b79edd7a2e65931fcfcc986d26e1cd50b412c402b0281911",
+      "bytes": 281004,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "task-detail-r6",
+      "file": "selfhost/task-detail-r6-1280x800-dark.png",
+      "sha256": "9a6bad99db645afd42d0dde4da191580f033b219c5f67a346761ad9480caa360",
+      "bytes": 294818,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "task-detail-r7",
+      "file": "selfhost/task-detail-r7-1280x800-dark.png",
+      "sha256": "b252b05d35127176f8fa78eb3b119d8f6aa4c83081048bdcb914d70cf5621f07",
+      "bytes": 294727,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "task-detail-r8",
+      "file": "selfhost/task-detail-r8-1280x800-dark.png",
+      "sha256": "51da2fa1b70995b79f90a1b6c388ad18a7cb6b28054ae771324cc74f31b4a73c",
+      "bytes": 280868,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "task-detail-r9",
+      "file": "selfhost/task-detail-r9-1280x800-dark.png",
+      "sha256": "142cad36e89ecd6b68ccbd30242615ff7170a2619020ad4e6d22f66beeebc5d2",
+      "bytes": 281567,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -456,8 +674,8 @@
       "scheme": "dark",
       "view": "overview",
       "file": "selfhost/overview-820x1180-dark.png",
-      "sha256": "dc98a235bf427582a2b50fb825d15bcda601968a2574beeefe0ee26445b7be94",
-      "bytes": 320281,
+      "sha256": "5cbf5d7f433af5aa4869e3c12e4d82befb1345d5abfad29c4581f4bca67268ac",
+      "bytes": 346289,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -466,8 +684,8 @@
       "scheme": "dark",
       "view": "forecast",
       "file": "selfhost/forecast-820x1180-dark.png",
-      "sha256": "28e434e10e6f50d72de7257cd36ea124a0d2eaa89f4834e60a41d5a703a3fc23",
-      "bytes": 282052,
+      "sha256": "c2e929903e4ea24d17b5ffcea679c3d1f30522d0e59064f34bdb5d08d831c141",
+      "bytes": 281839,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -476,8 +694,8 @@
       "scheme": "dark",
       "view": "exceptions",
       "file": "selfhost/exceptions-820x1180-dark.png",
-      "sha256": "dca16787e2288d34cb61d90872e850809de77c51651954a405ed5aac1b307361",
-      "bytes": 339820,
+      "sha256": "9f45045df1a3e98590588496bf07977d09497400095a0627d80aa44ec6867738",
+      "bytes": 338556,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -486,8 +704,8 @@
       "scheme": "dark",
       "view": "budget",
       "file": "selfhost/budget-820x1180-dark.png",
-      "sha256": "26c87b54b12738aa7b1ca2eb8b9df70e496187a416f8e7eb4c8ecd8f192699c2",
-      "bytes": 119839,
+      "sha256": "b7c73f3e72758c68373d39740e2dfc50e0046c6811209522467831e9ca519656",
+      "bytes": 199969,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -496,8 +714,8 @@
       "scheme": "dark",
       "view": "policies",
       "file": "selfhost/policies-820x1180-dark.png",
-      "sha256": "5ff57dcd04eef07f17b14398fffc6a9b5b19e4dfd9ed0bbec9edc5abd17544dd",
-      "bytes": 105393,
+      "sha256": "dc6447a885b373f85c77d8c7ab33bddd2cfe781b9cd9ac97ce69bb16762f44ea",
+      "bytes": 105394,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -506,8 +724,8 @@
       "scheme": "dark",
       "view": "tasks",
       "file": "selfhost/tasks-820x1180-dark.png",
-      "sha256": "261e72d463db0d3e4b72e3bcb8d770f6cb1022714c8d28a51c7ad23317e96d64",
-      "bytes": 144234,
+      "sha256": "8c5603795f3a771f66890634f6d66749942762540d9f8d77e76ca87dcee49556",
+      "bytes": 351690,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -516,8 +734,8 @@
       "scheme": "dark",
       "view": "task-detail",
       "file": "selfhost/task-detail-820x1180-dark.png",
-      "sha256": "c77ea9e01ae9ccb2102b220058c7a237afd5c60f6faa0a8dee09cb72e68a71e3",
-      "bytes": 279521,
+      "sha256": "cf87b959d458b5edf93a5c8e0b2872d71a24c6b820c2db3906f2713c683b3086",
+      "bytes": 274781,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -526,8 +744,8 @@
       "scheme": "dark",
       "view": "overview",
       "file": "selfhost/overview-390x844-dark.png",
-      "sha256": "e500e7c5ee6024d90a77784c63f0769fda3950989dd2a0686db548a48681931c",
-      "bytes": 323716,
+      "sha256": "9934863ff2a8761a75577188bb0dcdc5a88afb0cb2ea6ca8a4772f83d8fe218b",
+      "bytes": 349340,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -536,8 +754,8 @@
       "scheme": "dark",
       "view": "forecast",
       "file": "selfhost/forecast-390x844-dark.png",
-      "sha256": "64d70889afea0bbc90c27017ef142f1277190936a40327e966015abba3d30e9d",
-      "bytes": 280504,
+      "sha256": "89a7c87ff0ae21a8abfbc2b7be24ea93dde3344b91da0688c1784ac623c01dcc",
+      "bytes": 280979,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -546,8 +764,8 @@
       "scheme": "dark",
       "view": "exceptions",
       "file": "selfhost/exceptions-390x844-dark.png",
-      "sha256": "415a004ec6a537deac1379b52ae8fb4181ae59e03358b6da90d3caf3817950b1",
-      "bytes": 396097,
+      "sha256": "a1b2701db5bfa6998b09ef63bf03c7a174205c7b3b5fee1239dec3e30af433ba",
+      "bytes": 395572,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -556,8 +774,8 @@
       "scheme": "dark",
       "view": "budget",
       "file": "selfhost/budget-390x844-dark.png",
-      "sha256": "f0ed21dbea73c9e5057014e1c652c22bada8305e2ddfffa53433d5a47bd78913",
-      "bytes": 125134,
+      "sha256": "d93e24891a5ffc73480ada4bd75b8e06501ba8e266fe9872370a8372a634c853",
+      "bytes": 212235,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -566,8 +784,8 @@
       "scheme": "dark",
       "view": "policies",
       "file": "selfhost/policies-390x844-dark.png",
-      "sha256": "be5a3ef9c291718146f12b793e48254f9e525db12b2d842a5cfca98d1e3aa359",
-      "bytes": 98905,
+      "sha256": "b3a0395b1df4f88f093a8de64002e520b3af97a65ed2488d6bbf8db26cae2b6f",
+      "bytes": 98906,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -576,8 +794,8 @@
       "scheme": "dark",
       "view": "tasks",
       "file": "selfhost/tasks-390x844-dark.png",
-      "sha256": "4fda8a47e87f11db85c8d56040de07ffd8e8e591fade4f1e7c7e998211ae9dba",
-      "bytes": 179649,
+      "sha256": "e43328eb8e02aff30136070437cd0200a1edc27a17e177fbee30047bd8506a5f",
+      "bytes": 487542,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -586,8 +804,8 @@
       "scheme": "dark",
       "view": "task-detail",
       "file": "selfhost/task-detail-390x844-dark.png",
-      "sha256": "2c73e0a1aea0e55d04c29f91deb57ce33042f312f9dce484e18caa25809336d7",
-      "bytes": 273787,
+      "sha256": "8a5efd1ea79ecae168501d52fd52f69147cfde3bebafdb357407977dab932a14",
+      "bytes": 277322,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -596,8 +814,8 @@
       "scheme": "light",
       "view": "overview",
       "file": "managed/overview-1280x800.png",
-      "sha256": "b0db3817bb55d4b2c5304743061f9d563e66eabdf39fac2ee189c4ce41509d74",
-      "bytes": 317104,
+      "sha256": "020284a5bec9e0bc10de173fe625f9ab174f747b2e2d97eeca3e62342f68e1a5",
+      "bytes": 342258,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -606,8 +824,8 @@
       "scheme": "light",
       "view": "forecast",
       "file": "managed/forecast-1280x800.png",
-      "sha256": "190b94454818017d6a2f3c99cdcc308f9e0cf854a9119c714119931250ce6a3a",
-      "bytes": 276865,
+      "sha256": "bfcddcacec3c767e770c62f3a17027bd7b293fc3e4f77d674f5f554f1e386d96",
+      "bytes": 274977,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -616,8 +834,8 @@
       "scheme": "light",
       "view": "exceptions",
       "file": "managed/exceptions-1280x800.png",
-      "sha256": "bce1f3f5a5e4c099c798ff30e3c1884cf45d6a11b17d1fe603276c617da04d34",
-      "bytes": 326822,
+      "sha256": "89e51201fe2fb6e96467573b5ccb7c7fa23eae0963bfedf44801431afa9198bd",
+      "bytes": 326522,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -626,8 +844,8 @@
       "scheme": "light",
       "view": "budget",
       "file": "managed/budget-1280x800.png",
-      "sha256": "f9ed892ea92362fbee2133e5dc9e8895bad2746b438b877a0e308d6eeaa5cbbb",
-      "bytes": 118596,
+      "sha256": "1f9a3ed6a96c974e0e83a230e3f09faaa06630fa1098a3a7b3ce51a9ab77dfc5",
+      "bytes": 198146,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -636,7 +854,7 @@
       "scheme": "light",
       "view": "policies",
       "file": "managed/policies-1280x800.png",
-      "sha256": "368206f2f5b17f74c5c93f8fbd2dbf31b340003482a8035520ab79323e138510",
+      "sha256": "963b9ad238534c3a1b931ff27aacf911bbbf08cd2ec077c30abfd3030587e2eb",
       "bytes": 101431,
       "stored_in": "libra-control-plane (private)"
     },
@@ -646,8 +864,8 @@
       "scheme": "light",
       "view": "tasks",
       "file": "managed/tasks-1280x800.png",
-      "sha256": "82f735a6934cdb8609d568393a73ea2785103b4fee534b4dc5cf7a13c548bfec",
-      "bytes": 129374,
+      "sha256": "c27789bb31d0905b88dec9378b0480e72c622395d31ad7b5e90a2ec33cf4341c",
+      "bytes": 303070,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -656,8 +874,98 @@
       "scheme": "light",
       "view": "task-detail",
       "file": "managed/task-detail-1280x800.png",
-      "sha256": "5fdd43f6ec7ecc4599a4655db3c2149cfdc4e4637e926e1b145789a8b01a5cdb",
-      "bytes": 276377,
+      "sha256": "78554f8f26b3b887fdf5193148e13411127ef1d0b611e03e61c829d2aad73974",
+      "bytes": 272724,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "1280x800",
+      "scheme": "light",
+      "view": "task-detail-r1",
+      "file": "managed/task-detail-r1-1280x800.png",
+      "sha256": "44c73971ac9329f9f63567f1a3f7b8f8bd4f2c1d730261b00f27573a7a705b6c",
+      "bytes": 284906,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "1280x800",
+      "scheme": "light",
+      "view": "task-detail-r2",
+      "file": "managed/task-detail-r2-1280x800.png",
+      "sha256": "90728fdf29e55fecacf9dc5d8149f9ae9ca84ed1ea7e3ffe5ccbe9406c0d53ab",
+      "bytes": 276970,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "1280x800",
+      "scheme": "light",
+      "view": "task-detail-r3",
+      "file": "managed/task-detail-r3-1280x800.png",
+      "sha256": "f640bdb0e46dce559934271943d2922b3757176874f91f6b25a2e2dccf5cb8da",
+      "bytes": 290792,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "1280x800",
+      "scheme": "light",
+      "view": "task-detail-r4",
+      "file": "managed/task-detail-r4-1280x800.png",
+      "sha256": "b90765c8743a45ace064bf7bf9659e24c27767857f4c805dffd93e97d50c97c0",
+      "bytes": 290810,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "1280x800",
+      "scheme": "light",
+      "view": "task-detail-r5",
+      "file": "managed/task-detail-r5-1280x800.png",
+      "sha256": "232122d9f9d7c7cb635ab91b33999be224c31a283b5e1c6908a4b80e4f04511b",
+      "bytes": 276734,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "1280x800",
+      "scheme": "light",
+      "view": "task-detail-r6",
+      "file": "managed/task-detail-r6-1280x800.png",
+      "sha256": "e8142a067d9ec2d8b4ee3f7ed05cb859b0eb359178e17491156a46da874e505f",
+      "bytes": 276485,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "1280x800",
+      "scheme": "light",
+      "view": "task-detail-r7",
+      "file": "managed/task-detail-r7-1280x800.png",
+      "sha256": "56645649c34373ea5a961403367b3fcbc9d9f962e386638c0b29079d8c3c42e3",
+      "bytes": 269926,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "1280x800",
+      "scheme": "light",
+      "view": "task-detail-r8",
+      "file": "managed/task-detail-r8-1280x800.png",
+      "sha256": "ff0d5b2c9b4101d81feb325feaf39cee4b62e71b74fef2ceecd84a909e5f1bc1",
+      "bytes": 275021,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "1280x800",
+      "scheme": "light",
+      "view": "task-detail-r9",
+      "file": "managed/task-detail-r9-1280x800.png",
+      "sha256": "f7fbbc8ec8adbe4ce22c2d64eed8f15b9947c8518357c547b3c4260ae4ef037b",
+      "bytes": 275566,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -666,8 +974,8 @@
       "scheme": "light",
       "view": "overview",
       "file": "managed/overview-820x1180.png",
-      "sha256": "969d3ed056c50732a29933338ac705c374d4667a30de90371d0e99573cdfd5e8",
-      "bytes": 312498,
+      "sha256": "fd72f5a61a679e70e1cda89dd242894b5435b1faa61424d57c29c34dbd636cef",
+      "bytes": 335790,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -676,8 +984,8 @@
       "scheme": "light",
       "view": "forecast",
       "file": "managed/forecast-820x1180.png",
-      "sha256": "801beaacd5d8df57eeeddfc14791bce803b5e5cbe32e79fce7b5fb854ec1c053",
-      "bytes": 277568,
+      "sha256": "7df3b3304df7f111d6275c3f0611425dc0834ee07b641a9fabf789c831d349f4",
+      "bytes": 274992,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -686,8 +994,8 @@
       "scheme": "light",
       "view": "exceptions",
       "file": "managed/exceptions-820x1180.png",
-      "sha256": "733a329486115edba5fff91e1aebe3401687742cdb89bc48fce02b9467027748",
-      "bytes": 332015,
+      "sha256": "15ee9a75e8be1d568ae5e1c47fd1b54c46ec607bacc526e6b25ba423f01c2f2a",
+      "bytes": 331166,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -696,8 +1004,8 @@
       "scheme": "light",
       "view": "budget",
       "file": "managed/budget-820x1180.png",
-      "sha256": "c7dd7f970672dcb7822aff3c0a0d50d4a80a68a254ddd52e70a0e695c425c89f",
-      "bytes": 118084,
+      "sha256": "aa46979eb9aca04d78616bcdbe4983bd88619986960a9dac81e7b96bd2003970",
+      "bytes": 196046,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -706,8 +1014,8 @@
       "scheme": "light",
       "view": "policies",
       "file": "managed/policies-820x1180.png",
-      "sha256": "6338f9dcfab9124185b4cb577793333ff87bc15a0e5f1e3c78c7e23ca0c98ec6",
-      "bytes": 103421,
+      "sha256": "21befee08716d2cb5c00c25d26f6c0bb17a58f33db1d9766263dea258343ad1a",
+      "bytes": 103425,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -716,8 +1024,8 @@
       "scheme": "light",
       "view": "tasks",
       "file": "managed/tasks-820x1180.png",
-      "sha256": "8fbc4fe742e2231e6cac6d07cd3ecd59dee55e1289e29645c0e2c285d2d7bb88",
-      "bytes": 141090,
+      "sha256": "e3218099ec3b81659f79023c9b50c1c48897c0a50bf73afb7e3da660dbb207db",
+      "bytes": 300967,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -726,8 +1034,8 @@
       "scheme": "light",
       "view": "task-detail",
       "file": "managed/task-detail-820x1180.png",
-      "sha256": "37f96231f21c47dc2685dc8d57af853d4887850cd4ef7413a8665e04aeb9e74c",
-      "bytes": 274455,
+      "sha256": "5da32187650dcda7ac42c4405a74254d1dd4473aef03446d58c3f6d15b8180b6",
+      "bytes": 269202,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -736,8 +1044,8 @@
       "scheme": "light",
       "view": "overview",
       "file": "managed/overview-390x844.png",
-      "sha256": "b8e4dfa14ed923f5c6ccf99144249c52ee5d41732036b35a3d9d705c76a74fce",
-      "bytes": 315392,
+      "sha256": "a878b1b0a6bb3d66112272830b2ba6bee2f2b7905ae5ce995ba9d6f0b21bb24c",
+      "bytes": 338699,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -746,8 +1054,8 @@
       "scheme": "light",
       "view": "forecast",
       "file": "managed/forecast-390x844.png",
-      "sha256": "0ec98852a8d3872d913973d09eced2cbe7e1fcacf9b7e5e15bc85e10ba9d0045",
-      "bytes": 276618,
+      "sha256": "89440aef115c74a84fd91c9ceefa19910a5b957f05db68dfd6b2bc6eaac5b2a4",
+      "bytes": 275197,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -756,8 +1064,8 @@
       "scheme": "light",
       "view": "exceptions",
       "file": "managed/exceptions-390x844.png",
-      "sha256": "a8eb063ef64a4b45fee45955c6e4667b376269e884d27e48e32c335c94f18a9b",
-      "bytes": 388011,
+      "sha256": "f84ef0ba561aae42e48a9e3e8e4642fea0cd39a50f43cd88e42fb1684164aab6",
+      "bytes": 387577,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -766,8 +1074,8 @@
       "scheme": "light",
       "view": "budget",
       "file": "managed/budget-390x844.png",
-      "sha256": "873783cd3d829f3946c913dd3fcf4502af62488a14a85ea2cce118ed4495b3ab",
-      "bytes": 123284,
+      "sha256": "7d74ba226e96ee1effbd35a3ec4bcbcb39966e968d1b5a50b6cf61af6ff92a90",
+      "bytes": 207269,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -776,8 +1084,8 @@
       "scheme": "light",
       "view": "policies",
       "file": "managed/policies-390x844.png",
-      "sha256": "46717a34845bd1f9bad3cc31c9a698c44345310b4f26cc80e28f00d23ea124ca",
-      "bytes": 97127,
+      "sha256": "3c92482020162a31b967d24d482c63221e7d12b8174daff7244d749669043a78",
+      "bytes": 97128,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -786,8 +1094,8 @@
       "scheme": "light",
       "view": "tasks",
       "file": "managed/tasks-390x844.png",
-      "sha256": "539ceadcca4b20d614ebb28ad05b5d1a2c413d020c03afff39bae1befe8be369",
-      "bytes": 177760,
+      "sha256": "5db59a4cbf69ed98c3d448b451e061637de1b96691ab7e8b6d7b92cc06cee89b",
+      "bytes": 418841,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -796,8 +1104,8 @@
       "scheme": "light",
       "view": "task-detail",
       "file": "managed/task-detail-390x844.png",
-      "sha256": "b606356dbb2379a9dfa58d2180475ec9d6e74c8df2273da93b320149f43c37de",
-      "bytes": 268131,
+      "sha256": "1bb31f64f73a578ec6b61c89c8545614be76ea0f52d43864d62f9e2e4d8a4763",
+      "bytes": 271171,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -806,8 +1114,8 @@
       "scheme": "dark",
       "view": "overview",
       "file": "managed/overview-1280x800-dark.png",
-      "sha256": "2dc881bbc97cf2f0b215bdebcda47ade2f9a170e27ca1c46bafea383c5df8dcf",
-      "bytes": 324193,
+      "sha256": "f3b29dcaee0f4cefc4c589e44b818f067dba56868480953b8f1184e2efe59aae",
+      "bytes": 350192,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -816,8 +1124,8 @@
       "scheme": "dark",
       "view": "forecast",
       "file": "managed/forecast-1280x800-dark.png",
-      "sha256": "cea95fb72b2be07e2f984879c31c61b3ad7733b6918ebcc80e5e62ecb0bc2267",
-      "bytes": 280421,
+      "sha256": "ec57aef15033f1abd9fadf1530206d84b2ff1b4eefd220c19c5f6d9ae0e55b68",
+      "bytes": 278613,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -826,8 +1134,8 @@
       "scheme": "dark",
       "view": "exceptions",
       "file": "managed/exceptions-1280x800-dark.png",
-      "sha256": "770925fcddf5fcc1ef6cb1c188c1163819be9e304e7cf8bb01cf02c0e1645e1e",
-      "bytes": 334769,
+      "sha256": "05968d86e651bb8b08f18d8c6b99fa2b172c28346dc6b14d3c3b68ad4f96714c",
+      "bytes": 334229,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -836,8 +1144,8 @@
       "scheme": "dark",
       "view": "budget",
       "file": "managed/budget-1280x800-dark.png",
-      "sha256": "d43cb35b45bc9878250f8b3ea834e0a455ec5d626d5ab0f2aceca301d7b4aa6b",
-      "bytes": 120140,
+      "sha256": "e1b2df9f344001a6a749c6141e39be85851c01dd7654e777be8dce547e7bce49",
+      "bytes": 201027,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -846,8 +1154,8 @@
       "scheme": "dark",
       "view": "policies",
       "file": "managed/policies-1280x800-dark.png",
-      "sha256": "b9fc30135db76a0505662d561974c04f23d972ee602b02d1dbac489fc9b8b9a2",
-      "bytes": 102973,
+      "sha256": "977f24a8015458b216cd8a3d05f0d8f185224948031f2aedec85d4bd96198dbc",
+      "bytes": 102976,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -856,8 +1164,8 @@
       "scheme": "dark",
       "view": "tasks",
       "file": "managed/tasks-1280x800-dark.png",
-      "sha256": "81cb31e28fa5668bfb6871e9aab487e47dbc339b02eebed335bd26da4782373a",
-      "bytes": 130927,
+      "sha256": "553f706b9996cdead5de58e4b65167c9b20d575041515f6bdbf873df339ae611",
+      "bytes": 308422,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -866,8 +1174,98 @@
       "scheme": "dark",
       "view": "task-detail",
       "file": "managed/task-detail-1280x800-dark.png",
-      "sha256": "ba5f7aea86a5569312ae116ece371e9af2a3fcc37bd4ead819bcaf49c8b23d9b",
-      "bytes": 280263,
+      "sha256": "11ef1693e879284a112751248672a62bc2a79b615fb2f4d162f4b8054b155558",
+      "bytes": 276582,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "task-detail-r1",
+      "file": "managed/task-detail-r1-1280x800-dark.png",
+      "sha256": "eb2003009d9bc3ec3f18bd2490029c9358fac92f0df15bdb4d839691c90ef1c0",
+      "bytes": 288981,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "task-detail-r2",
+      "file": "managed/task-detail-r2-1280x800-dark.png",
+      "sha256": "d5df776eec737d9ab865b903e921d6b495a0fa49132f24aa5a90f4ebfd278936",
+      "bytes": 280783,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "task-detail-r3",
+      "file": "managed/task-detail-r3-1280x800-dark.png",
+      "sha256": "45a43d9129a667646e548a37291faf1a752a88136d47a83cad79a582fc220d93",
+      "bytes": 294704,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "task-detail-r4",
+      "file": "managed/task-detail-r4-1280x800-dark.png",
+      "sha256": "d00c2d514eca69bb746e346c9937845c118343a6f068974c2f36018b3c50720a",
+      "bytes": 294699,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "task-detail-r5",
+      "file": "managed/task-detail-r5-1280x800-dark.png",
+      "sha256": "faa32bfd7523ed83dcf00f1b74109b1609a1e174ac05d00a0f7a18cfa8c2aae1",
+      "bytes": 280681,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "task-detail-r6",
+      "file": "managed/task-detail-r6-1280x800-dark.png",
+      "sha256": "d2a6baae8791579c191bc2383dfbd32cab3f86b8d382f55e5520121fcf2b0465",
+      "bytes": 281153,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "task-detail-r7",
+      "file": "managed/task-detail-r7-1280x800-dark.png",
+      "sha256": "625d84d1b611ca59459f2bab49f9fd97166a7bd2375977f3bbca2c11f589c492",
+      "bytes": 274095,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "task-detail-r8",
+      "file": "managed/task-detail-r8-1280x800-dark.png",
+      "sha256": "43e317fcc1e79ccdec528b19f0c4e15751ca1bccff1e4c11b036555aed7267a1",
+      "bytes": 279377,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "task-detail-r9",
+      "file": "managed/task-detail-r9-1280x800-dark.png",
+      "sha256": "76e3d899608395102c12ee1f6aa97415886d05f93715c781e3e2379f822646a0",
+      "bytes": 280023,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -876,8 +1274,8 @@
       "scheme": "dark",
       "view": "overview",
       "file": "managed/overview-820x1180-dark.png",
-      "sha256": "83e52a5f56542bde2dd3ed5fb3a7cd3343834cb143bbd160fbb2ae7c072a2e82",
-      "bytes": 320294,
+      "sha256": "29140a5250cc29c65f35c439b200f7e21b95e43b2f7fda78b44369cfd8b432b8",
+      "bytes": 344350,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -886,8 +1284,8 @@
       "scheme": "dark",
       "view": "forecast",
       "file": "managed/forecast-820x1180-dark.png",
-      "sha256": "3c773f28c0859e32c1d3e4d881023029ea66bf4cc5f218ddbeebd44b63ed7fef",
-      "bytes": 282111,
+      "sha256": "8c5ad9c9907c52446858e97229180219fe16c97b8b7842fa40ef5bb4ec9a6c58",
+      "bytes": 279349,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -896,8 +1294,8 @@
       "scheme": "dark",
       "view": "exceptions",
       "file": "managed/exceptions-820x1180-dark.png",
-      "sha256": "5c342b993a9f9585d8ead00ba00f4ae0139ad1a3237f9e2b13ccb53b48c5b2f2",
-      "bytes": 339885,
+      "sha256": "616fad338491b305bcd9ad21816ca494718a7064f278892eab97049ce263efaa",
+      "bytes": 339002,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -906,8 +1304,8 @@
       "scheme": "dark",
       "view": "budget",
       "file": "managed/budget-820x1180-dark.png",
-      "sha256": "1abc78cad3cd2df7581d9da6e826ed761c285f06b8447e65333ee66301884114",
-      "bytes": 120073,
+      "sha256": "5338a49aff6eb21dc1621b20f35a1d8f3b277ef8f4425b6464ef11ee48a7ce73",
+      "bytes": 199457,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -916,8 +1314,8 @@
       "scheme": "dark",
       "view": "policies",
       "file": "managed/policies-820x1180-dark.png",
-      "sha256": "2fb1501dda16acb36be5064456c3e1c113d4aefb847399961fc77480c7b0d756",
-      "bytes": 105454,
+      "sha256": "146403a91fe9587e86f5eb6ecb6228b72f076dc48e8413517d40b61f59ed375c",
+      "bytes": 105459,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -926,8 +1324,8 @@
       "scheme": "dark",
       "view": "tasks",
       "file": "managed/tasks-820x1180-dark.png",
-      "sha256": "a46e89a74acee97e4476214b1f20a6dd29bca332904c0dd2a04aa85a52bce7a4",
-      "bytes": 143779,
+      "sha256": "884926e9d69592a947e82c228f99474ef4ea7735b3e50cea66045e701c2efbb0",
+      "bytes": 307333,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -936,8 +1334,8 @@
       "scheme": "dark",
       "view": "task-detail",
       "file": "managed/task-detail-820x1180-dark.png",
-      "sha256": "ef09cb774db89015c3c70817083def286f3fb0fe59577cb7cd1ee7f85f4735a6",
-      "bytes": 279506,
+      "sha256": "8ecb6c2d7440b8683cd1ed058fe838fc05851561772913b28cd21d6395a5a388",
+      "bytes": 274629,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -946,8 +1344,8 @@
       "scheme": "dark",
       "view": "overview",
       "file": "managed/overview-390x844-dark.png",
-      "sha256": "bfda04189bb0da738e06b8de889af855b160dceb580c75bf50245334aa4289cd",
-      "bytes": 323963,
+      "sha256": "9a0adc7bb5e11da64bddb315fbdbd882699cb7ab967eaef9aff33223857d9255",
+      "bytes": 347905,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -956,8 +1354,8 @@
       "scheme": "dark",
       "view": "forecast",
       "file": "managed/forecast-390x844-dark.png",
-      "sha256": "8e5e62689b96e73b40a8c77f31154287b7672044b5751184d8424a0119d4b69a",
-      "bytes": 280805,
+      "sha256": "4cce2290e4becf1fa2e23b201a35f2c1e4c91b87d6fe80c540abaff48cfc9f6d",
+      "bytes": 279179,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -966,8 +1364,8 @@
       "scheme": "dark",
       "view": "exceptions",
       "file": "managed/exceptions-390x844-dark.png",
-      "sha256": "a02dae56827ca24bcc85f325d2269214e493beb8d2cdc5e3f41f980498883133",
-      "bytes": 396365,
+      "sha256": "7961b2f783624b0c8b9f6acd8e6794d4c5332d57160f5f334b8bf3f6e284d579",
+      "bytes": 395777,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -976,8 +1374,8 @@
       "scheme": "dark",
       "view": "budget",
       "file": "managed/budget-390x844-dark.png",
-      "sha256": "8f34c49c2c3325ff1cea25257aaff30f35afde4c107013db65337667aa34b7f9",
-      "bytes": 125576,
+      "sha256": "2d90b7699cb4721cc4c3c8941b2782788403fc85d7b403249a6d3cabfe4a9aa4",
+      "bytes": 211816,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -986,8 +1384,8 @@
       "scheme": "dark",
       "view": "policies",
       "file": "managed/policies-390x844-dark.png",
-      "sha256": "326ed1c49118935a3e3d26daa4e9d49fede967f07fb6219977d11b0668b44d96",
-      "bytes": 99192,
+      "sha256": "42c99a36ee0039b8cd9b9f07959b9bc0c636ec60170907bc77fc3a76fa579193",
+      "bytes": 99191,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -996,8 +1394,8 @@
       "scheme": "dark",
       "view": "tasks",
       "file": "managed/tasks-390x844-dark.png",
-      "sha256": "a867b356b801f4305d72a713c820b9b8df036d60cb71ed7a5b75a7b6a59454c1",
-      "bytes": 179745,
+      "sha256": "a70460e004c31b83846a6bdba0260cd1133f10686bcc41c3a98dcd969ce701ab",
+      "bytes": 423349,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1006,8 +1404,8 @@
       "scheme": "dark",
       "view": "task-detail",
       "file": "managed/task-detail-390x844-dark.png",
-      "sha256": "9ca47888d63e270b6b4c62992250a0f99a652cf5d4ae83f18f672a7fe6fb5470",
-      "bytes": 273897,
+      "sha256": "5e3d8408d2943df8a3367b7e0eb25aac2277aaffc687ca5c53e78823df7867e4",
+      "bytes": 277102,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1016,8 +1414,8 @@
       "scheme": "light",
       "view": "budget",
       "file": "local/budget-1280x800.png",
-      "sha256": "db57231fd53e5493b791dd9413d36ae134a4ab4cca9aa46037eadf7753298197",
-      "bytes": 35167,
+      "sha256": "5d86864805a7f577f897e6c2179216cfc576ae38bb0ba5b3c1c69a1538289ce1",
+      "bytes": 174963,
       "stored_in": "libra-governor"
     },
     {
@@ -1026,8 +1424,8 @@
       "scheme": "light",
       "view": "tasks",
       "file": "local/tasks-1280x800.png",
-      "sha256": "d67481ceffed0c3049eff867c182cf59346e4eb81e4bda48814926b613ea7663",
-      "bytes": 156021,
+      "sha256": "f064282a3314c568a627f3ea9ad7b252e7ec68ccb5b558848bccf74961dad189",
+      "bytes": 464163,
       "stored_in": "libra-governor"
     },
     {
@@ -1036,8 +1434,8 @@
       "scheme": "light",
       "view": "metrics",
       "file": "local/metrics-1280x800.png",
-      "sha256": "25c941fe33f126d2fbbe832ca48f4457890b352386f8a8b9d1a8a84f0ee8a06a",
-      "bytes": 148290,
+      "sha256": "a1eeff7cde5857c0a5e1909eb462494e5c9c31fdb5b9783aadb6c9bb437d3d12",
+      "bytes": 148811,
       "stored_in": "libra-governor"
     },
     {
@@ -1046,8 +1444,8 @@
       "scheme": "light",
       "view": "sync",
       "file": "local/sync-1280x800.png",
-      "sha256": "86c57306f436c6748e33b2a41eb1f55ae31778a969d908a019ea5a1700963430",
-      "bytes": 152499,
+      "sha256": "70141e58826d10ec6af783334535cbc4864066901d989b109c1bd858aa5103d2",
+      "bytes": 152372,
       "stored_in": "libra-governor"
     },
     {
@@ -1056,8 +1454,8 @@
       "scheme": "light",
       "view": "task-detail",
       "file": "local/task-detail-1280x800.png",
-      "sha256": "3564fb076ce45764cfdcf750c861ac424526eb9e565152d703dcadea44cd51f8",
-      "bytes": 194691,
+      "sha256": "dae0006438e05021e859360f7cc64b5c2417378e878bbaab58a0b1022bb9aed0",
+      "bytes": 195790,
       "stored_in": "libra-governor"
     },
     {
@@ -1066,8 +1464,8 @@
       "scheme": "light",
       "view": "budget",
       "file": "local/budget-820x1180.png",
-      "sha256": "8d47e50e40cb5c80e07f3229fa4450c5b452e0d3fa09edd1d1852d84dadb9ffe",
-      "bytes": 38835,
+      "sha256": "77afa454faddca316ef24a1423e6e9b2ed00fe856d35b3d0bb25056ad6b34e8f",
+      "bytes": 178048,
       "stored_in": "libra-governor"
     },
     {
@@ -1076,8 +1474,8 @@
       "scheme": "light",
       "view": "tasks",
       "file": "local/tasks-820x1180.png",
-      "sha256": "60a94af595767271fb706e1227b81c4af36072bfd2418ce4b874a4d7b9193396",
-      "bytes": 155464,
+      "sha256": "5334f69c2bb65fb0f751d0f4e821046e7f00ad195d229830bafb00d9b0626ee4",
+      "bytes": 464053,
       "stored_in": "libra-governor"
     },
     {
@@ -1086,8 +1484,8 @@
       "scheme": "light",
       "view": "metrics",
       "file": "local/metrics-820x1180.png",
-      "sha256": "1b3f1f793720128826fd34f478d34f1e25b6e0aae58601db82df7afa3c4f3b6d",
-      "bytes": 152648,
+      "sha256": "34a395ee4d79b22297b3a13c51325cee0452f4a4e196fc881ae58ae69a1fb6b7",
+      "bytes": 153069,
       "stored_in": "libra-governor"
     },
     {
@@ -1096,8 +1494,8 @@
       "scheme": "light",
       "view": "sync",
       "file": "local/sync-820x1180.png",
-      "sha256": "d85267d3960074f73d41500f3d19f3edb13334db093c0107ef8a4c774dc0640d",
-      "bytes": 150509,
+      "sha256": "271befed6efb5cde5e73c3c88e12be88ac18a8014ca303267784e51c354443dd",
+      "bytes": 150362,
       "stored_in": "libra-governor"
     },
     {
@@ -1106,8 +1504,8 @@
       "scheme": "light",
       "view": "task-detail",
       "file": "local/task-detail-820x1180.png",
-      "sha256": "58ff2c281bc01b3e861b4c762a2e0c85b1bc9f3a28280702c7f5a856f1ef8660",
-      "bytes": 193221,
+      "sha256": "93e37872d1365956017643fa0a8c0ad4e842f685a6826952d6548f849746f23b",
+      "bytes": 193551,
       "stored_in": "libra-governor"
     },
     {
@@ -1116,8 +1514,8 @@
       "scheme": "light",
       "view": "budget",
       "file": "local/budget-390x844.png",
-      "sha256": "93137ff9fc628ed284e4b77be099da397ea0bb66fa4fa5acc325c1736a51f4f3",
-      "bytes": 34318,
+      "sha256": "56f09ed94704e054b51785bb0b84f81b9f8500bb102a45d05b2c4ac7e4cac4d2",
+      "bytes": 180992,
       "stored_in": "libra-governor"
     },
     {
@@ -1126,8 +1524,8 @@
       "scheme": "light",
       "view": "tasks",
       "file": "local/tasks-390x844.png",
-      "sha256": "a2b60130fd0430d047f04315a22470f6f7e24d895f8790676304fb3249d5dadd",
-      "bytes": 183138,
+      "sha256": "e1ca98e3b37a83aaeb0c8386c8c2930db8cfdc6616136d352102c709fc9c6296",
+      "bytes": 573105,
       "stored_in": "libra-governor"
     },
     {
@@ -1136,8 +1534,8 @@
       "scheme": "light",
       "view": "metrics",
       "file": "local/metrics-390x844.png",
-      "sha256": "04cf6e88dff1f722f3b6fd873a90b440be9facd8cef881828da480f32bb571bd",
-      "bytes": 146436,
+      "sha256": "f4412facaad7ef8cfd1f846ad6156ad17f4daf553199dbdb297ccb3e0377143d",
+      "bytes": 145414,
       "stored_in": "libra-governor"
     },
     {
@@ -1146,8 +1544,8 @@
       "scheme": "light",
       "view": "sync",
       "file": "local/sync-390x844.png",
-      "sha256": "d3024f718dc83e77bcaafc019c583208875cee793a4299689a01fdbe10751172",
-      "bytes": 158419,
+      "sha256": "f5ed284cabf58a538d3feb5649c326e2314730938c22eb2d5fe8dce67680df84",
+      "bytes": 158224,
       "stored_in": "libra-governor"
     },
     {
@@ -1156,8 +1554,8 @@
       "scheme": "light",
       "view": "task-detail",
       "file": "local/task-detail-390x844.png",
-      "sha256": "d4191d0cf24fdd1132be5331076db36055c550e0921bf5cdd080d83e776a687c",
-      "bytes": 191633,
+      "sha256": "dd7f6de3995766a63a982fcc0b91f65af20a46103dfde536a35d85b9c3f0accf",
+      "bytes": 192698,
       "stored_in": "libra-governor"
     },
     {
@@ -1166,8 +1564,8 @@
       "scheme": "dark",
       "view": "budget",
       "file": "local/budget-1280x800-dark.png",
-      "sha256": "fa684bd72866ceefc51f43278d6f819ee0d65c749095221eed3a2e71679ee710",
-      "bytes": 35654,
+      "sha256": "c9164dd3c7be091da55dbc018a2a03531ad89f09ac64f54821434568f80a489d",
+      "bytes": 178311,
       "stored_in": "libra-governor"
     },
     {
@@ -1176,8 +1574,8 @@
       "scheme": "dark",
       "view": "tasks",
       "file": "local/tasks-1280x800-dark.png",
-      "sha256": "400f852b721449a3e9afed0cfb88f59d40e0e1918c048bd604de00da80e0fcd5",
-      "bytes": 157775,
+      "sha256": "4bbdfd94ff8dc5cce9ea55a9ef42f42122691182f1e5b4eb6b494f64bf4287b8",
+      "bytes": 472254,
       "stored_in": "libra-governor"
     },
     {
@@ -1186,8 +1584,8 @@
       "scheme": "dark",
       "view": "metrics",
       "file": "local/metrics-1280x800-dark.png",
-      "sha256": "bc9dfba4b75d69c4342fa0c27b7e2b123367f012030c9d0c2d8fff8a72b47c5a",
-      "bytes": 150691,
+      "sha256": "edacb0ff3b2ad847141d8d9cdb7083ae4194facf56a9ebb7523ecffd24fd7a59",
+      "bytes": 151009,
       "stored_in": "libra-governor"
     },
     {
@@ -1196,8 +1594,8 @@
       "scheme": "dark",
       "view": "sync",
       "file": "local/sync-1280x800-dark.png",
-      "sha256": "4e7a6ae17eeb56281182d871920830b698e15eddc3b9e7f4cc112d6f4f17de1d",
-      "bytes": 155720,
+      "sha256": "0d1dd89e8ba3b2743aa38fd9fd080d1ec40251a381ba25ee2469ec2bd5cd15d3",
+      "bytes": 155585,
       "stored_in": "libra-governor"
     },
     {
@@ -1206,8 +1604,8 @@
       "scheme": "dark",
       "view": "task-detail",
       "file": "local/task-detail-1280x800-dark.png",
-      "sha256": "c21bc152260ed3ee2e763dda2b04106451d3bc96c5ad230c7000e36bf811c75c",
-      "bytes": 197240,
+      "sha256": "78691ff3d6991b1bdbfe983b843e457dca7f213c3aa3d8bc01da0d3a59dfedcf",
+      "bytes": 198383,
       "stored_in": "libra-governor"
     },
     {
@@ -1216,8 +1614,8 @@
       "scheme": "dark",
       "view": "budget",
       "file": "local/budget-820x1180-dark.png",
-      "sha256": "e1d728da62cd05313005543d2419abb1cfe7b8205b16430f77f5d777e3e36d5c",
-      "bytes": 39314,
+      "sha256": "f38b5397050f04d266ea8a940686981aa7818c08279916bc4c51509487a6138f",
+      "bytes": 182233,
       "stored_in": "libra-governor"
     },
     {
@@ -1226,8 +1624,8 @@
       "scheme": "dark",
       "view": "tasks",
       "file": "local/tasks-820x1180-dark.png",
-      "sha256": "3522be6f6da11c82ec02b30e2a89bedf479bc02b74a0e6faa0b5f51eec8dd37d",
-      "bytes": 157213,
+      "sha256": "ea5a155e45d0123748ca77ddc8219e655a682d61d3f3d6a4a9a11b554aa5035b",
+      "bytes": 471394,
       "stored_in": "libra-governor"
     },
     {
@@ -1236,8 +1634,8 @@
       "scheme": "dark",
       "view": "metrics",
       "file": "local/metrics-820x1180-dark.png",
-      "sha256": "6deba4f5f9b578c1bf78c2a90d2a33e99ce6a3aa8e03395bf766403af60985eb",
-      "bytes": 155709,
+      "sha256": "2e9021f3c25a340dcc50ed0d56da70b29db8d23f1b475f8e5eb10adb1bc9c49f",
+      "bytes": 155977,
       "stored_in": "libra-governor"
     },
     {
@@ -1246,8 +1644,8 @@
       "scheme": "dark",
       "view": "sync",
       "file": "local/sync-820x1180-dark.png",
-      "sha256": "aa19a284bab865e3b4284eabede84efef7b07ca80dbf4c330d85b794caeb82fb",
-      "bytes": 153854,
+      "sha256": "4317f227e89c518c0b59b42e7422625a384448af1ef599991d9a1bca4dfcf2ad",
+      "bytes": 153742,
       "stored_in": "libra-governor"
     },
     {
@@ -1256,8 +1654,8 @@
       "scheme": "dark",
       "view": "task-detail",
       "file": "local/task-detail-820x1180-dark.png",
-      "sha256": "1431a75f8cb566d528caa4f5f4c92c3b1b2ad9e070749a5d115dfd4acd909d93",
-      "bytes": 196485,
+      "sha256": "b1ce9467f2158d8184ad6ff24c84c3c4f35bc9a8f2aeef178e650c1cd143612e",
+      "bytes": 196761,
       "stored_in": "libra-governor"
     },
     {
@@ -1266,8 +1664,8 @@
       "scheme": "dark",
       "view": "budget",
       "file": "local/budget-390x844-dark.png",
-      "sha256": "3e0290808ca4a571834d7051a7e586ea24818cb44e98e99f9e4f3d84c268203f",
-      "bytes": 34989,
+      "sha256": "7a70167586c727aa9f4960e9433c40329dd2c8bd2f066d24a553fec9a2f2ef12",
+      "bytes": 185995,
       "stored_in": "libra-governor"
     },
     {
@@ -1276,8 +1674,8 @@
       "scheme": "dark",
       "view": "tasks",
       "file": "local/tasks-390x844-dark.png",
-      "sha256": "0fea3404f1f4c14f07292c44ce87a1973cea9851a9dfee5368609b1eb05e8710",
-      "bytes": 186691,
+      "sha256": "653c96388d2db03e652fd69fc54c491115b9bccea2f99c3ed517e373a7c6d468",
+      "bytes": 582979,
       "stored_in": "libra-governor"
     },
     {
@@ -1286,8 +1684,8 @@
       "scheme": "dark",
       "view": "metrics",
       "file": "local/metrics-390x844-dark.png",
-      "sha256": "60cb2d80e35a0e5b9231d7465e4456e3aa3961f9568c001c17fd23093cca9a1f",
-      "bytes": 149758,
+      "sha256": "cbb5d36190e4999143e58f2aece8a559f9993fe406f6de03c44758ecc7a5bc21",
+      "bytes": 148789,
       "stored_in": "libra-governor"
     },
     {
@@ -1296,8 +1694,8 @@
       "scheme": "dark",
       "view": "sync",
       "file": "local/sync-390x844-dark.png",
-      "sha256": "2d25147986b821d298b8c24399bb6fc057a1a34cdde15e27512bda976e1b1584",
-      "bytes": 162349,
+      "sha256": "44a0b32cebf11b3cf5ade0e7e59a9a009ab40f0e261a75df96eac61c9160d1d3",
+      "bytes": 162246,
       "stored_in": "libra-governor"
     },
     {
@@ -1306,20 +1704,20 @@
       "scheme": "dark",
       "view": "task-detail",
       "file": "local/task-detail-390x844-dark.png",
-      "sha256": "7a8a6247a07167ae478ccca1466e8cd0c4ed2e6e5e88add0faf16a0f179fe181",
-      "bytes": 195444,
+      "sha256": "d18e8889e4685942b50a23662170f5bd8776a859c00df83a20763b8e1145d52a",
+      "bytes": 196643,
       "stored_in": "libra-governor"
     }
   ],
   "live_isolation": {
     "selfhost": {
-      "passed": 23,
-      "total": 23,
+      "passed": 29,
+      "total": 29,
       "checks": [
         {
           "check": "A lists its own tasks",
-          "expected": "6 tasks",
-          "observed": "6 tasks",
+          "expected": "20 tasks",
+          "observed": "20 tasks",
           "pass": true
         },
         {
@@ -1338,6 +1736,12 @@
           "check": "B lists exactly the task ids that were ingested for B",
           "expected": "3 known ids",
           "observed": "3 listed, 0 differ",
+          "pass": true
+        },
+        {
+          "check": "A lists exactly the task ids its Governor ledger holds",
+          "expected": "20 known ids",
+          "observed": "20 listed, 0 differ",
           "pass": true
         },
         {
@@ -1420,8 +1824,8 @@
         },
         {
           "check": "overview counts only A's tasks",
-          "expected": "6",
-          "observed": "6",
+          "expected": "20",
+          "observed": "20",
           "pass": true
         },
         {
@@ -1452,18 +1856,48 @@
           "check": "A's credential cannot write a record for B's installation",
           "expected": "403 installation_mismatch and B's task count unchanged",
           "observed": "status 403, detail 'installation_mismatch', B has 3",
+          "pass": true
+        },
+        {
+          "check": "B can write its own policy, assignment and settings",
+          "expected": "2xx on all three",
+          "observed": "201, 201, 200",
+          "pass": true
+        },
+        {
+          "check": "A cannot assign or read B's policy",
+          "expected": "404 and 404",
+          "observed": "404 and 404",
+          "pass": true
+        },
+        {
+          "check": "A's settings patch is accepted for A only",
+          "expected": "200",
+          "observed": "200",
+          "pass": true
+        },
+        {
+          "check": "B's policy, assignments and settings are unchanged after A's write attempts",
+          "expected": "equal before and after",
+          "observed": "policy equal: True, settings equal: True",
+          "pass": true
+        },
+        {
+          "check": "the two tenants have different settings after both patched their own",
+          "expected": "A 90 days, B 400 days",
+          "observed": "A 90, B 400",
           "pass": true
         }
       ]
     },
     "managed": {
-      "passed": 23,
-      "total": 23,
+      "passed": 29,
+      "total": 29,
       "checks": [
         {
           "check": "A lists its own tasks",
-          "expected": "6 tasks",
-          "observed": "6 tasks",
+          "expected": "17 tasks",
+          "observed": "17 tasks",
           "pass": true
         },
         {
@@ -1482,6 +1916,12 @@
           "check": "B lists exactly the task ids that were ingested for B",
           "expected": "3 known ids",
           "observed": "3 listed, 0 differ",
+          "pass": true
+        },
+        {
+          "check": "A lists exactly the task ids its Governor ledger holds",
+          "expected": "17 known ids",
+          "observed": "17 listed, 0 differ",
           "pass": true
         },
         {
@@ -1564,8 +2004,8 @@
         },
         {
           "check": "overview counts only A's tasks",
-          "expected": "6",
-          "observed": "6",
+          "expected": "17",
+          "observed": "17",
           "pass": true
         },
         {
@@ -1596,6 +2036,36 @@
           "check": "A's credential cannot write a record for B's installation",
           "expected": "403 installation_mismatch and B's task count unchanged",
           "observed": "status 403, detail 'installation_mismatch', B has 3",
+          "pass": true
+        },
+        {
+          "check": "B can write its own policy, assignment and settings",
+          "expected": "2xx on all three",
+          "observed": "201, 201, 200",
+          "pass": true
+        },
+        {
+          "check": "A cannot assign or read B's policy",
+          "expected": "404 and 404",
+          "observed": "404 and 404",
+          "pass": true
+        },
+        {
+          "check": "A's settings patch is accepted for A only",
+          "expected": "200",
+          "observed": "200",
+          "pass": true
+        },
+        {
+          "check": "B's policy, assignments and settings are unchanged after A's write attempts",
+          "expected": "equal before and after",
+          "observed": "policy equal: True, settings equal: True",
+          "pass": true
+        },
+        {
+          "check": "the two tenants have different settings after both patched their own",
+          "expected": "A 90 days, B 400 days",
+          "observed": "A 90, B 400",
           "pass": true
         }
       ]
@@ -1605,9 +2075,30 @@
     "scenario": "self-host control plane stopped while the enrolled Governor keeps working",
     "hook_exit_codes_equal": true,
     "hook_reply_content_equal": true,
+    "compared_contract_text_non_empty": true,
+    "normalised_reply_tuples": {
+      "pre": [
+        true,
+        "Draft Completion Contract (revision 1):\\\\n  - [required] Matches the user's stated request\\\\n  - [required] Relevant tests pass (cargo test)\\\\n"
+      ],
+      "during": [
+        [
+          true,
+          "Draft Completion Contract (revision 1):\\\\n  - [required] Matches the user's stated request\\\\n  - [required] Relevant tests pass (cargo test)\\\\n"
+        ],
+        [
+          true,
+          "Draft Completion Contract (revision 1):\\\\n  - [required] Matches the user's stated request\\\\n  - [required] Relevant tests pass (cargo test)\\\\n"
+        ],
+        [
+          true,
+          "Draft Completion Contract (revision 1):\\\\n  - [required] Matches the user's stated request\\\\n  - [required] Relevant tests pass (cargo test)\\\\n"
+        ]
+      ]
+    },
     "preflight_ran_before_and_during": true,
-    "hook_seconds_before": 0.01,
-    "hook_seconds_during_max": 0.01,
+    "hook_seconds_before": 0.04,
+    "hook_seconds_during_max": 0.02,
     "hook_within_budget_during": true,
     "not_exercised": "A blocking or deny decision under outage: no shared budget or denying policy is configured in this deployment, so only an allow-with-preflight path is compared.",
     "compared": "preflight headline and draft completion contract text; the estimate line varies with local history and is not compared",
@@ -1618,17 +2109,209 @@
       "sync_gap_count": 0,
       "sync_state": "active"
     },
-    "control_plane_tasks_before": 6,
-    "control_plane_tasks_after_recovery": 10,
+    "control_plane_tasks_before": 20,
+    "control_plane_tasks_after_recovery": 24,
     "backlog_delivered_after_recovery": true,
     "pass": true
   },
+  "live_block_outage": {
+    "scenario": "real shared-budget block (cap lowered with `shared-budget init --force` so that remaining < turn hold); self-host control plane stopped; same Governor, same decision",
+    "baseline": {
+      "exit": 0,
+      "decision": "block",
+      "reason": "Libra shared monthly budget exhausted: $0.10 remaining is less than the $0.40 a turn reserves; the period ends 2027-01-01T00:00:00+00:00 (UTC). To continue, raise monthly_cap_usd_cents in <state dir>/shared-budget.json (applies to the next prompt) or finish or stop other active sessions whose in-flight turns hold part of the budget (Libra-accounted USD, admission-bounded (cooperative), not provider quota).",
+      "seconds": 0.03
+    },
+    "during_outage": [
+      {
+        "exit": 0,
+        "decision": "block",
+        "reason": "Libra shared monthly budget exhausted: $0.10 remaining is less than the $0.40 a turn reserves; the period ends 2027-01-01T00:00:00+00:00 (UTC). To continue, raise monthly_cap_usd_cents in <state dir>/shared-budget.json (applies to the next prompt) or finish or stop other active sessions whose in-flight turns hold part of the budget (Libra-accounted USD, admission-bounded (cooperative), not provider quota).",
+        "seconds": 0.08
+      },
+      {
+        "exit": 0,
+        "decision": "block",
+        "reason": "Libra shared monthly budget exhausted: $0.10 remaining is less than the $0.40 a turn reserves; the period ends 2027-01-01T00:00:00+00:00 (UTC). To continue, raise monthly_cap_usd_cents in <state dir>/shared-budget.json (applies to the next prompt) or finish or stop other active sessions whose in-flight turns hold part of the budget (Libra-accounted USD, admission-bounded (cooperative), not provider quota).",
+        "seconds": 0.01
+      },
+      {
+        "exit": 0,
+        "decision": "block",
+        "reason": "Libra shared monthly budget exhausted: $0.10 remaining is less than the $0.40 a turn reserves; the period ends 2027-01-01T00:00:00+00:00 (UTC). To continue, raise monthly_cap_usd_cents in <state dir>/shared-budget.json (applies to the next prompt) or finish or stop other active sessions whose in-flight turns hold part of the budget (Libra-accounted USD, admission-bounded (cooperative), not provider quota).",
+        "seconds": 0.01
+      }
+    ],
+    "during_outage_after_cap_edit": {
+      "exit": 0,
+      "decision": "block",
+      "reason": "Libra shared monthly budget exhausted: $0.10 remaining is less than the $0.40 a turn reserves; the period ends 2027-01-01T00:00:00+00:00 (UTC). To continue, raise monthly_cap_usd_cents in <state dir>/shared-budget.json (applies to the next prompt) or finish or stop other active sessions whose in-flight turns hold part of the budget (Libra-accounted USD, admission-bounded (cooperative), not provider quota).",
+      "seconds": 0.01
+    },
+    "after_restart": [
+      {
+        "exit": 0,
+        "decision": "block",
+        "reason": "Libra shared monthly budget exhausted: $0.10 remaining is less than the $0.40 a turn reserves; the period ends 2027-01-01T00:00:00+00:00 (UTC). To continue, raise monthly_cap_usd_cents in <state dir>/shared-budget.json (applies to the next prompt) or finish or stop other active sessions whose in-flight turns hold part of the budget (Libra-accounted USD, admission-bounded (cooperative), not provider quota).",
+        "seconds": 0.01
+      },
+      {
+        "exit": 0,
+        "decision": "block",
+        "reason": "Libra shared monthly budget exhausted: $0.10 remaining is less than the $0.40 a turn reserves; the period ends 2027-01-01T00:00:00+00:00 (UTC). To continue, raise monthly_cap_usd_cents in <state dir>/shared-budget.json (applies to the next prompt) or finish or stop other active sessions whose in-flight turns hold part of the budget (Libra-accounted USD, admission-bounded (cooperative), not provider quota).",
+        "seconds": 0.02
+      }
+    ],
+    "decision_is_block": true,
+    "same_decision_exit_and_reason_during": true,
+    "same_decision_after_local_cap_edit_during": true,
+    "same_decision_after_restart": true,
+    "reason_wording_cooperative_not_hard_cap": true,
+    "hook_within_budget_during": true,
+    "sync_status_while_down": {
+      "outbox_pending": 2,
+      "sync_gap_count": 0,
+      "sync_state": "active"
+    },
+    "control_plane_tasks_before": 24,
+    "backlog_tasks_created_while_down": 2,
+    "control_plane_tasks_after_recovery": 26,
+    "backlog_drained": true,
+    "compared": "hook exit code, decision and the reason text (state-dir path masked); a blocked prompt is advisory-free cooperative admission, not a hard cap",
+    "pass": true
+  },
+  "live_retention": {
+    "scope": "'hybrid-e2e live retention' (disposable e2e database); two disposable tenants plus the seeded tenant, self-host stack",
+    "route": "ages set through the real ingest API (closed_at 45 and 2 days ago); retention set through PATCH /v1/tenant/settings; deletion by `libra-cp expire` (compose service `expire`, profile ops); no SQL",
+    "retention_patch_status": 200,
+    "tenant_c_before": 5,
+    "tenant_c_after": 2,
+    "tenant_c_old_removed_recent_kept": true,
+    "tenant_d_default_retention_untouched_by_first_run": true,
+    "tenant_d_before": 3,
+    "seeded_tenant_untouched": true,
+    "first_run_counts": [
+      {
+        "retention_days": 30,
+        "records_deleted": 3
+      },
+      {
+        "retention_days": 90,
+        "records_deleted": 0
+      },
+      {
+        "retention_days": 395,
+        "records_deleted": 0
+      },
+      {
+        "retention_days": 400,
+        "records_deleted": 0
+      }
+    ],
+    "expired_before_set_for_c": true,
+    "expired_before_watermark_d_after_first_run": true,
+    "floored_run_counts": [
+      {
+        "retention_days": 30,
+        "records_deleted": 0
+      },
+      {
+        "retention_days": 30,
+        "records_deleted": 0
+      },
+      {
+        "retention_days": 30,
+        "records_deleted": 2
+      },
+      {
+        "retention_days": 30,
+        "records_deleted": 3
+      }
+    ],
+    "tenant_d_after_floor": 1,
+    "tenant_d_old_removed_by_floor_recent_kept": true,
+    "restore_ack_output": "restore e2e-restore-13136b acknowledged tenants 4\n Container libra-e2e-selfhost-db-1  Running\n Container libra-e2e-selfhost-db-1  Waiting\n Container libra-e2e-selfhost-db-1  Healthy\n Container libra-e2e-selfhost-migrate-1  Starting\n Container libra-e2e-selfhost-migrate-1  Started",
+    "restore_ack_ok": true,
+    "not_exercised": "the 503 restore_unacknowledged readiness gate on a service started with LIBRA_CP_RESTORE_ID; audit rows were not read back (no product read route)",
+    "pass": true
+  },
+  "rich_workload": {
+    "selfhost": {
+      "errors": [],
+      "note": "sessions already ran; snapshot of the task ids only",
+      "tasks_local_ledger": 20,
+      "tasks_in_control_plane": 20
+    },
+    "managed": {
+      "errors": [],
+      "note": "sessions already ran; snapshot of the task ids only",
+      "tasks_local_ledger": 17,
+      "tasks_in_control_plane": 17
+    }
+  },
+  "videos": [
+    {
+      "target": "selfhost",
+      "file": "selfhost-walkthrough.webm",
+      "sha256": "28754d16872b119f24697ce6f694abb6d41567cce4a8a738f909d3e9b30d1603",
+      "bytes": 1771384,
+      "viewport": "1280x800",
+      "scheme": "light",
+      "steps": [
+        "login -> overview",
+        "tasks",
+        "task detail",
+        "exceptions",
+        "budget",
+        "policies"
+      ],
+      "stored_as": "videos/28754d16872b119f24697ce6f694abb6d41567cce4a8a738f909d3e9b30d1603.webm",
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "file": "managed-walkthrough.webm",
+      "sha256": "e45b0ef2a252c2420a8500cfff0eeef3e4cb231da26b4e45643a2f1d1d8cbd43",
+      "bytes": 1749621,
+      "viewport": "1280x800",
+      "scheme": "light",
+      "steps": [
+        "login -> overview",
+        "tasks",
+        "task detail",
+        "exceptions",
+        "budget",
+        "policies"
+      ],
+      "stored_as": "videos/e45b0ef2a252c2420a8500cfff0eeef3e4cb231da26b4e45643a2f1d1d8cbd43.webm",
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "local",
+      "file": "local-walkthrough.webm",
+      "sha256": "6568dcc1f84b4cd35ed4e397194b69e6c762013edda52cef0220caa18e9e90e9",
+      "bytes": 1422175,
+      "viewport": "1280x800",
+      "scheme": "light",
+      "steps": [
+        "local dashboard",
+        "budget",
+        "tasks",
+        "task detail",
+        "metrics",
+        "sync"
+      ],
+      "stored_as": "videos/6568dcc1f84b4cd35ed4e397194b69e6c762013edda52cef0220caa18e9e90e9.webm",
+      "stored_in": "libra-control-plane (private)"
+    }
+  ],
   "local_dashboard_states": {
     "governor_binary_sha256": "f0e61efb5a7e5529c7cd29b6649c1dd07ee381534a5a47f374cade876e566b59",
     "fixture_ledger_sha256": {
       "empty": "90765c9a021ec835b54b43a66bf0ce50d0eeaf8b268fab1ddd4013a7283f92d9",
       "full": "e18f5ccf13e1aa2ff379aecd9b39fca162d528737a5a086beb4e5e3293bd7cca",
-      "stale": "16b96c26b58469120bd258174cc595cfd4f5d11874667502e4b6ff65019293cd"
+      "stale": "16b96c26b58469120bd258174cc595cfd4f5d11874667502e4b6ff65019293cd",
+      "corrupt": "25ecf83199fe278ebe3a176672de5af8dfc1fb5da28e461fbf19e8c702e7297b"
     },
     "limitations": [
       "Admission verdicts, replan events/counters and outcome attestations are written into the ledger by the fixture generator: these screenshots prove rendering, not that a daemon produced them.",
@@ -2939,6 +3622,7 @@
         "set": "offline",
         "viewport": "1280x800",
         "view": "offline",
+        "scheme": "light",
         "file": "offline/offline-1280x800.png",
         "sha256": "895fd372e1e0ddd8694dc1b2fdfe5d1e92995f5e6f855a56ceeba2990ade8419"
       },
@@ -2946,6 +3630,7 @@
         "set": "offline",
         "viewport": "820x1180",
         "view": "offline",
+        "scheme": "light",
         "file": "offline/offline-820x1180.png",
         "sha256": "7cef64694878cafc024ea285068d81314789fb94279067c5213627bbe55f7fb7"
       },
@@ -2953,8 +3638,33 @@
         "set": "offline",
         "viewport": "390x844",
         "view": "offline",
+        "scheme": "light",
         "file": "offline/offline-390x844.png",
         "sha256": "526319574ad9081f970854a24396fafca77fd909de9616c279a2825a14ce87b6"
+      },
+      {
+        "set": "offline",
+        "viewport": "1280x800",
+        "view": "offline",
+        "scheme": "dark",
+        "file": "offline/offline-1280x800-dark.png",
+        "sha256": "150c7a4a3c8d4fe32e00a968a8340ab151e5bd4c8aee738f1f7cef5839c00e27"
+      },
+      {
+        "set": "offline",
+        "viewport": "820x1180",
+        "view": "offline",
+        "scheme": "dark",
+        "file": "offline/offline-820x1180-dark.png",
+        "sha256": "83ba3fbc7d62cec59ce678c1f87e75a121edefbf6fec60339c56a9c5bb4f2478"
+      },
+      {
+        "set": "offline",
+        "viewport": "390x844",
+        "view": "offline",
+        "scheme": "dark",
+        "file": "offline/offline-390x844-dark.png",
+        "sha256": "7685d2f44a2eabaf8494d38d817dc7b8a06c8879c3379945740673503b7175ba"
       }
     ],
     "per_task_checks": {
@@ -3116,7 +3826,7 @@
       }
     },
     "axe_serious_or_critical": [],
-    "axe_scanned": 165,
+    "axe_scanned": 168,
     "offline": {
       "1280x800": {
         "says_unreachable": true,
@@ -3127,6 +3837,18 @@
         "shows_task_rows": false
       },
       "390x844": {
+        "says_unreachable": true,
+        "shows_task_rows": false
+      },
+      "1280x800-dark": {
+        "says_unreachable": true,
+        "shows_task_rows": false
+      },
+      "820x1180-dark": {
+        "says_unreachable": true,
+        "shows_task_rows": false
+      },
+      "390x844-dark": {
         "says_unreachable": true,
         "shows_task_rows": false
       }
@@ -3165,15 +3887,17 @@
     }
   },
   "not_verified": [
-    "Real-provider behaviour: every workload and fixture is synthetic (no provider calls, no spend); amounts are unknown by design.",
-    "macOS peer-UID semantics of the two-principal harness (it ran only in the Linux container).",
-    "The dashboard 'stale' view state: no backend code path produces it in this build; only the component renders it.",
-    "Ledger freshness: the daemon does not report it to the dashboard; shown as 'Freshness not reported'.",
-    "Hosted CI for the control plane: only SonarCloud runs there; control-plane tooling results are local-equivalent, not hosted CI results.",
-    "Console views of deny, replans, overruns and known amounts: the console workload is synthetic hook sessions with unknown amounts; those states are exercised only in the local-dashboard fixtures (rendering evidence).",
-    "A blocking or deny admission decision during a control-plane outage: no shared budget or denying policy is configured, so only an allow-with-preflight path is compared.",
-    "Retention enforcement in a live deployment (the expire job is scheduled in compose/Terraform but not run in this evidence).",
-    "Loop detection: Governor 0.0.6 does not set the loop_detected flag (the console shows it as none reported); mapping loops to the overrun class is a pending founder decision.",
-    "Cloud deployment, operator digest approval and publication: not performed (plan only)."
+    "Real-provider behaviour: every workload is synthetic hook sessions plus synthetic transcripts (no provider calls, no spend).",
+    "USD amounts in the console: the Governor syncs settled amounts in tokens only for these sessions, so cost per successful task, the USD forecast bands and the USD budget view stay unknown. The Governor's own shared monthly budget (known USD cents, a real block) is local and is not part of the synced record.",
+    "Admission verdict approval_required in the managed-equivalent console: produced only in the self-host deployment (1 task); the managed run's attempt resolved to deny/admit.",
+    "Overrun classes avoidable and rational, outcome classes succeeded and failed: outcome authority needs a separate principal (ADR 0017), so every task is unattested and overruns are unclassified or not evaluable.",
+    "Replan count 2: counts 0, 1 and 3 (with escalated_awaiting_approval) were produced by the real daemon; 2 was not exercised.",
+    "The outcome source 'this Governor' (governor_local) and the 'stale' view state: no hook or sync path produces them in v0.0.6; they remain fixture-only (local_dashboard_states), which proves rendering, not that a daemon produced them.",
+    "loop_detected: Governor 0.0.6 does not set the flag; the possible-tool-loop replan trigger is the recorded loop signal.",
+    "Restore: the 503 restore_unacknowledged readiness gate on a service started with LIBRA_CP_RESTORE_ID, and audit-row read-back for expire/restore (no product read route); the floored expire also deleted the 3 older records of the disposable isolation tenant B, as designed.",
+    "A policy deny verdict is advisory in hooks mode (the hook replies 'advisory only'); the blocking decision comes from the shared budget, which is what the outage scenario compares.",
+    "Reproducible build: the Governor binary sha256 is identical to the previous run's (494def0) although origin/main moved to 437c1e5; no independent proof ties the binary to the commit beyond the build log.",
+    "macOS peer-UID semantics of the two-principal harness (ran in a Linux container), hosted CI for the control plane, other browsers, any cloud or production deployment, real-operator digest re-approval.",
+    "Videos are Chromium webm captures of one scripted walk-through per configuration (light, 1280x800); their content was not reviewed frame by frame beyond the step list in the manifest."
   ]
 }
