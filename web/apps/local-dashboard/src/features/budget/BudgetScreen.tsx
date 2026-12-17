@@ -58,7 +58,7 @@ function BudgetContent({ data }: { data: BudgetResponseT }): ReactNode {
       </Card>
       <Card title="Amounts" id="amounts">
         <FactList>
-          <Fact label="Monthly cap">
+          <Fact label="Monthly budget (cooperative limit)">
             <Money amount={cap} />
           </Fact>
           <Fact label="Settled">
@@ -72,7 +72,7 @@ function BudgetContent({ data }: { data: BudgetResponseT }): ReactNode {
             {overrun ? (
               <>
                 {" "}
-                <Pill tone="danger">over the cap</Pill>
+                <Pill tone="danger">over the budget (advisory)</Pill>
               </>
             ) : null}
           </Fact>

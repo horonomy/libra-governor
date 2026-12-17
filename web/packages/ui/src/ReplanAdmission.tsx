@@ -64,7 +64,7 @@ const FINAL_STATE: Record<ReplanFinalState, { text: string; tone: "ok" | "info" 
   stable: { text: "stable", tone: "ok" },
   replanned: { text: "replanned", tone: "info" },
   escalated_awaiting_approval: {
-    text: "escalated, awaiting approval (inferred from the replan budget)",
+    text: "escalated at the replan budget (inferred from the budget; approval is not recorded)",
     tone: "warn",
   },
   unknown: { text: UNKNOWN, tone: "neutral" },
