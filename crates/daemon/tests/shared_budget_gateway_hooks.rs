@@ -1007,12 +1007,57 @@ mod sync_guarantee {
 
     #[test]
     fn hooks_mode_is_cooperative_for_both_claude_spellings_and_unknown_for_codex() {
-        let fx = Fx::new("hooks");
+        let mut fx = Fx::new("hooks");
+        assert!(matches!(
+            fx.admit("s1"),
+            SharedBudgetOutcome::Allowed { .. }
+        ));
         for provider in [None, Some("claude-code"), Some("claude_code")] {
             assert_eq!(label(&fx, "s1", provider), G::AdmissionBoundedCooperative);
         }
         // No evidence a Codex lane was cooperatively admitted for the task.
         assert_eq!(label(&fx, "s1", Some("codex")), G::Unknown);
+    }
+
+    #[test]
+    fn a_hooks_task_no_hook_admitted_is_unknown_never_cooperative() {
+        let mut fx = Fx::new("hooks");
+        // No Admit ever reached the daemon for this lane: nothing shows the
+        // task was cooperatively admitted.
+        assert_eq!(
+            label(&fx, "never-admitted", Some("claude-code")),
+            G::Unknown
+        );
+        // Admitting a different lane is not evidence for this one.
+        assert!(matches!(
+            fx.admit("other"),
+            SharedBudgetOutcome::Allowed { .. }
+        ));
+        assert_eq!(
+            label(&fx, "never-admitted", Some("claude-code")),
+            G::Unknown
+        );
+        assert_eq!(
+            label(&fx, "other", Some("claude-code")),
+            G::AdmissionBoundedCooperative
+        );
+    }
+
+    #[test]
+    fn a_routed_gateway_session_stays_routed_after_a_budget_period_rollover() {
+        let mut fx = Fx::gateway();
+        fx.gateway_hold("routed", "r1");
+        assert_eq!(
+            label(&fx, "routed", Some("claude-code")),
+            G::GatewayReservedModelledWorstCase
+        );
+        // The task finalizes in the next monthly period: the gateway row lives
+        // in the previous period's pool, yet the session was routed.
+        fx.clock.set(t("2027-02-20T12:00:00Z"));
+        assert_eq!(
+            label(&fx, "routed", Some("claude-code")),
+            G::GatewayReservedModelledWorstCase
+        );
     }
 
     #[test]
