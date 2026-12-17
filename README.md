@@ -413,7 +413,7 @@ materially deviates from what the plan implied (a possible tool-call
 loop, or a call count history says is atypical), the daemon
 automatically replans — recomputing and widening the remaining estimate,
 subject to a cooldown/max-replan budget — and the statusline shows this
-(`replanned x2`, or `awaiting approval` once that budget is exhausted).
+(`replanned x2`, or `escalated at the replan budget` once that budget is exhausted).
 See
 [`crates/domain/src/replan.rs`](crates/domain/src/replan.rs) for exactly
 what signals this is (and honestly is not) able to detect from Claude
@@ -440,7 +440,7 @@ The statusline is the visible explanation channel for what the daemon
 has decided — not something buried in a log file you never open. It
 shows the current task id, plan id, preflight/recon status, the current
 remaining P90 estimate, and replan state (`stable`, `replanned xN`, or
-`awaiting approval`).
+`escalated at the replan budget`).
 
 Claude Code gives a scope exactly one `statusLine.command`, so Libra does
 not take it. The supported surface is a provider document composed by a
