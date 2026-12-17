@@ -102,5 +102,5 @@ unchanged from `2f17301`). Operators must run `libra-governor sync preview --jso
 
 Console screenshots are stored by sha256 in the private `libra-control-plane` repository
 (`docs/evidence/hybrid-e2e/`); local-dashboard screenshots are in `screenshots/local/` here.
-Reproduce: `scripts/hybrid_e2e/run.py` (`up`, `seed`, `shots`, `isolation`, `manifest`, `down`) and
+Reproduce: `scripts/hybrid_e2e/run.py` (`up`, `seed`, `shots`, `isolation`, `outage`, `manifest`, `down`) and
 `scripts/hybrid_e2e/states_run.py` in that repository.
