@@ -1,17 +1,17 @@
 {
   "schema": "libra.hybrid-e2e-manifest/1",
-  "generated_at": "2026-12-13T05:25:36Z",
+  "generated_at": "2026-12-17T01:23:23Z",
   "tested": {
-    "libra_governor_sha": "b61bd7ab48a0d72e0acc2a3dce3e862525db989d",
-    "libra_governor_binary_sha256": "f29381f701d3572b427980a28ab41ebcbcc93ee0efa3b95b85aab3cd5bbe6116",
-    "libra_control_plane_image_build_sha": "7ed16cde2db51e56635c881ba29ffea6a5380afe",
-    "libra_control_plane_base_main_sha": "0672fd5",
-    "libra_control_plane_harness_head_sha": "12ba8ba4e1e77dbfec2a8ec684c374ce973a35ea",
+    "libra_governor_sha": "95d7a9d14614eee6e35add7b5c2d48ff242639be",
+    "libra_governor_binary_sha256": "145cb94dac82b9f6dd1831e83e9dd8ff378f6cc5e6463697f44f0d170dd533ba",
+    "libra_control_plane_image_build_sha": "06c3a3b74e14e5cfcd3bccf40bd6ebd2f2f5c9aa",
+    "libra_control_plane_base_main_sha": "06c3a3b74e14e5cfcd3bccf40bd6ebd2f2f5c9aa",
+    "libra_control_plane_harness_head_sha": "c267b608261901a9a1d374971c88b462022d67dc",
     "note": "The image was built from the harness branch head (main plus the Dockerfile fixes and test-only tooling); no product source differs from the base main SHA."
   },
   "image": {
-    "id_selfhost": "sha256:c66399ac2fca217751892a44db9a213eba4ce8ee992d1cd58cec88d6786060b4",
-    "id_managed": "sha256:c66399ac2fca217751892a44db9a213eba4ce8ee992d1cd58cec88d6786060b4",
+    "id_selfhost": "sha256:e95c28557fc642914577f1e1924f392baaed765beea3fda7e61232bb1348e303",
+    "id_managed": "sha256:e95c28557fc642914577f1e1924f392baaed765beea3fda7e61232bb1348e303",
     "identical": true
   },
   "browser": {
@@ -20,8 +20,8 @@
   },
   "tls": {
     "mode": "test-only CA, TLS terminator bound to one RFC1918 address (address class recorded, not the address), per-run CA valid 7 days; Chromium trusts the leaf by SPKI pin (--ignore-certificate-errors-spki-list); the Governor trusts the CA via --ca-file; keychain and /etc/hosts untouched",
-    "ca_sha256": "f70f90ce06cfa906bd5cab6bbe210445bfb8175b4a83696af2af5a634407eb06",
-    "leaf_sha256": "42d72ce7654e860adc9e69448cf502222655c66a02f5f545cf1df7f9083cfa4f"
+    "ca_sha256": "3e7cc5af451e07cbbe2f8cd308ef25774732cd3d509ea867a1c3dc38c6886104",
+    "leaf_sha256": "4614d05f25cedd779ee8d803cbf1abd418fa295829f5d4ce9bef41a9b6610183"
   },
   "deployments": {
     "selfhost": {
@@ -30,7 +30,7 @@
         "docker-compose.yml"
       ],
       "real_tenant_non_synthetic": true,
-      "installation_id": "1bf87516-8715-4ab7-b242-1bfa107006b9",
+      "installation_id": "783b70cc-efcc-4c9d-aa66-a084d613bac0",
       "field_set_digest_approved_by_the_test_operator_account": "c2a27d8e3086a006e7f4c91cc61ff13ced20750a0ceeb350e81a024280af314d",
       "task_records_in_control_plane": 6,
       "schema_version_emitted": "libra.sync.task-record/0.2"
@@ -42,7 +42,7 @@
         "docker-compose.managed-equivalent.yml"
       ],
       "real_tenant_non_synthetic": true,
-      "installation_id": "13c9edda-ca44-4748-a87a-f0e6627dac79",
+      "installation_id": "d870298c-2051-4ce6-a25b-9549e35d4e15",
       "field_set_digest_approved_by_the_test_operator_account": "c2a27d8e3086a006e7f4c91cc61ff13ced20750a0ceeb350e81a024280af314d",
       "task_records_in_control_plane": 6,
       "schema_version_emitted": "libra.sync.task-record/0.2"
@@ -80,8 +80,8 @@
       "viewport": "1280x800",
       "view": "overview",
       "file": "selfhost/overview-1280x800.png",
-      "sha256": "4eeb2af2b82fa5a75704777226c19ecd4f673fc870c62286cdfab8c02fc65ad3",
-      "bytes": 311891,
+      "sha256": "8aa572f917d3aa08e461ae80c60e3dbe07ad5f30f1a3ad9dfd11c6fbcf21f749",
+      "bytes": 311956,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -107,8 +107,8 @@
       "viewport": "1280x800",
       "view": "budget",
       "file": "selfhost/budget-1280x800.png",
-      "sha256": "d5e6c3639d3040fec49f7ac03d66e36ce39118b606b236792865ca09c19b3f68",
-      "bytes": 116976,
+      "sha256": "bae22d53fa025081bd070737d2c4117352437292266da84b16b568716ee0730f",
+      "bytes": 172461,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -116,8 +116,8 @@
       "viewport": "1280x800",
       "view": "policies",
       "file": "selfhost/policies-1280x800.png",
-      "sha256": "8544b5a06457d940845ae4ad0c3753a2c39165ff4b86048e4dc62f726e84795f",
-      "bytes": 101443,
+      "sha256": "bf5fd1ff88de59f70cdd1cfecee07f428d9d6d9ac59d5fa3f0601d44ca990011",
+      "bytes": 101447,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -125,8 +125,8 @@
       "viewport": "1280x800",
       "view": "tasks",
       "file": "selfhost/tasks-1280x800.png",
-      "sha256": "9beb8a197e9d095319c4220f811566154f6faeb2b27972e961597dbe9ba754b9",
-      "bytes": 131640,
+      "sha256": "559ec82a7220a4961c2776f7abf03495b4ebb09f118b7e3e045e1d16b86bef04",
+      "bytes": 127756,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -134,8 +134,8 @@
       "viewport": "1280x800",
       "view": "task-detail",
       "file": "selfhost/task-detail-1280x800.png",
-      "sha256": "907f26760d8dbbae0bb1409e4cbd087ce80abdda8c6604957cb45d8a8fc330ce",
-      "bytes": 263863,
+      "sha256": "021e04c52fc52b3c9d75f28849ac2095cabd58387a152df75044dd73781d35c0",
+      "bytes": 263968,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -143,8 +143,8 @@
       "viewport": "820x1180",
       "view": "overview",
       "file": "selfhost/overview-820x1180.png",
-      "sha256": "116f0592b00fc6fed4f0ecfa090c007d2716fd64e8514b65850c461fcda861c1",
-      "bytes": 307198,
+      "sha256": "a3a8adea2bdef318e6ff60df7102d8111d640895c1eb41b5732753fe231dbd5d",
+      "bytes": 307267,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -170,8 +170,8 @@
       "viewport": "820x1180",
       "view": "budget",
       "file": "selfhost/budget-820x1180.png",
-      "sha256": "656a3f035303b1609b074076d4a3f08120593c026fa14da121a6f0734da1a359",
-      "bytes": 117566,
+      "sha256": "7ae600660927716d82ccbe69034574a17174f15086700cc032d772ff1b44cbe0",
+      "bytes": 172834,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -179,8 +179,8 @@
       "viewport": "820x1180",
       "view": "policies",
       "file": "selfhost/policies-820x1180.png",
-      "sha256": "0fef150786b93761b998a273e52744cd14b53c3bae85f1c52c58b243fa53a7b6",
-      "bytes": 103430,
+      "sha256": "15497df2860e32e09528d4f5b2efcfd310b02a2cf2ad0c06a7ed8a291e2c15cb",
+      "bytes": 103432,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -188,8 +188,8 @@
       "viewport": "820x1180",
       "view": "tasks",
       "file": "selfhost/tasks-820x1180.png",
-      "sha256": "e683647674f188ed1f8985dcbc31d5b488bceb9a7b97e471f7035fc36fa6bf0b",
-      "bytes": 137603,
+      "sha256": "1450112f8320c03891b2ac34f4bc549355f39df8fb0f19f4a6f4f1c3598b3c0c",
+      "bytes": 140241,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -197,8 +197,8 @@
       "viewport": "820x1180",
       "view": "task-detail",
       "file": "selfhost/task-detail-820x1180.png",
-      "sha256": "4db8bd8032576cddd5a875ceb7aeeed0b0c44e6d9cc51698ca3d0477aa866101",
-      "bytes": 264173,
+      "sha256": "5119f927abdeaff54e3bbee1bfda7d2e9b2ee57ac20851a9f25936d0b52e435b",
+      "bytes": 263267,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -206,8 +206,8 @@
       "viewport": "390x844",
       "view": "overview",
       "file": "selfhost/overview-390x844.png",
-      "sha256": "4011d73e98426119327fcaa1fcc923fb2c464d0deeb66dcf7b83c9486e404496",
-      "bytes": 309675,
+      "sha256": "b992d7bd2f95e049b064dae992f2982d0b73802bc2f9757d8aa51f7f0a2564e3",
+      "bytes": 310306,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -233,8 +233,8 @@
       "viewport": "390x844",
       "view": "budget",
       "file": "selfhost/budget-390x844.png",
-      "sha256": "136dc3e7cd9e6ac88d3c8b1a08ec8c6b77dbf032eeb71934630d655fc282c9a5",
-      "bytes": 121637,
+      "sha256": "3bc949ed89928da1a254c5efbccdaff941fc5eda642f82ad6325b34b05893647",
+      "bytes": 183679,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -242,7 +242,7 @@
       "viewport": "390x844",
       "view": "policies",
       "file": "selfhost/policies-390x844.png",
-      "sha256": "ac5ff716c35b87aeceff8ec28fa117b8a06875f4dd8a5a2b61a600c98352431c",
+      "sha256": "49d929055e673caaed9335cff04e661ed1088cecd9168332994640fab10ac36b",
       "bytes": 96919,
       "stored_in": "libra-control-plane (private)"
     },
@@ -251,8 +251,8 @@
       "viewport": "390x844",
       "view": "tasks",
       "file": "selfhost/tasks-390x844.png",
-      "sha256": "b6bd52d99a3189e0caacaec668a10e004fd63ad1b9a342b9f4346ca12beacb5f",
-      "bytes": 174330,
+      "sha256": "b6444d44c646ddf9e120f6eb277d2c7739d6ca44c03093d2826035d6b4113c91",
+      "bytes": 177725,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -260,8 +260,8 @@
       "viewport": "390x844",
       "view": "task-detail",
       "file": "selfhost/task-detail-390x844.png",
-      "sha256": "ef404e7eaa6c0577b6b4824f129150dba682d12cacc3de9cf9308623ef2676b1",
-      "bytes": 259787,
+      "sha256": "a56098d5f044bb4d87de052d6186b492f0b9dfe56852b375cdfb1f7c2f978976",
+      "bytes": 260432,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -269,8 +269,8 @@
       "viewport": "1280x800",
       "view": "overview",
       "file": "managed/overview-1280x800.png",
-      "sha256": "a485032b36e42271f9eb3bb252c82d2f63781ea0f2c493b97fab1db641b90424",
-      "bytes": 312003,
+      "sha256": "ffdafc3bd89dd19e2c78f07df20c0fed95435bd14c4ead5e17456ab30e3d6b3a",
+      "bytes": 311964,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -296,8 +296,8 @@
       "viewport": "1280x800",
       "view": "budget",
       "file": "managed/budget-1280x800.png",
-      "sha256": "753c261d4d179bd75ea76347fbf7d5250ee2ceb1bfe252072410953e7542681d",
-      "bytes": 117308,
+      "sha256": "b76c55885a9e45ea3df352ea3b5a02c38ffdd0cf9ba38179d2388ee42cd2d722",
+      "bytes": 173397,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -305,8 +305,8 @@
       "viewport": "1280x800",
       "view": "policies",
       "file": "managed/policies-1280x800.png",
-      "sha256": "c87e58c9f3e97e3f3233e000ba44a0f8ade6e00b65eec0c148012c5cc7e0168e",
-      "bytes": 101433,
+      "sha256": "c32516a9cb0f6272d73aa29a70a85cc6cad9422fefd0bf3426eb567476096ab7",
+      "bytes": 101430,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -314,8 +314,8 @@
       "viewport": "1280x800",
       "view": "tasks",
       "file": "managed/tasks-1280x800.png",
-      "sha256": "a5eff2aefecffec5325d760ef42a45e92f522c894a01d074b9b659b9d7d0b850",
-      "bytes": 131351,
+      "sha256": "a47ea03dcfe1108d5b454e00c035e362f8cadf8fab05660375f4cfe2866b6f40",
+      "bytes": 128103,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -323,8 +323,8 @@
       "viewport": "1280x800",
       "view": "task-detail",
       "file": "managed/task-detail-1280x800.png",
-      "sha256": "ecc03e0d20422f5e4f503d8bd47ce6634366aca3fd72e624a71f1df065037425",
-      "bytes": 263706,
+      "sha256": "2b81451b3ef0b57e20d07f99437c19faa2d725c1a4dd046a258b28f696225d35",
+      "bytes": 264624,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -332,8 +332,8 @@
       "viewport": "820x1180",
       "view": "overview",
       "file": "managed/overview-820x1180.png",
-      "sha256": "ddeb49028f6d8de9c71d24e42167a51b300c6d3c556a957a01ab628a871ff78c",
-      "bytes": 307271,
+      "sha256": "774eb21bac1a28197ce28ed72de383259a2f89ff2cdb74869bb21510770b3491",
+      "bytes": 307213,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -359,8 +359,8 @@
       "viewport": "820x1180",
       "view": "budget",
       "file": "managed/budget-820x1180.png",
-      "sha256": "b6e8e4c6dc6d02a0081fb9f3d932d71b985f341eca1707ea153ce38f4c227a2c",
-      "bytes": 117589,
+      "sha256": "f4509d7a4dc3b8cfcad43dba696d0701168ddd505e03c7bdf20a6cd807367345",
+      "bytes": 173152,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -368,8 +368,8 @@
       "viewport": "820x1180",
       "view": "policies",
       "file": "managed/policies-820x1180.png",
-      "sha256": "b886a36c2c518660ba7169f7a4fad3a338371842ee4f3a50eebd5465ed477248",
-      "bytes": 103423,
+      "sha256": "1ac7501186629e4688e27fb02b0baebc0c757c2ef537421d368b847489613f7c",
+      "bytes": 103419,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -377,8 +377,8 @@
       "viewport": "820x1180",
       "view": "tasks",
       "file": "managed/tasks-820x1180.png",
-      "sha256": "389c39ad9f0fa5f2e0f055549b79069a27ef7aead19839922572dbf0ad42965c",
-      "bytes": 137539,
+      "sha256": "52c27cce9936b56607d46048232499d34470b5c972b87ff75e4dabb1e2e9fe6f",
+      "bytes": 140574,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -386,8 +386,8 @@
       "viewport": "820x1180",
       "view": "task-detail",
       "file": "managed/task-detail-820x1180.png",
-      "sha256": "500fe09550480c517fdcad0d63d4ce57f0b8e90463a71f7b250b4fe4bdedd60c",
-      "bytes": 263415,
+      "sha256": "c8f141332343f2b47818e92c9ffe88502172935880f12159d6456a91f14ba909",
+      "bytes": 263461,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -395,8 +395,8 @@
       "viewport": "390x844",
       "view": "overview",
       "file": "managed/overview-390x844.png",
-      "sha256": "93163f0b47b28eec88065af612724b00855ada72808d0ec43d8370a78de5acaa",
-      "bytes": 309927,
+      "sha256": "8e04c66d2d7b8d4cf93dab0ec8f336ed356b9f56fcecd9919ef6527dcb24b2ec",
+      "bytes": 310465,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -422,8 +422,8 @@
       "viewport": "390x844",
       "view": "budget",
       "file": "managed/budget-390x844.png",
-      "sha256": "9e35c7875dc29cec3323da32f930bb9bd856320d337938f9276a297138454bd7",
-      "bytes": 121867,
+      "sha256": "959a41c649a96a5003560df24b8813aa14d4a765b37ff97af1033076078ed93d",
+      "bytes": 184305,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -431,8 +431,8 @@
       "viewport": "390x844",
       "view": "policies",
       "file": "managed/policies-390x844.png",
-      "sha256": "54f23967720b3d97a1fe110d007704c37e07fa98293ae644353ff60fc3d01764",
-      "bytes": 97128,
+      "sha256": "34d18e35c2b2a0a02825a8462b585cd3f2cfabd481c7dfa583366cda7ae0a263",
+      "bytes": 97125,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -440,8 +440,8 @@
       "viewport": "390x844",
       "view": "tasks",
       "file": "managed/tasks-390x844.png",
-      "sha256": "0920c685237bc0d42bf53b7a0cf8b239073f684af90ef3bc88754971a2852b41",
-      "bytes": 174546,
+      "sha256": "f1e10e442876584a7670f68c5397a3eede277a5948f7253c4c59e7aed480959e",
+      "bytes": 178350,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -449,8 +449,8 @@
       "viewport": "390x844",
       "view": "task-detail",
       "file": "managed/task-detail-390x844.png",
-      "sha256": "bea940d4386185058b891e6534e803c86b82ab6539cec10e910ea43ac6aa30ee",
-      "bytes": 259460,
+      "sha256": "d29d60eee18320d74a0cfd1ff59fd7741bcae92ebe9d8f0baf61a04870a47b5e",
+      "bytes": 260846,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -467,8 +467,8 @@
       "viewport": "1280x800",
       "view": "tasks",
       "file": "local/tasks-1280x800.png",
-      "sha256": "fd4b753588b645d8accfb34bf33ec962b087a4494b067ea6b1b79a64390ecd19",
-      "bytes": 155404,
+      "sha256": "3c0051c8c13cfa724ed0a6222c2f3835a968a2c27b2d499a21f1700a07cc118a",
+      "bytes": 149484,
       "stored_in": "libra-governor"
     },
     {
@@ -485,8 +485,8 @@
       "viewport": "1280x800",
       "view": "sync",
       "file": "local/sync-1280x800.png",
-      "sha256": "2fd479272b10ede88e6bb6d692c4308e999ba6d1952894aa729fdcfe7914c11a",
-      "bytes": 151893,
+      "sha256": "fba46d5f608cd50db0693e983e710308e4b56c8d49132ad1dd9af207aeb49a21",
+      "bytes": 152440,
       "stored_in": "libra-governor"
     },
     {
@@ -494,8 +494,8 @@
       "viewport": "1280x800",
       "view": "task-detail",
       "file": "local/task-detail-1280x800.png",
-      "sha256": "2440df10d75c2c9631c5a2ea1ad695323498f804e4501bcfd49b02bc0cf6cffa",
-      "bytes": 185897,
+      "sha256": "3ac583ca65d2a01daeb50a2d9691f23931ac6d7c11c2f9e8ec2a88212d1e6017",
+      "bytes": 195429,
       "stored_in": "libra-governor"
     },
     {
@@ -512,8 +512,8 @@
       "viewport": "820x1180",
       "view": "tasks",
       "file": "local/tasks-820x1180.png",
-      "sha256": "c181a04db86761bcbabc03ee8be8b4237ef601a56a57216c8b4f7d16e95562fc",
-      "bytes": 154212,
+      "sha256": "6e356e95a6acebd39abb88b715b52d5d75a34f5444580c13c07a113148f567dc",
+      "bytes": 147340,
       "stored_in": "libra-governor"
     },
     {
@@ -530,8 +530,8 @@
       "viewport": "820x1180",
       "view": "sync",
       "file": "local/sync-820x1180.png",
-      "sha256": "2cdf142d3ee75eb1c266355a875b0b57934597190b434519652bb32834cb0626",
-      "bytes": 149906,
+      "sha256": "af4f379574dc55c200bda36c3c6250a1b9d5f97ec018d30cdca7272556e7eb49",
+      "bytes": 150798,
       "stored_in": "libra-governor"
     },
     {
@@ -539,8 +539,8 @@
       "viewport": "820x1180",
       "view": "task-detail",
       "file": "local/task-detail-820x1180.png",
-      "sha256": "6f7ed040bcd49c6ee97dea977c835600bdc7c46994c15837ffd26c06f08656d7",
-      "bytes": 184503,
+      "sha256": "aa7f2540d499b66f2611f79891269d5beffedd655728fc3711ab312d3bc57324",
+      "bytes": 193455,
       "stored_in": "libra-governor"
     },
     {
@@ -557,8 +557,8 @@
       "viewport": "390x844",
       "view": "tasks",
       "file": "local/tasks-390x844.png",
-      "sha256": "662273c72d7ef801691349f4e2ddf2120d2498d1ead1aaa9569a27c05554f07f",
-      "bytes": 180690,
+      "sha256": "5c1f45d69c5e9eb84ef71aebff523f83d59784e0d9ed8fdddaaa2ef6158205ba",
+      "bytes": 182964,
       "stored_in": "libra-governor"
     },
     {
@@ -575,8 +575,8 @@
       "viewport": "390x844",
       "view": "sync",
       "file": "local/sync-390x844.png",
-      "sha256": "9a41377aa4b2ac29fe8dbe032f47a4902d88826b64755c8367a85e32b7cb4f91",
-      "bytes": 157797,
+      "sha256": "9cffd403a29aa70793d858e39adb99c4dde27d6e66019511503268821668255e",
+      "bytes": 158618,
       "stored_in": "libra-governor"
     },
     {
@@ -584,11 +584,1139 @@
       "viewport": "390x844",
       "view": "task-detail",
       "file": "local/task-detail-390x844.png",
-      "sha256": "e83d4873a11f658347e6536f8c33a0f8b6f085af58af3b155d034124951fea3a",
-      "bytes": 182316,
+      "sha256": "aa5473f5c20d603a5f141440e3d00ff63a8ae7a1337234e8a882c159960a9423",
+      "bytes": 192418,
       "stored_in": "libra-governor"
     }
   ],
+  "live_isolation": {
+    "selfhost": {
+      "passed": 20,
+      "total": 20,
+      "checks": [
+        {
+          "check": "A lists its own tasks",
+          "expected": "6 tasks",
+          "observed": "6 tasks",
+          "pass": true
+        },
+        {
+          "check": "B lists its own tasks",
+          "expected": "3 tasks",
+          "observed": "3 tasks",
+          "pass": true
+        },
+        {
+          "check": "task id sets are disjoint",
+          "expected": "0 shared",
+          "observed": "0 shared",
+          "pass": true
+        },
+        {
+          "check": "A reads its own task detail",
+          "expected": "200",
+          "observed": "200",
+          "pass": true
+        },
+        {
+          "check": "B reads its own task detail",
+          "expected": "200",
+          "observed": "200",
+          "pass": true
+        },
+        {
+          "check": "A cannot read B's task detail",
+          "expected": "404",
+          "observed": "404",
+          "pass": true
+        },
+        {
+          "check": "B cannot read A's task detail",
+          "expected": "404",
+          "observed": "404",
+          "pass": true
+        },
+        {
+          "check": "a foreign task is indistinguishable from a missing one (no existence oracle)",
+          "expected": "same status and body",
+          "observed": "404 vs 404, bodies equal: True",
+          "pass": true
+        },
+        {
+          "check": "A lists only its installations",
+          "expected": "contains A's, not B's",
+          "observed": "3 listed",
+          "pass": true
+        },
+        {
+          "check": "B lists only its installations",
+          "expected": "contains B's, not A's",
+          "observed": "1 listed",
+          "pass": true
+        },
+        {
+          "check": "A reads its own installation",
+          "expected": "200",
+          "observed": "200",
+          "pass": true
+        },
+        {
+          "check": "B reads its own policy fingerprints",
+          "expected": "200",
+          "observed": "200",
+          "pass": true
+        },
+        {
+          "check": "A cannot read B's installation",
+          "expected": "404",
+          "observed": "404",
+          "pass": true
+        },
+        {
+          "check": "B cannot read A's policy fingerprints",
+          "expected": "404",
+          "observed": "404",
+          "pass": true
+        },
+        {
+          "check": "overview counts only A's tasks",
+          "expected": "6",
+          "observed": "6",
+          "pass": true
+        },
+        {
+          "check": "overview counts only B's tasks",
+          "expected": "3",
+          "observed": "3",
+          "pass": true
+        },
+        {
+          "check": "anonymous request is refused",
+          "expected": "401",
+          "observed": "401",
+          "pass": true
+        },
+        {
+          "check": "forged session cookie is refused",
+          "expected": "401",
+          "observed": "401",
+          "pass": true
+        },
+        {
+          "check": "a bearer token does not open the console API",
+          "expected": "401",
+          "observed": "401",
+          "pass": true
+        },
+        {
+          "check": "A's credential cannot write a record for B's installation",
+          "expected": "403 installation_mismatch and B's task count unchanged",
+          "observed": "status 403, B has 3",
+          "pass": true
+        }
+      ]
+    },
+    "managed": {
+      "passed": 20,
+      "total": 20,
+      "checks": [
+        {
+          "check": "A lists its own tasks",
+          "expected": "6 tasks",
+          "observed": "6 tasks",
+          "pass": true
+        },
+        {
+          "check": "B lists its own tasks",
+          "expected": "3 tasks",
+          "observed": "3 tasks",
+          "pass": true
+        },
+        {
+          "check": "task id sets are disjoint",
+          "expected": "0 shared",
+          "observed": "0 shared",
+          "pass": true
+        },
+        {
+          "check": "A reads its own task detail",
+          "expected": "200",
+          "observed": "200",
+          "pass": true
+        },
+        {
+          "check": "B reads its own task detail",
+          "expected": "200",
+          "observed": "200",
+          "pass": true
+        },
+        {
+          "check": "A cannot read B's task detail",
+          "expected": "404",
+          "observed": "404",
+          "pass": true
+        },
+        {
+          "check": "B cannot read A's task detail",
+          "expected": "404",
+          "observed": "404",
+          "pass": true
+        },
+        {
+          "check": "a foreign task is indistinguishable from a missing one (no existence oracle)",
+          "expected": "same status and body",
+          "observed": "404 vs 404, bodies equal: True",
+          "pass": true
+        },
+        {
+          "check": "A lists only its installations",
+          "expected": "contains A's, not B's",
+          "observed": "3 listed",
+          "pass": true
+        },
+        {
+          "check": "B lists only its installations",
+          "expected": "contains B's, not A's",
+          "observed": "1 listed",
+          "pass": true
+        },
+        {
+          "check": "A reads its own installation",
+          "expected": "200",
+          "observed": "200",
+          "pass": true
+        },
+        {
+          "check": "B reads its own policy fingerprints",
+          "expected": "200",
+          "observed": "200",
+          "pass": true
+        },
+        {
+          "check": "A cannot read B's installation",
+          "expected": "404",
+          "observed": "404",
+          "pass": true
+        },
+        {
+          "check": "B cannot read A's policy fingerprints",
+          "expected": "404",
+          "observed": "404",
+          "pass": true
+        },
+        {
+          "check": "overview counts only A's tasks",
+          "expected": "6",
+          "observed": "6",
+          "pass": true
+        },
+        {
+          "check": "overview counts only B's tasks",
+          "expected": "3",
+          "observed": "3",
+          "pass": true
+        },
+        {
+          "check": "anonymous request is refused",
+          "expected": "401",
+          "observed": "401",
+          "pass": true
+        },
+        {
+          "check": "forged session cookie is refused",
+          "expected": "401",
+          "observed": "401",
+          "pass": true
+        },
+        {
+          "check": "a bearer token does not open the console API",
+          "expected": "401",
+          "observed": "401",
+          "pass": true
+        },
+        {
+          "check": "A's credential cannot write a record for B's installation",
+          "expected": "403 installation_mismatch and B's task count unchanged",
+          "observed": "status 403, B has 3",
+          "pass": true
+        }
+      ]
+    }
+  },
+  "local_dashboard_states": {
+    "data": "SYNTHETIC ledger fixtures (libra-governor docs/design/local-dashboard-state-fixtures.md); not real-provider evidence",
+    "chromium": "159.0.8154.6",
+    "screenshots": [
+      {
+        "set": "full",
+        "viewport": "1280x800",
+        "view": "budget",
+        "file": "full/budget-1280x800.png",
+        "sha256": "079d279cbad027280ee0531bf2b47835a8d4f532015951702d3eb76b1b13da80"
+      },
+      {
+        "set": "full",
+        "viewport": "1280x800",
+        "view": "tasks",
+        "file": "full/tasks-1280x800.png",
+        "sha256": "6918ae48d1125352ef8e45136c79e0abfe5f14c33a9fc182266efedf2eba746c"
+      },
+      {
+        "set": "full",
+        "viewport": "1280x800",
+        "view": "metrics",
+        "file": "full/metrics-1280x800.png",
+        "sha256": "f872168bc255a1164eef7cc0ecb9ccd520a99d6db5d9ed729664c65ca3daa330"
+      },
+      {
+        "set": "full",
+        "viewport": "1280x800",
+        "view": "sync",
+        "file": "full/sync-1280x800.png",
+        "sha256": "4b5d7d373ee4999d7d52039dd48a405309525888ba2f519fcd75039a8690e618"
+      },
+      {
+        "set": "full",
+        "viewport": "1280x800",
+        "view": "task-01",
+        "file": "full/task-01-1280x800.png",
+        "sha256": "38b569ce0ebd89c16a1e2bc00b7eafd366da38da5666dda81e9cdcbafb92495e"
+      },
+      {
+        "set": "full",
+        "viewport": "1280x800",
+        "view": "task-02",
+        "file": "full/task-02-1280x800.png",
+        "sha256": "ac56c6f172ef8be67c7332e3fea9024258cab57e04623e94075623e4758e8137"
+      },
+      {
+        "set": "full",
+        "viewport": "1280x800",
+        "view": "task-03",
+        "file": "full/task-03-1280x800.png",
+        "sha256": "fd76e38132e0389a9242238aa644d8baa079b5f63f3c5df4f7ad6604ea568a71"
+      },
+      {
+        "set": "full",
+        "viewport": "1280x800",
+        "view": "task-04",
+        "file": "full/task-04-1280x800.png",
+        "sha256": "482464638d6fd9de8fe677543947855fa40cfaaa4d7d26aae58db83176b51acc"
+      },
+      {
+        "set": "full",
+        "viewport": "1280x800",
+        "view": "task-05",
+        "file": "full/task-05-1280x800.png",
+        "sha256": "0f371f75c29a874ef35b2c60564aa67ade8761297ada36a0e4d20b27ca8bed7c"
+      },
+      {
+        "set": "full",
+        "viewport": "1280x800",
+        "view": "task-06",
+        "file": "full/task-06-1280x800.png",
+        "sha256": "1fc50f365980f71228729e2820bc065154df0af8ea92298e30ee304ed4b2e6a0"
+      },
+      {
+        "set": "full",
+        "viewport": "1280x800",
+        "view": "task-07",
+        "file": "full/task-07-1280x800.png",
+        "sha256": "4cbe9b8fb66309b738abf4ea15a626aeccfac394f3494df0b842c75d7e298d4e"
+      },
+      {
+        "set": "full",
+        "viewport": "1280x800",
+        "view": "task-08",
+        "file": "full/task-08-1280x800.png",
+        "sha256": "2c18481db217c63c78a9f33bd89072a1645305b56a074e23187a2859e234cfbb"
+      },
+      {
+        "set": "full",
+        "viewport": "1280x800",
+        "view": "task-09",
+        "file": "full/task-09-1280x800.png",
+        "sha256": "0a07587b050ca48267e498332998ee08c82c9f90efa855ea2a16140a2d7931b5"
+      },
+      {
+        "set": "full",
+        "viewport": "1280x800",
+        "view": "task-10",
+        "file": "full/task-10-1280x800.png",
+        "sha256": "688d5366e6459da925019e8d5bb03cbaba15e196d69191d7fd360233dd4885d4"
+      },
+      {
+        "set": "full",
+        "viewport": "820x1180",
+        "view": "budget",
+        "file": "full/budget-820x1180.png",
+        "sha256": "743e28f741463d7bdcbded1b5e07e26d1da5e25579289040a9074ea4e2b85e6a"
+      },
+      {
+        "set": "full",
+        "viewport": "820x1180",
+        "view": "tasks",
+        "file": "full/tasks-820x1180.png",
+        "sha256": "57ca55b5eed8f1b2613274780525d5cb371ecad0f9b097c846c45af6c627afe1"
+      },
+      {
+        "set": "full",
+        "viewport": "820x1180",
+        "view": "metrics",
+        "file": "full/metrics-820x1180.png",
+        "sha256": "2cd017f029a7e38a425a62c9ce3a2748d83fa7864f388d1eae79b812722b3a79"
+      },
+      {
+        "set": "full",
+        "viewport": "820x1180",
+        "view": "sync",
+        "file": "full/sync-820x1180.png",
+        "sha256": "31cc9b682ca8b32cd7ecf630fdb19f829b363db842929acd32b597b88c623302"
+      },
+      {
+        "set": "full",
+        "viewport": "820x1180",
+        "view": "task-01",
+        "file": "full/task-01-820x1180.png",
+        "sha256": "0f23194e4ba6d16e96fc93deb5b3ca97f1d18b1c4c2cea243383d9e01bca4c7d"
+      },
+      {
+        "set": "full",
+        "viewport": "820x1180",
+        "view": "task-02",
+        "file": "full/task-02-820x1180.png",
+        "sha256": "72b4e353e89022cb72cdda610786d43436c3de2d5c3dcf3a054b660f430dd0c6"
+      },
+      {
+        "set": "full",
+        "viewport": "820x1180",
+        "view": "task-03",
+        "file": "full/task-03-820x1180.png",
+        "sha256": "d3d3be9b3d8282fd55cec8020b61a247192faa96162c87591f0375ad271bb11c"
+      },
+      {
+        "set": "full",
+        "viewport": "820x1180",
+        "view": "task-04",
+        "file": "full/task-04-820x1180.png",
+        "sha256": "5fc9668bcb273b5c6f37a82b6d9b5b3bf00ad07f789210c8c49c622ac6ee50a2"
+      },
+      {
+        "set": "full",
+        "viewport": "820x1180",
+        "view": "task-05",
+        "file": "full/task-05-820x1180.png",
+        "sha256": "e51b600889848172470528be90fbd304ef8e2dc2a1d6eca32be1204b5d98dfa5"
+      },
+      {
+        "set": "full",
+        "viewport": "820x1180",
+        "view": "task-06",
+        "file": "full/task-06-820x1180.png",
+        "sha256": "4c65732579ad20b7b2dc329895c8fbb9b7e61a123480f6d71d1260246ed3afcb"
+      },
+      {
+        "set": "full",
+        "viewport": "820x1180",
+        "view": "task-07",
+        "file": "full/task-07-820x1180.png",
+        "sha256": "ca4b932a480aec543c5dcfb604b939f542bde985d54e39dd4801481f6f344afb"
+      },
+      {
+        "set": "full",
+        "viewport": "820x1180",
+        "view": "task-08",
+        "file": "full/task-08-820x1180.png",
+        "sha256": "37a57aaddb9b5ccbfa38dd138b809e21fbc6391e67a2a44b505474042dcdc199"
+      },
+      {
+        "set": "full",
+        "viewport": "820x1180",
+        "view": "task-09",
+        "file": "full/task-09-820x1180.png",
+        "sha256": "ff28c5cc8c8a1a517bbcd4f882f3014eb21b039aa939b75c61388875058c15b1"
+      },
+      {
+        "set": "full",
+        "viewport": "820x1180",
+        "view": "task-10",
+        "file": "full/task-10-820x1180.png",
+        "sha256": "e1046a4e3a8694386b0dd5e53618998da15d21a411ec191ae3907c6332884c6f"
+      },
+      {
+        "set": "full",
+        "viewport": "390x844",
+        "view": "budget",
+        "file": "full/budget-390x844.png",
+        "sha256": "818898cffa60e8bbebfaa594b560196dd467d575846de38088ba4e82e52b9076"
+      },
+      {
+        "set": "full",
+        "viewport": "390x844",
+        "view": "tasks",
+        "file": "full/tasks-390x844.png",
+        "sha256": "41d603a859b2b5390793f3797c15eb4b2fc4966814512ed3e764ad5d709f5fc5"
+      },
+      {
+        "set": "full",
+        "viewport": "390x844",
+        "view": "metrics",
+        "file": "full/metrics-390x844.png",
+        "sha256": "e88eb2d09d7d4656a6fbafe87caef6c0ae3c63323179d488a40cd6ae558102a5"
+      },
+      {
+        "set": "full",
+        "viewport": "390x844",
+        "view": "sync",
+        "file": "full/sync-390x844.png",
+        "sha256": "e55d61e3ea5353f5dedb5df527c61de08f45426c75a9c136e92e9b5f8323a999"
+      },
+      {
+        "set": "full",
+        "viewport": "390x844",
+        "view": "task-01",
+        "file": "full/task-01-390x844.png",
+        "sha256": "081b205be0a08971d8704c5b4b388d43b8d730ef61186e56d4a6093ecca074b4"
+      },
+      {
+        "set": "full",
+        "viewport": "390x844",
+        "view": "task-02",
+        "file": "full/task-02-390x844.png",
+        "sha256": "c86b02ee5d09dfa1c7873e9bf28e7838381300ffc94de9dfd2ff8f4ed77cf68e"
+      },
+      {
+        "set": "full",
+        "viewport": "390x844",
+        "view": "task-03",
+        "file": "full/task-03-390x844.png",
+        "sha256": "9913e2c74f101c18e896237de2a70e02718a3f1d4acbec1646a0ff7c6563c388"
+      },
+      {
+        "set": "full",
+        "viewport": "390x844",
+        "view": "task-04",
+        "file": "full/task-04-390x844.png",
+        "sha256": "d1d7d6612117f1bf7044f360bb8ca164bbe3b55e835ba0033979e68a933b01f6"
+      },
+      {
+        "set": "full",
+        "viewport": "390x844",
+        "view": "task-05",
+        "file": "full/task-05-390x844.png",
+        "sha256": "d5643c2e366ba83b3f7f9ac9440fbf299736ded7e28a18fe1baefbd8a76273df"
+      },
+      {
+        "set": "full",
+        "viewport": "390x844",
+        "view": "task-06",
+        "file": "full/task-06-390x844.png",
+        "sha256": "32042c6bb54c7340bc51b6e443f3116d6360e510bf6b17abf22fe2933e69492e"
+      },
+      {
+        "set": "full",
+        "viewport": "390x844",
+        "view": "task-07",
+        "file": "full/task-07-390x844.png",
+        "sha256": "9208b2360c0d90846c843f0360387676694f0c376d53333221812269b11c5fb5"
+      },
+      {
+        "set": "full",
+        "viewport": "390x844",
+        "view": "task-08",
+        "file": "full/task-08-390x844.png",
+        "sha256": "96bfc5e01b009f1f08b10d49d4c6ad13b69e9ead9d2a029f8c371074b8867d5d"
+      },
+      {
+        "set": "full",
+        "viewport": "390x844",
+        "view": "task-09",
+        "file": "full/task-09-390x844.png",
+        "sha256": "ec8a59ef41677439f81222dbac12cea768fb4375e540c666a841c525d4b921c3"
+      },
+      {
+        "set": "full",
+        "viewport": "390x844",
+        "view": "task-10",
+        "file": "full/task-10-390x844.png",
+        "sha256": "bdc2579c1c0121a3d99fb0b22902b9164f9398583059b5ead2e37da83a5d7750"
+      },
+      {
+        "set": "stale",
+        "viewport": "1280x800",
+        "view": "budget",
+        "file": "stale/budget-1280x800.png",
+        "sha256": "079d279cbad027280ee0531bf2b47835a8d4f532015951702d3eb76b1b13da80"
+      },
+      {
+        "set": "stale",
+        "viewport": "1280x800",
+        "view": "tasks",
+        "file": "stale/tasks-1280x800.png",
+        "sha256": "1b6b70c655a9e432ca1c29daad0e7cbf8da7cc0a45a96da72f7aefa798a0dd11"
+      },
+      {
+        "set": "stale",
+        "viewport": "1280x800",
+        "view": "metrics",
+        "file": "stale/metrics-1280x800.png",
+        "sha256": "47cb136c333a4de2b1e9393778fcffb05f13e97061b2b1a0e9bfbaf7faa33a1c"
+      },
+      {
+        "set": "stale",
+        "viewport": "1280x800",
+        "view": "sync",
+        "file": "stale/sync-1280x800.png",
+        "sha256": "4b5d7d373ee4999d7d52039dd48a405309525888ba2f519fcd75039a8690e618"
+      },
+      {
+        "set": "stale",
+        "viewport": "1280x800",
+        "view": "task-01",
+        "file": "stale/task-01-1280x800.png",
+        "sha256": "34f49925ee3ee1400158751b95fc0d49a31daa7a72d6425f9a00044322fb9513"
+      },
+      {
+        "set": "stale",
+        "viewport": "1280x800",
+        "view": "task-02",
+        "file": "stale/task-02-1280x800.png",
+        "sha256": "f54a9e0f7551aa8f505cc2fcbb07237c3eb4139a42e9b1de90984f2daa459bcc"
+      },
+      {
+        "set": "stale",
+        "viewport": "820x1180",
+        "view": "budget",
+        "file": "stale/budget-820x1180.png",
+        "sha256": "743e28f741463d7bdcbded1b5e07e26d1da5e25579289040a9074ea4e2b85e6a"
+      },
+      {
+        "set": "stale",
+        "viewport": "820x1180",
+        "view": "tasks",
+        "file": "stale/tasks-820x1180.png",
+        "sha256": "8c038e34ffb130e85c0a27d4359eb581a3a181c5826c265d2c41e09f6c2d7831"
+      },
+      {
+        "set": "stale",
+        "viewport": "820x1180",
+        "view": "metrics",
+        "file": "stale/metrics-820x1180.png",
+        "sha256": "eb502170d763a975bb1c000f5b871df2519866025a0f2ac9202d1b7745902760"
+      },
+      {
+        "set": "stale",
+        "viewport": "820x1180",
+        "view": "sync",
+        "file": "stale/sync-820x1180.png",
+        "sha256": "31cc9b682ca8b32cd7ecf630fdb19f829b363db842929acd32b597b88c623302"
+      },
+      {
+        "set": "stale",
+        "viewport": "820x1180",
+        "view": "task-01",
+        "file": "stale/task-01-820x1180.png",
+        "sha256": "aa5eaa28672e3faff7f4cccd17ad896519e95ebd156fcfc16b4c86baa2a32643"
+      },
+      {
+        "set": "stale",
+        "viewport": "820x1180",
+        "view": "task-02",
+        "file": "stale/task-02-820x1180.png",
+        "sha256": "322867e98c27cc654aa98fddf61d3eff13e8b6c20a02064dd450c013cd298320"
+      },
+      {
+        "set": "stale",
+        "viewport": "390x844",
+        "view": "budget",
+        "file": "stale/budget-390x844.png",
+        "sha256": "818898cffa60e8bbebfaa594b560196dd467d575846de38088ba4e82e52b9076"
+      },
+      {
+        "set": "stale",
+        "viewport": "390x844",
+        "view": "tasks",
+        "file": "stale/tasks-390x844.png",
+        "sha256": "f88a97dbea7b24fc58826bb42c685b5c99ba907f8c2f944bdc11d92a8a7cdda5"
+      },
+      {
+        "set": "stale",
+        "viewport": "390x844",
+        "view": "metrics",
+        "file": "stale/metrics-390x844.png",
+        "sha256": "d0e49c0e42d7ee4f5981ac21cac7a8c9e3fdd4c2bcf4e4ba79bdaba8c56d657d"
+      },
+      {
+        "set": "stale",
+        "viewport": "390x844",
+        "view": "sync",
+        "file": "stale/sync-390x844.png",
+        "sha256": "e55d61e3ea5353f5dedb5df527c61de08f45426c75a9c136e92e9b5f8323a999"
+      },
+      {
+        "set": "stale",
+        "viewport": "390x844",
+        "view": "task-01",
+        "file": "stale/task-01-390x844.png",
+        "sha256": "208779e0d6212fbea6d809054b12ae96bab7d901a891c5d45ccc3a60b2f89195"
+      },
+      {
+        "set": "stale",
+        "viewport": "390x844",
+        "view": "task-02",
+        "file": "stale/task-02-390x844.png",
+        "sha256": "7c2a0dfba869a361bf6bf70688d1e8b0e6e1254f6afa31c67c9f8d02ee30aac3"
+      },
+      {
+        "set": "empty",
+        "viewport": "1280x800",
+        "view": "budget",
+        "file": "empty/budget-1280x800.png",
+        "sha256": "079d279cbad027280ee0531bf2b47835a8d4f532015951702d3eb76b1b13da80"
+      },
+      {
+        "set": "empty",
+        "viewport": "1280x800",
+        "view": "tasks",
+        "file": "empty/tasks-1280x800.png",
+        "sha256": "7b808825ed44bfcf788561750d6427da681a536e89d1acf6b7cb4d0a7c2e31da"
+      },
+      {
+        "set": "empty",
+        "viewport": "1280x800",
+        "view": "metrics",
+        "file": "empty/metrics-1280x800.png",
+        "sha256": "608b21fb8dfad644913686fbb6ad24d5216c0f123164f35a2be78acac5757e2c"
+      },
+      {
+        "set": "empty",
+        "viewport": "1280x800",
+        "view": "sync",
+        "file": "empty/sync-1280x800.png",
+        "sha256": "4b5d7d373ee4999d7d52039dd48a405309525888ba2f519fcd75039a8690e618"
+      },
+      {
+        "set": "empty",
+        "viewport": "820x1180",
+        "view": "budget",
+        "file": "empty/budget-820x1180.png",
+        "sha256": "743e28f741463d7bdcbded1b5e07e26d1da5e25579289040a9074ea4e2b85e6a"
+      },
+      {
+        "set": "empty",
+        "viewport": "820x1180",
+        "view": "tasks",
+        "file": "empty/tasks-820x1180.png",
+        "sha256": "7169a60311ea8abd813dcddc1d76295200758445b2fb0c506e2b546163a24030"
+      },
+      {
+        "set": "empty",
+        "viewport": "820x1180",
+        "view": "metrics",
+        "file": "empty/metrics-820x1180.png",
+        "sha256": "c3186d58f2895403d57a6b45b05d73e093310b8bfc0d59a01b67c2a6a7b12184"
+      },
+      {
+        "set": "empty",
+        "viewport": "820x1180",
+        "view": "sync",
+        "file": "empty/sync-820x1180.png",
+        "sha256": "31cc9b682ca8b32cd7ecf630fdb19f829b363db842929acd32b597b88c623302"
+      },
+      {
+        "set": "empty",
+        "viewport": "390x844",
+        "view": "budget",
+        "file": "empty/budget-390x844.png",
+        "sha256": "818898cffa60e8bbebfaa594b560196dd467d575846de38088ba4e82e52b9076"
+      },
+      {
+        "set": "empty",
+        "viewport": "390x844",
+        "view": "tasks",
+        "file": "empty/tasks-390x844.png",
+        "sha256": "55da5a592a645881b64067f96846e16e8dd103e5366ca131b32a43d00173ee19"
+      },
+      {
+        "set": "empty",
+        "viewport": "390x844",
+        "view": "metrics",
+        "file": "empty/metrics-390x844.png",
+        "sha256": "ff1af78750d84fd4ef1c47c2d67284e1ce3dfa5b5bb78d3f9522e0ec43f175b0"
+      },
+      {
+        "set": "empty",
+        "viewport": "390x844",
+        "view": "sync",
+        "file": "empty/sync-390x844.png",
+        "sha256": "e55d61e3ea5353f5dedb5df527c61de08f45426c75a9c136e92e9b5f8323a999"
+      },
+      {
+        "set": "missing",
+        "viewport": "1280x800",
+        "view": "budget",
+        "file": "missing/budget-1280x800.png",
+        "sha256": "079d279cbad027280ee0531bf2b47835a8d4f532015951702d3eb76b1b13da80"
+      },
+      {
+        "set": "missing",
+        "viewport": "1280x800",
+        "view": "tasks",
+        "file": "missing/tasks-1280x800.png",
+        "sha256": "7b808825ed44bfcf788561750d6427da681a536e89d1acf6b7cb4d0a7c2e31da"
+      },
+      {
+        "set": "missing",
+        "viewport": "1280x800",
+        "view": "metrics",
+        "file": "missing/metrics-1280x800.png",
+        "sha256": "608b21fb8dfad644913686fbb6ad24d5216c0f123164f35a2be78acac5757e2c"
+      },
+      {
+        "set": "missing",
+        "viewport": "1280x800",
+        "view": "sync",
+        "file": "missing/sync-1280x800.png",
+        "sha256": "4b5d7d373ee4999d7d52039dd48a405309525888ba2f519fcd75039a8690e618"
+      },
+      {
+        "set": "missing",
+        "viewport": "820x1180",
+        "view": "budget",
+        "file": "missing/budget-820x1180.png",
+        "sha256": "743e28f741463d7bdcbded1b5e07e26d1da5e25579289040a9074ea4e2b85e6a"
+      },
+      {
+        "set": "missing",
+        "viewport": "820x1180",
+        "view": "tasks",
+        "file": "missing/tasks-820x1180.png",
+        "sha256": "7169a60311ea8abd813dcddc1d76295200758445b2fb0c506e2b546163a24030"
+      },
+      {
+        "set": "missing",
+        "viewport": "820x1180",
+        "view": "metrics",
+        "file": "missing/metrics-820x1180.png",
+        "sha256": "c3186d58f2895403d57a6b45b05d73e093310b8bfc0d59a01b67c2a6a7b12184"
+      },
+      {
+        "set": "missing",
+        "viewport": "820x1180",
+        "view": "sync",
+        "file": "missing/sync-820x1180.png",
+        "sha256": "31cc9b682ca8b32cd7ecf630fdb19f829b363db842929acd32b597b88c623302"
+      },
+      {
+        "set": "missing",
+        "viewport": "390x844",
+        "view": "budget",
+        "file": "missing/budget-390x844.png",
+        "sha256": "818898cffa60e8bbebfaa594b560196dd467d575846de38088ba4e82e52b9076"
+      },
+      {
+        "set": "missing",
+        "viewport": "390x844",
+        "view": "tasks",
+        "file": "missing/tasks-390x844.png",
+        "sha256": "55da5a592a645881b64067f96846e16e8dd103e5366ca131b32a43d00173ee19"
+      },
+      {
+        "set": "missing",
+        "viewport": "390x844",
+        "view": "metrics",
+        "file": "missing/metrics-390x844.png",
+        "sha256": "ff1af78750d84fd4ef1c47c2d67284e1ce3dfa5b5bb78d3f9522e0ec43f175b0"
+      },
+      {
+        "set": "missing",
+        "viewport": "390x844",
+        "view": "sync",
+        "file": "missing/sync-390x844.png",
+        "sha256": "e55d61e3ea5353f5dedb5df527c61de08f45426c75a9c136e92e9b5f8323a999"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "1280x800",
+        "view": "budget",
+        "file": "corrupt/budget-1280x800.png",
+        "sha256": "079d279cbad027280ee0531bf2b47835a8d4f532015951702d3eb76b1b13da80"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "1280x800",
+        "view": "tasks",
+        "file": "corrupt/tasks-1280x800.png",
+        "sha256": "2102165060d99d5eaf5dab9bb3b797578d28269f307797b199037e69bd2fb97f"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "1280x800",
+        "view": "metrics",
+        "file": "corrupt/metrics-1280x800.png",
+        "sha256": "b7b157f08cd321c4260862838f73e11a6e7b6bd764a4c73b6cb541a200136706"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "1280x800",
+        "view": "sync",
+        "file": "corrupt/sync-1280x800.png",
+        "sha256": "b703f809d6866046d327d00a1c6d4f4fec778f088cd3376cceffbd60dad18de1"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "820x1180",
+        "view": "budget",
+        "file": "corrupt/budget-820x1180.png",
+        "sha256": "743e28f741463d7bdcbded1b5e07e26d1da5e25579289040a9074ea4e2b85e6a"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "820x1180",
+        "view": "tasks",
+        "file": "corrupt/tasks-820x1180.png",
+        "sha256": "1650c04e84c6a2241c1f2214718483bfd6673252704218486735c3dd7920aaff"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "820x1180",
+        "view": "metrics",
+        "file": "corrupt/metrics-820x1180.png",
+        "sha256": "d56fc4a3fd0b9804915858e5b77c5d1622de56d8b443527acfe1df0879e08f36"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "820x1180",
+        "view": "sync",
+        "file": "corrupt/sync-820x1180.png",
+        "sha256": "ef04aff5f21bfd48622798905bb626b72005814f6f1be08b827596e580a7a5f3"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "390x844",
+        "view": "budget",
+        "file": "corrupt/budget-390x844.png",
+        "sha256": "818898cffa60e8bbebfaa594b560196dd467d575846de38088ba4e82e52b9076"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "390x844",
+        "view": "tasks",
+        "file": "corrupt/tasks-390x844.png",
+        "sha256": "381ca5765e996f004a1a848699f957491e498cf2ed6be4d5795f63c2b09e9f26"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "390x844",
+        "view": "metrics",
+        "file": "corrupt/metrics-390x844.png",
+        "sha256": "8f9eb10ad865ca17d09c6667842bee3c6b454ba4d256b69abb76964158ca6451"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "390x844",
+        "view": "sync",
+        "file": "corrupt/sync-390x844.png",
+        "sha256": "9a7e2a5e048921e2611f67f3f23c570c52defa819ebb4e96e4fd111a4c260d27"
+      },
+      {
+        "set": "offline",
+        "viewport": "1280x800",
+        "view": "offline",
+        "file": "offline/offline-1280x800.png",
+        "sha256": "895fd372e1e0ddd8694dc1b2fdfe5d1e92995f5e6f855a56ceeba2990ade8419"
+      },
+      {
+        "set": "offline",
+        "viewport": "820x1180",
+        "view": "offline",
+        "file": "offline/offline-820x1180.png",
+        "sha256": "7cef64694878cafc024ea285068d81314789fb94279067c5213627bbe55f7fb7"
+      },
+      {
+        "set": "offline",
+        "viewport": "390x844",
+        "view": "offline",
+        "file": "offline/offline-390x844.png",
+        "sha256": "526319574ad9081f970854a24396fafca77fd909de9616c279a2825a14ce87b6"
+      }
+    ],
+    "per_task_checks": {
+      "full/0": {
+        "ran_despite_cooperative_deny": false,
+        "approval_decision_not_recorded": false,
+        "verdict": "admit",
+        "overrun_class": null,
+        "cooperative_limit_wording": true,
+        "attestations_disagree": false,
+        "outcome_not_attested": true,
+        "has_unknown": true,
+        "never_bill": true,
+        "replan_count_line": "0",
+        "outcome_source": "No authoritative attestation (unverified claims do not count)"
+      },
+      "full/1": {
+        "ran_despite_cooperative_deny": false,
+        "approval_decision_not_recorded": false,
+        "verdict": "unknown",
+        "overrun_class": null,
+        "cooperative_limit_wording": true,
+        "attestations_disagree": false,
+        "outcome_not_attested": true,
+        "has_unknown": true,
+        "never_bill": true,
+        "replan_count_line": "0",
+        "outcome_source": "No authoritative attestation (unverified claims do not count)"
+      },
+      "full/2": {
+        "ran_despite_cooperative_deny": false,
+        "approval_decision_not_recorded": false,
+        "verdict": "admit",
+        "overrun_class": "No overrun",
+        "cooperative_limit_wording": true,
+        "attestations_disagree": true,
+        "outcome_not_attested": true,
+        "has_unknown": true,
+        "never_bill": true,
+        "replan_count_line": "0",
+        "outcome_source": "Attestations disagree, so the outcome is shown as unknown"
+      },
+      "full/3": {
+        "ran_despite_cooperative_deny": false,
+        "approval_decision_not_recorded": true,
+        "verdict": "approval required",
+        "overrun_class": "Unclassified overrun",
+        "cooperative_limit_wording": true,
+        "attestations_disagree": false,
+        "outcome_not_attested": true,
+        "has_unknown": true,
+        "never_bill": true,
+        "replan_count_line": "0",
+        "outcome_source": "No authoritative attestation (unverified claims do not count)"
+      },
+      "full/4": {
+        "ran_despite_cooperative_deny": true,
+        "approval_decision_not_recorded": false,
+        "verdict": "deny",
+        "overrun_class": "Avoidable overrun",
+        "cooperative_limit_wording": true,
+        "attestations_disagree": false,
+        "outcome_not_attested": false,
+        "has_unknown": true,
+        "never_bill": true,
+        "replan_count_line": "0",
+        "outcome_source": "Attested by an authoritative source: this Governor"
+      },
+      "full/5": {
+        "ran_despite_cooperative_deny": false,
+        "approval_decision_not_recorded": false,
+        "verdict": "admit",
+        "overrun_class": "No overrun",
+        "cooperative_limit_wording": true,
+        "attestations_disagree": false,
+        "outcome_not_attested": true,
+        "has_unknown": true,
+        "never_bill": true,
+        "replan_count_line": "unknown",
+        "outcome_source": "No authoritative attestation (unverified claims do not count)"
+      },
+      "full/6": {
+        "ran_despite_cooperative_deny": false,
+        "approval_decision_not_recorded": false,
+        "verdict": "admit",
+        "overrun_class": "No overrun",
+        "cooperative_limit_wording": true,
+        "attestations_disagree": false,
+        "outcome_not_attested": false,
+        "has_unknown": true,
+        "never_bill": true,
+        "replan_count_line": "3",
+        "outcome_source": "Attested by an authoritative source: an outcome provider"
+      },
+      "full/7": {
+        "ran_despite_cooperative_deny": false,
+        "approval_decision_not_recorded": false,
+        "verdict": "admit",
+        "overrun_class": "No overrun",
+        "cooperative_limit_wording": true,
+        "attestations_disagree": false,
+        "outcome_not_attested": false,
+        "has_unknown": true,
+        "never_bill": true,
+        "replan_count_line": "2",
+        "outcome_source": "Attested by an authoritative source: this Governor"
+      },
+      "full/8": {
+        "ran_despite_cooperative_deny": false,
+        "approval_decision_not_recorded": false,
+        "verdict": "not evaluated",
+        "overrun_class": "Not evaluable",
+        "cooperative_limit_wording": true,
+        "attestations_disagree": false,
+        "outcome_not_attested": true,
+        "has_unknown": true,
+        "never_bill": true,
+        "replan_count_line": "0",
+        "outcome_source": "No authoritative attestation (unverified claims do not count)"
+      },
+      "full/9": {
+        "ran_despite_cooperative_deny": false,
+        "approval_decision_not_recorded": false,
+        "verdict": "admit",
+        "overrun_class": "No overrun",
+        "cooperative_limit_wording": true,
+        "attestations_disagree": false,
+        "outcome_not_attested": false,
+        "has_unknown": true,
+        "never_bill": true,
+        "replan_count_line": "0",
+        "outcome_source": "Attested by an authoritative source: an outcome provider"
+      },
+      "stale/0": {
+        "ran_despite_cooperative_deny": false,
+        "approval_decision_not_recorded": false,
+        "verdict": "not evaluated",
+        "overrun_class": "Not evaluable",
+        "cooperative_limit_wording": true,
+        "attestations_disagree": false,
+        "outcome_not_attested": true,
+        "has_unknown": true,
+        "never_bill": true,
+        "replan_count_line": "0",
+        "outcome_source": "No authoritative attestation (unverified claims do not count)"
+      },
+      "stale/1": {
+        "ran_despite_cooperative_deny": false,
+        "approval_decision_not_recorded": false,
+        "verdict": "admit",
+        "overrun_class": "No overrun",
+        "cooperative_limit_wording": true,
+        "attestations_disagree": false,
+        "outcome_not_attested": true,
+        "has_unknown": true,
+        "never_bill": true,
+        "replan_count_line": "0",
+        "outcome_source": "No authoritative attestation (unverified claims do not count)"
+      }
+    },
+    "axe_serious_or_critical": [],
+    "axe_scanned": 32,
+    "offline": {
+      "1280x800": {
+        "says_unreachable": true,
+        "shows_task_rows": false
+      },
+      "820x1180": {
+        "says_unreachable": true,
+        "shows_task_rows": false
+      },
+      "390x844": {
+        "says_unreachable": true,
+        "shows_task_rows": false
+      }
+    },
+    "console_problems": []
+  },
   "axe_serious_or_critical": {},
   "console_problems": [],
   "parity_matrix": {
@@ -621,12 +1749,11 @@
     }
   },
   "not_verified": [
-    "Settled and estimate amounts, replan counts above zero, and deny/approval_required admission verdicts: the no-provider hook workload cannot produce them; the views show them as unknown or zero exactly as recorded",
-    "Hosted CI: unavailable for the horonomy org; all results are local",
-    "Dark theme, Firefox and WebKit: not run (Chromium, light theme only)",
-    "Cloud or production deployment: not performed and not authorized in this run; the deployments here are local Docker only",
-    "Operator re-approval of the new field-set digest: the test account approved it on test installations only; real operators must re-approve",
-    "Cross-tenant isolation: covered by the test suite, not exercised in this live run",
-    "Parity checks are text-presence checks on the rendered task detail at 1280x800, not full visual parity; the local dashboard has no per-task privacy sentence (its read-only footer is checked instead; the never-synced list is on its Sync page)"
+    "Real-provider behaviour: every workload is synthetic (no provider calls, no spend); amounts are unknown by design.",
+    "macOS peer-UID semantics of the two-principal harness (it ran only in the Linux container).",
+    "The dashboard 'stale' view state: no backend code path produces it in this build; only the component renders it.",
+    "Ledger freshness: the daemon does not report it to the dashboard; shown as 'Freshness not reported'.",
+    "Hosted CI is unavailable for the horonomy org for control-plane tooling; local results are recorded separately and are not hosted CI results.",
+    "Cloud deployment, operator digest approval and publication: not performed (plan only)."
   ]
 }
