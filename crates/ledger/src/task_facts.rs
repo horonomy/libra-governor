@@ -17,6 +17,10 @@ use crate::{DashboardTaskRow, USAGE_BASIS_FRESH_DEDUP_V1};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClosedTaskFacts {
     pub duration_ms: u64,
+    /// The duration P90 the on-time fact was computed against: `None` when the recorded
+    /// duration is corrupt (negative), so on-time is unknown. Sync reads this, not the
+    /// view-level estimate, so the dashboard and the sync record cannot disagree.
+    pub duration_p90_ms: Option<u64>,
     pub outcome: OutcomeClass,
     pub facts: TaskFacts,
     pub coverage: Coverage,
@@ -153,6 +157,11 @@ pub fn task_facts_view(row: &DashboardTaskRow) -> TaskFactsView {
         // A negative recorded duration is corrupt data, not "zero milliseconds": keep the
         // shown duration at 0 but pass no duration P90, so on-time is unknown, not met.
         let duration_valid = r.actual_duration_secs >= 0;
+        let gated_p90_ms = if duration_valid {
+            duration_p90_ms
+        } else {
+            None
+        };
         let duration_ms = u64::try_from(r.actual_duration_secs.max(0))
             .unwrap_or(0)
             .saturating_mul(1000);
@@ -182,6 +191,7 @@ pub fn task_facts_view(row: &DashboardTaskRow) -> TaskFactsView {
         });
         ClosedTaskFacts {
             duration_ms,
+            duration_p90_ms: gated_p90_ms,
             outcome,
             facts,
             coverage,
@@ -292,22 +302,30 @@ mod tests {
             let mut estimate = Estimate::cold_start();
             estimate.duration_p90_secs = Some(60);
             row.plan_estimate_json = Some(serde_json::to_string(&estimate).unwrap());
-            task_facts_view(&row).closed.unwrap().facts.on_time
+            task_facts_view(&row).closed.unwrap()
         };
+        // `on_time` and the P90 the sync record is built from must move together: the sync
+        // path reads `closed.duration_p90_ms`, so a corrupt duration is unknown in both.
+        let ok = mk(30);
         assert_eq!(
-            mk(30),
+            ok.facts.on_time,
             Some(true),
             "control: a valid in-budget duration is on time"
         );
+        assert_eq!(ok.duration_p90_ms, Some(60_000));
         assert_eq!(
-            mk(90),
+            mk(90).facts.on_time,
             Some(false),
             "control: a valid long duration is late"
         );
+        let bad = mk(-5);
         assert_eq!(
-            mk(-5),
-            None,
+            bad.facts.on_time, None,
             "corrupt duration is unknown, not 0 ms and on time"
+        );
+        assert_eq!(
+            bad.duration_p90_ms, None,
+            "sync must receive no P90 for a corrupt duration"
         );
     }
 }
