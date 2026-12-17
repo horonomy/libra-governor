@@ -4,7 +4,7 @@ Real (no mocks) run of the hybrid dashboard: two private control-plane deploymen
 each with a real, non-synthetic tenant account and a real Governor enrolled over TLS (the task
 data itself comes from synthetic hook sessions, see Workload), plus the local
 dashboard of the self-host Governor, all driven by one Chromium (159.0.8154.6, Playwright 1.65.1)
-at 1280x800, 820x1180 and 390x844 (light). Everything is local-equivalent evidence; hosted CI is
+at 1280x800, 820x1180 and 390x844 (light) and at 1280x800 and 390x844 (dark). Everything is local-equivalent evidence; hosted CI is
 unavailable for the `horonomy` organization and this is not a hosted-CI pass.
 
 `manifest.json` is the record: tested SHAs, Governor binary sha256, image id (identical for both
@@ -27,10 +27,11 @@ Workload: 6 synthetic sessions per Governor through the real Claude Code hooks (
 no spend). Both control planes received 6 task records, schema `libra.sync.task-record/0.2`.
 
 ## Result
-- 57 screenshots (console: overview, forecast, exceptions, budget, policies, tasks, task detail for
-  two deployments; local: budget, tasks, metrics, sync, task detail), 0 console errors or CSP
-  violations, 0 serious or critical Axe violations (axe-core 4.14.1, 1280x800 only; the manifest
-  lists the 19 pages scanned).
+- 95 screenshots (console: overview, forecast, exceptions, budget, policies, tasks, task
+  detail for two deployments; local: budget, tasks, metrics, sync, task detail), light at three
+  viewports and dark at two, 0 console errors or CSP violations, 0 serious or critical Axe
+  violations (axe-core 4.14.1, every captured page at every captured viewport and scheme: the
+  manifest lists the 95 scans).
 - Parity, as text-presence checks on the rendered task detail at 1280x800 (not a full visual
   comparison), every configuration: replan section, admission section, "The admission limit is
   cooperative" wording, unknown rendered as unknown, never the word "bill", no hard-cap claim. The
@@ -39,24 +40,33 @@ no spend). Both control planes received 6 task records, schema `libra.sync.task-
   list is on the Sync page).
 - The first run of this harness found a real defect: the local dashboard violated its own CSP
   (`script-src` `eval`, zod JIT). Fixed in libra-governor #371 (HORO-2903); this evidence is from
-  the fixed Governor (`95d7a9d`, binary sha256 in the manifest).
+  the fixed Governor (binary sha256 in the manifest).
 - The image build also found two defects (Node 22.12.0 could not run pnpm 11; the bundled corepack
   failed signature verification), fixed in the control-plane PR that carries this harness.
 
 ## Live cross-tenant isolation (positive and negative, real API over TLS)
-`live_isolation` in the manifest: 20 checks per deployment (self-host 20/20, managed-equivalent
-20/20). A second real tenant B sits beside tenant A in each deployment. Positive: each tenant lists
+`live_isolation` in the manifest: 23 checks per deployment (self-host 23/23, managed-equivalent
+23/23). A second real tenant B sits beside tenant A in each deployment. Positive: each tenant lists
 exactly its own tasks and installations and reads its own task, installation and policy
 fingerprints (HTTP 200). Negative: reading the other tenant's task or installation is 404 and
 indistinguishable from a missing id (no existence oracle); anonymous, forged-cookie and bearer
 requests are 401; tenant A's credential writing a record for tenant B's installation is exactly
-403 and leaves B's task count unchanged. Credentials stay in memory and never reach the record.
+403 and leaves B's task count unchanged. Also: tenant B lists exactly the task ids ingested for it; anonymous access is refused on every
+tenant-scoped read route; budget and policy views never mention the other tenant; the no-oracle
+check compares status, body and content/cache headers. Credentials stay in memory and never reach
+the record.
+
+## Control-plane outage (local authority)
+`live_outage` in the manifest: the self-host control plane is stopped while its enrolled Governor
+keeps handling real hooks. Hook exit codes and reply shapes equal the pre-outage baseline (shapes
+compare structure, not verdict text), sync stays `active` with rows pending and no gap, and after
+the control plane is restarted the backlog is delivered (control-plane tasks 6 -> 10).
 
 ## Local dashboard states (SYNTHETIC ledger fixtures, not real-provider evidence)
 `local_dashboard_states` in the manifest and `screenshots/states/`: the real `libra-governor
 dashboard` over ledgers built by the test-only generator (`docs/design/local-dashboard-state-
-fixtures.md`), six sets at 1280x800, 820x1180 and 390x844 (99 screenshots, axe at 1280x800: 0
-serious/critical, 0 console problems):
+fixtures.md`), six sets at 1280x800, 820x1180 and 390x844 (143 screenshots: light at three viewports, dark at 1280x800 and 390x844; axe on every page:
+0 serious/critical, 0 console problems):
 
 | Set | What it shows |
 |---|---|
@@ -69,14 +79,18 @@ serious/critical, 0 console problems):
 
 ## Not verified (see `not_verified` in the manifest)
 Real-provider behaviour (all workloads and fixtures are synthetic: no provider calls, no spend);
+console rendering of deny, replans, overruns and known amounts (the console workload has unknown
+amounts; those states are exercised only by the local-dashboard fixtures, which prove rendering and
+not that a daemon produced them; the outcome source "this Governor" has no production writer in
+v0.0.6); retention enforcement in a live deployment (scheduled, not run here);
 the `stale` view state (no backend path produces it in this build, only the component renders it);
 ledger freshness (not reported by the daemon); macOS peer-UID semantics of the two-principal
 harness (it ran in a Linux container: T01, T02, T10a, T11b pass); hosted CI for the control plane;
-dark theme and other browsers for the local dashboard; any cloud or production deployment;
+other browsers; any cloud or production deployment;
 real-operator digest re-approval.
 
 ## Field-set digest for operator re-approval
-`c2a27d8e3086a006e7f4c91cc61ff13ced20750a0ceeb350e81a024280af314d` (schema 0.2, Governor `95d7a9d`;
+`c2a27d8e3086a006e7f4c91cc61ff13ced20750a0ceeb350e81a024280af314d` (schema 0.2, Governor `494def0`;
 unchanged from `2f17301`). Operators must run `libra-governor sync preview --json` and
 `sync approve --expect <digest>` themselves. This run's approvals were on test installations only.
 
