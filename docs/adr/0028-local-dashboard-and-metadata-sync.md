@@ -316,6 +316,29 @@ shown**, with the count of tasks excluded for missing coverage.
 
 The golden fixtures in `schemas/sync/0.1/fixtures/` pin these definitions.
 
+#### D8a. Loop, regret and overrun are distinct signals (founder decision D5, 2026-12-17)
+
+Loop detection, post-hoc regret and an actual overrun are independently
+observable. An overrun is established only by evidence that the applicable
+budget (the task's admission P90 amount, same unit) was exceeded; a loop or
+regret signal alone never makes a task an overrun. Signals coexist: a loop, a
+regret and a failed outcome on one overrun are one overrun, classed
+`avoidable`. Unknown stays unknown: an unknown amount, P90 or unit mismatch is
+`not_evaluable` whatever loop or regret say, and an unknown regret or boundary
+crossing is not "no regret" or "no crossing". Lateness (`on_time`) is a
+separate fact and is not a cost overrun.
+
+Compatibility with gj3-v1 and schema 0.2: no definition or schema change is
+needed. The rule above is what `task_facts`, `schemas/sync/0.2/validate.py` and
+the control plane's `gj3_facts` already implement (loop and regret are read only
+inside the over-budget branch); `crates/domain/tests/gj3_signals.rs` now pins it.
+The one gap is representational: `gj3.loop_detected` is a non-nullable boolean
+in schema 0.2, so `false` means "not detected or not reported" and cannot
+express "unknown". Governor 0.0.6 never sets it (the closed signal it records is
+the `possible_tool_loop` replan trigger), so consumers must read `false` as
+"none reported", never as a measured "no loop". Making it tri-state is a schema
+0.3 candidate, not part of 0.0.6.
+
 ### D9. Sync client response handling
 
 The control plane's ingest contract (record_id is a UUID v5 dedup key;
