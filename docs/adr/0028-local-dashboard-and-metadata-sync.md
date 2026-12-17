@@ -481,11 +481,12 @@ HORO-2936. The contract is slice G1; Rust emission is slice G2 (built, below).
   running, passed through and never upgraded (D5). Anything not positively
   established is `unknown`:
   - hooks enforcement, Claude task: `admission_bounded_cooperative` only while
-    the ledger holds a hooks admission hold for this lane (a hook admitted it,
-    in any period); a task with no such hold is `unknown`. The evidence is
-    lane-level: it shows the lane was admitted, not that the final turn was.
-    A subagent session finalizing under a lane with no hold reads `unknown`
-    (fails closed);
+    the ledger holds an `active` or `settled` hooks admission hold for the main
+    executor of this lane (no `agent_id`), in any period; a task with no such
+    hold is `unknown`. A subagent-only hold does not count, and neither does a
+    `released` or `expired` hold. The evidence is lane-level: it shows the lane
+    was admitted, not that the final turn was. A subagent session finalizing
+    under a lane with no such hold reads `unknown` (fails closed);
   - gateway enforcement, Claude task: `gateway_reserved_modelled_worst_case`
     only while a `governor_held` gateway runs **and** this session has a
     gateway row in some pool, any budget period (it was routed through the
