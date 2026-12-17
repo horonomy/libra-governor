@@ -136,25 +136,38 @@ fn kill_pid_best_effort(pid: &str) {
     let _ = Command::new("kill").args(["-9", pid]).status();
 }
 
-/// Spawns `sh -c <script>` as the leader of its own process group with null
-/// stdio, so a test can later reap the shell AND every child it forked
-/// (e.g. `sleep`) without leaving an orphan holding the harness's pipes.
-fn spawn_outside_wrapper(script: &str) -> Child {
-    Command::new("sh")
+/// Spawns `sh -c <script>` with null stdio. With `own_group` it leads its own
+/// process group (so `kill_group_and_reap` can reap every child it forked);
+/// without it, it stays in the test runner's group, exactly where a wrapper
+/// that wrongly signalled its own group would also hit it.
+fn spawn_outside_wrapper(script: &str, own_group: bool) -> Child {
+    let mut command = Command::new("sh");
+    command
         .args(["-c", script])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()
-        .expect("spawn process outside any wrapper")
+        .stderr(Stdio::null());
+    if own_group {
+        command.process_group(0);
+    }
+    command.spawn().expect("spawn process outside any wrapper")
 }
 
-/// Kills the whole process group led by `child` (see `spawn_outside_wrapper`).
+/// Kills the process group led by `child`. Only for a child spawned with
+/// `own_group = true`; the group of any other child is the test runner's own.
 fn kill_group_and_reap(child: &mut Child) {
     let _ = Command::new("kill")
         .args(["-9", "--", &format!("-{}", child.id())])
         .status();
+    let _ = child.wait();
+}
+
+/// Kills `child` and its direct children by pid, never by group. For a child
+/// that shares the test runner's process group.
+fn kill_tree_by_pid_and_reap(child: &mut Child) {
+    let pid = child.id().to_string();
+    let _ = Command::new("pkill").args(["-KILL", "-P", &pid]).status();
+    let _ = child.kill();
     let _ = child.wait();
 }
 
@@ -518,10 +531,15 @@ fn ac4_sigterm_to_the_wrapper_never_reaches_a_decoy_or_an_escapee() {
     sandbox.write_config(&launcher_config(1));
 
     let decoy_marker = sandbox.state.path().join("decoy.marker");
-    let mut decoy = spawn_outside_wrapper(&format!(
-        "trap \"touch '{}'; exit 0\" TERM; while true; do sleep 1; done",
-        decoy_marker.display()
-    ));
+    // Deliberately in the runner's process group (as the wrapper is): a wrapper
+    // that signalled its own group would then reach this decoy and fail below.
+    let mut decoy = spawn_outside_wrapper(
+        &format!(
+            "trap \"touch '{}'; exit 0\" TERM; while true; do sleep 1; done",
+            decoy_marker.display()
+        ),
+        false,
+    );
 
     let started = sandbox.state.path().join("started");
     let checkpoint = sandbox.state.path().join("checkpoint");
@@ -542,7 +560,9 @@ fn ac4_sigterm_to_the_wrapper_never_reaches_a_decoy_or_an_escapee() {
     let mut w1 = sandbox.spawn_run(&["run", "--pool", "agents", "--", "sh", "-c", &script]);
     assert!(wait_for_marker(&started, BOUNDED_WAIT), "job never started");
     assert!(
-        wait_for_marker(&escapee_pid_file, BOUNDED_WAIT),
+        wait_for(BOUNDED_WAIT, || std::fs::read_to_string(&escapee_pid_file)
+            .map(|c| !c.trim().is_empty())
+            .unwrap_or(false)),
         "escapee grandchild never recorded its own pid"
     );
 
@@ -577,7 +597,7 @@ fn ac4_sigterm_to_the_wrapper_never_reaches_a_decoy_or_an_escapee() {
         .args(["-KILL", "-P", &escapee_pid])
         .status();
     kill_pid_best_effort(&escapee_pid);
-    kill_group_and_reap(&mut decoy);
+    kill_tree_by_pid_and_reap(&mut decoy);
 }
 
 #[test]
@@ -768,7 +788,8 @@ fn ac5_a_process_started_outside_the_wrapper_is_never_governed() {
     assert!(wait_for_marker(&m1, BOUNDED_WAIT));
 
     let stub_marker = sandbox.state.path().join("stub.marker");
-    let mut stub = spawn_outside_wrapper(&format!("touch '{}'; sleep 5", stub_marker.display()));
+    let mut stub =
+        spawn_outside_wrapper(&format!("touch '{}'; sleep 5", stub_marker.display()), true);
     assert!(
         wait_for_marker(&stub_marker, BOUNDED_WAIT),
         "a process Libra never admitted must still be free to run"
