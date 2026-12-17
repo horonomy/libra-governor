@@ -46,7 +46,10 @@ function TaskContent({ task }: { task: TaskT }): ReactNode {
           <Fact label="Outcome source">{provenanceText(task)}</Fact>
           <Fact label="Started">{formatTime(task.started_at)}</Fact>
           <Fact label="Closed">{task.closed_at ? formatTime(task.closed_at) : task.state === "open" ? "still open" : "unknown"}</Fact>
-          <Fact label="Duration">{formatDuration(task.duration_ms)}</Fact>
+          <Fact label="Duration">
+            {formatDuration(task.duration_ms)}
+            <p className="lb-note">recorded in whole seconds</p>
+          </Fact>
           <Fact label="Ledger freshness">
             <Pill tone={fresh.tone}>{fresh.text}</Pill>
           </Fact>

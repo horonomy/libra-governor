@@ -19,7 +19,8 @@ export function formatTime(iso: string | null | undefined): string {
 
 export function formatDuration(ms: number | null | undefined): string {
   if (ms === null || ms === undefined) return "unknown";
-  if (ms < 1000) return `${ms} ms`;
+  // Durations are recorded in whole seconds, so a sub-second value is a rounding artefact, not a measurement.
+  if (ms < 1000) return "< 1 s";
   const s = Math.round(ms / 1000);
   if (s < 60) return `${s} s`;
   const m = Math.floor(s / 60);

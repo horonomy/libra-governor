@@ -39,7 +39,7 @@ describe("Budget", () => {
   it("shows cap, settled, held, available with basis, a cooperative label and freshness", async () => {
     renderApp("/budget");
     const amounts = await screen.findByRole("region", { name: "Amounts" });
-    for (const label of ["Monthly cap", "Settled", "Held", "Available"]) expect(within(amounts).getByText(label)).toBeInTheDocument();
+    for (const label of ["Monthly budget (cooperative limit)", "Settled", "Held", "Available"]) expect(within(amounts).getByText(label)).toBeInTheDocument();
     expect(within(amounts).getByText("$200.00")).toBeInTheDocument();
     expect(within(amounts).getByText("held, not spent")).toBeInTheDocument();
     const g = screen.getByRole("region", { name: "Guarantee" });

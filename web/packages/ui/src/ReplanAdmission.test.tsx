@@ -68,7 +68,7 @@ describe("ReplanSection", () => {
 
   it("marks escalation as inferred", () => {
     const { container } = render(<ReplanSection replan={{ ...block, final_state: "escalated_awaiting_approval" }} />);
-    expect(container).toHaveTextContent("inferred from the replan budget");
+    expect(container).toHaveTextContent("inferred from the budget; approval is not recorded");
   });
 });
 
