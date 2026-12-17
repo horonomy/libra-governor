@@ -289,12 +289,9 @@ mod tests {
             );
             r.actual_duration_secs = secs;
             let mut row = row(Some(r), Some("completed"));
-            row.plan_estimate_json = Some(
-                r#"{"duration_p50_secs":30,"duration_p80_secs":50,"duration_p90_secs":60,
-                "resource_p50":null,"resource_p80":null,"resource_p90":null,
-                "confidence":"low","sample_count":0,"cold_start":true}"#
-                    .to_string(),
-            );
+            let mut estimate = Estimate::cold_start();
+            estimate.duration_p90_secs = Some(60);
+            row.plan_estimate_json = Some(serde_json::to_string(&estimate).unwrap());
             task_facts_view(&row).closed.unwrap().facts.on_time
         };
         assert_eq!(
