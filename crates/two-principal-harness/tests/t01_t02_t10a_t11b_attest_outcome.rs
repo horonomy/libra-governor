@@ -175,8 +175,13 @@ fn t01_forgery_never_produces_an_agent_originated_authoritative_row() {
         &LG_AGENT,
         "sqlite3",
         &[
+            // Read-only: a missing ledger must fail the control, not be created by sqlite3.
+            "-readonly",
             same_ledger.as_str(),
-            "SELECT COUNT(*) FROM outcome_attestations;",
+            // Not `outcome_attestations`: a bare daemon start leaves no migrated
+            // tables, and this control only has to show the agent CAN open a
+            // ledger in its own same-UID state dir (the provider's is refused).
+            "SELECT COUNT(*) FROM sqlite_master;",
         ],
         &[("PATH", PATH_ENV), ("HOME", "/home/lg-agent")],
     );
