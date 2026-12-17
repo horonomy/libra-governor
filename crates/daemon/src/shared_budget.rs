@@ -746,8 +746,9 @@ fn is_claude_for_guarantee(provider: Option<&str>) -> bool {
 /// - the file changed since the daemon started (so the mode in force at admit
 ///   may not be the one in force now): `unknown`;
 /// - hooks enforcement, Claude task: the cooperative label only while the
-///   ledger holds a hooks admission hold for this lane (a hook admitted it),
-///   else `unknown`; never a hard-cap label. The evidence is lane-level, in
+///   ledger holds an active or settled hooks admission hold for the lane's
+///   main executor (a hook admitted it; subagent-only, released and expired
+///   holds do not count), else `unknown`; never a hard-cap label. The evidence is lane-level, in
 ///   any period; it does not prove the final turn was admitted;
 /// - gateway enforcement, Claude task: the gateway label only while a
 ///   `governor_held` gateway runs AND this session has a gateway row in some

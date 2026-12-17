@@ -1328,10 +1328,14 @@ impl LedgerStore {
         Ok(found != 0)
     }
 
-    /// Whether `principal_id` holds a hooks admission hold (a non-gateway,
-    /// non-charge reservation row, in any state) for the lane `session_id` in
-    /// ANY pool. This is the ledger's evidence that a hook admitted the lane
-    /// at all; it is lane-level, not per turn. Read-only.
+    /// Whether `principal_id` holds a hooks admission hold for the MAIN
+    /// executor of the lane `session_id` in ANY pool: a non-gateway, non-charge
+    /// reservation row with no `agent_id` whose state is `active` or `settled`.
+    /// A subagent-only hold (`agent_id` set) does not count, and neither does a
+    /// `released` or `expired` hold (the admission was given back or lapsed
+    /// without being used, so it is not evidence the task ran admitted). This
+    /// is the ledger's evidence that a hook admitted the lane; it is
+    /// lane-level, not per turn. Read-only.
     pub fn has_hook_admission_for_session(
         &self,
         principal_id: &PrincipalId,
@@ -1340,6 +1344,8 @@ impl LedgerStore {
         let found: i64 = self.conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM shared_pool_reservations
              WHERE principal_id = ?1 AND session_id = ?2
+               AND agent_id IS NULL
+               AND state IN ('active', 'settled')
                AND is_charge = 0 AND COALESCE(charge_source, '') <> 'gateway')",
             rusqlite::params![principal_id.0, session_id],
             |row| row.get(0),
