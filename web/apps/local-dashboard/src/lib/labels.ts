@@ -25,7 +25,9 @@ export const OUTCOME_SOURCE_LABEL: Record<NonNullable<S["TaskOutcomeProvenance"]
 export const OVERRUN_LABEL: Record<S["TaskGj3"]["overrun_class"], { name: string; explain: string }> = {
   none: { name: "No overrun", explain: "Settled at or under the admission P90." },
   rational: { name: "Rational overrun", explain: "Over the P90 on a successful outcome with no unauthorised boundary crossing." },
-  avoidable: { name: "Avoidable overrun", explain: "Over the P90 on failure or abandonment, with loop detection, or with post-hoc regret." },
+  avoidable: { name: "Avoidable overrun", explain:
+      "Over the P90 and either failed or abandoned, or flagged by loop detection or post-hoc regret. This version records only failure or abandonment as evidence: loop detection and post-hoc regret are never set, so they cannot raise it.",
+  },
   unclassified: {
     name: "Unclassified overrun",
     explain: "Over the P90, but the outcome is not confirmed or fits no class. Most overruns land here on a single-user install.",
