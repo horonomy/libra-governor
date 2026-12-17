@@ -4,7 +4,7 @@ Real (no mocks) run of the hybrid dashboard: two private control-plane deploymen
 each with a real, non-synthetic tenant account and a real Governor enrolled over TLS (the task
 data itself comes from synthetic hook sessions, see Workload), plus the local
 dashboard of the self-host Governor, all driven by one Chromium (159.0.8154.6, Playwright 1.65.1)
-at 1280x800, 820x1180 and 390x844 (light). Everything is local-equivalent evidence; hosted CI is
+at 1280x800, 820x1180 and 390x844 (light) and 1280x800 and 390x844 (dark). Everything is local-equivalent evidence; hosted CI is
 unavailable for the `horonomy` organization and this is not a hosted-CI pass.
 
 `manifest.json` is the record: tested SHAs, Governor binary sha256, image id (identical for both
@@ -27,10 +27,11 @@ Workload: 6 synthetic sessions per Governor through the real Claude Code hooks (
 no spend). Both control planes received 6 task records, schema `libra.sync.task-record/0.2`.
 
 ## Result
-- 57 screenshots (console: overview, forecast, exceptions, budget, policies, tasks, task detail for
-  two deployments; local: budget, tasks, metrics, sync, task detail), 0 console errors or CSP
-  violations, 0 serious or critical Axe violations (axe-core 4.14.1, 1280x800 only; the manifest
-  lists the 19 pages scanned).
+- 95 screenshots (console: overview, forecast, exceptions, budget, policies, tasks, task
+  detail for two deployments; local: budget, tasks, metrics, sync, task detail), light at three
+  viewports and dark at two, 0 console errors or CSP violations, 0 serious or critical Axe
+  violations (axe-core 4.14.1, every captured page at every captured viewport and scheme: the manifest
+  lists the 95 scans).
 - Parity, as text-presence checks on the rendered task detail at 1280x800 (not a full visual
   comparison), every configuration: replan section, admission section, "The admission limit is
   cooperative" wording, unknown rendered as unknown, never the word "bill", no hard-cap claim. The
