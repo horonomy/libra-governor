@@ -1043,6 +1043,92 @@ mod sync_guarantee {
         );
     }
 
+    fn set_hold_state(fx: &Fx, session: &str, state: &str) {
+        let conn = rusqlite::Connection::open(&fx.config.ledger_path).unwrap();
+        let n = conn
+            .execute(
+                "UPDATE shared_pool_reservations SET state = ?1 WHERE session_id = ?2 AND is_charge = 0",
+                rusqlite::params![state, session],
+            )
+            .unwrap();
+        assert_eq!(n, 1, "exactly one hold row for the lane");
+    }
+
+    #[test]
+    fn a_subagent_only_hold_does_not_label_the_main_task_cooperative() {
+        let mut fx = Fx::new("hooks");
+        let outcome = fx.sb(SharedBudgetRequest::Admit {
+            session_id: "s1".to_string(),
+            agent_id: Some("sub-1".to_string()),
+            prompt_id: None,
+            provider: None,
+        });
+        assert!(matches!(outcome, SharedBudgetOutcome::Allowed { .. }));
+        assert_eq!(label(&fx, "s1", Some("claude-code")), G::Unknown);
+        // The main executor's own admission does count.
+        assert!(matches!(
+            fx.admit("s1"),
+            SharedBudgetOutcome::Allowed { .. }
+        ));
+        assert_eq!(
+            label(&fx, "s1", Some("claude-code")),
+            G::AdmissionBoundedCooperative
+        );
+    }
+
+    #[test]
+    fn a_hooks_style_hold_does_not_make_a_gateway_mode_session_routed() {
+        let mut fx = Fx::new("hooks");
+        assert!(matches!(
+            fx.admit("s1"),
+            SharedBudgetOutcome::Allowed { .. }
+        ));
+        fx.set_mode("gateway");
+        let rt = SharedBudgetRuntime::load(fx.dir.path()).with_clock(fx.clock.clone());
+        rt.set_gateway_run(GatewayRun::GovernorHeld);
+        assert_eq!(
+            running_sync_guarantee(&fx.ledger, &rt, "s1", Some("claude-code")),
+            G::Unknown
+        );
+    }
+
+    #[test]
+    fn a_hooks_hold_from_a_prior_period_still_counts() {
+        let mut fx = Fx::new("hooks");
+        assert!(matches!(
+            fx.admit("s1"),
+            SharedBudgetOutcome::Allowed { .. }
+        ));
+        fx.clock.set(t("2027-02-20T12:00:00Z"));
+        assert_eq!(
+            label(&fx, "s1", Some("claude-code")),
+            G::AdmissionBoundedCooperative
+        );
+    }
+
+    #[test]
+    fn only_an_active_or_settled_hold_counts_not_a_released_or_expired_one() {
+        let mut fx = Fx::new("hooks");
+        assert!(matches!(
+            fx.admit("s1"),
+            SharedBudgetOutcome::Allowed { .. }
+        ));
+        for (state, counts) in [
+            ("settled", true),
+            ("released", false),
+            ("expired", false),
+            ("active", true),
+        ] {
+            set_hold_state(&fx, "s1", state);
+            let expected = if counts {
+                G::AdmissionBoundedCooperative
+            } else {
+                G::Unknown
+            };
+            assert_eq!(label(&fx, "s1", Some("claude-code")), expected, "{state}");
+        }
+    }
+
     #[test]
     fn a_routed_gateway_session_stays_routed_after_a_budget_period_rollover() {
         let mut fx = Fx::gateway();
