@@ -24,7 +24,9 @@ SPKI pin. The keychain and `/etc/hosts` are untouched; keys never leave the scra
 Each Governor was enrolled with a credential piped from `libra-cp installation create`, previewed
 (`sync preview --json`), and approved with `sync approve --expect <digest>` before any workload.
 Workload: 6 synthetic sessions per Governor through the real Claude Code hooks (no provider calls,
-no spend). Both control planes received 6 task records, schema `libra.sync.task-record/0.2`.
+no spend). Both control planes received 6 task records, schema `libra.sync.task-record/0.2`
+(the outage check later runs 4 more self-host sessions, so the self-host tenant ends at 10; the
+isolation check runs before it).
 
 ## Result
 - 114 screenshots (console: overview, forecast, exceptions, budget, policies, tasks, task
@@ -42,12 +44,13 @@ no spend). Both control planes received 6 task records, schema `libra.sync.task-
   (`script-src` `eval`, zod JIT). Fixed in libra-governor #371 (HORO-2903); this evidence is from
   the fixed Governor (binary sha256 in the manifest).
 - The image build also found two defects (Node 22.12.0 could not run pnpm 11; the bundled corepack
-  failed signature verification), fixed in the control-plane PR that carries this harness.
+  failed signature verification), fixed in libra-control-plane #24.
 
 ## Live cross-tenant isolation (positive and negative, real API over TLS)
 `live_isolation` in the manifest: 23 checks per deployment (self-host 23/23, managed-equivalent
 23/23). A second real tenant B sits beside tenant A in each deployment. Positive: each tenant lists
-exactly its own tasks and installations and reads its own task, installation and policy
+its own tasks and installations (tenant A by count and membership, tenant B by the exact set
+of ingested task ids) and reads its own task, installation and policy
 fingerprints (HTTP 200). Negative: reading the other tenant's task or installation is 404 and
 indistinguishable from a missing id (no existence oracle); anonymous, forged-cookie and bearer
 requests are 401; tenant A's credential writing a record for tenant B's installation is exactly
@@ -78,7 +81,7 @@ axe on every page:
 | empty | a ledger with no tasks |
 | missing | no ledger file: "No tasks recorded yet" |
 | corrupt | an unreadable ledger: red "Unavailable" card (wording is imprecise: says the schema is not current, tracked in HORO-2944) |
-| offline | server stopped after load: the page says the dashboard server is unreachable and shows no rows (all three viewports) |
+| offline | server stopped after load: the page says the dashboard server is unreachable and shows no rows (all three viewports; light only, no dark variant) |
 
 ## Not verified (see `not_verified` in the manifest)
 Real-provider behaviour (all workloads and fixtures are synthetic: no provider calls, no spend);
