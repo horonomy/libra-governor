@@ -4,7 +4,7 @@ Real (no mocks) run of the hybrid dashboard: two private control-plane deploymen
 each with a real, non-synthetic tenant account and a real Governor enrolled over TLS (the task
 data itself comes from synthetic hook sessions, see Workload), plus the local
 dashboard of the self-host Governor, all driven by one Chromium (159.0.8154.6, Playwright 1.65.1)
-at 1280x800, 820x1180 and 390x844 (light) and at 1280x800 and 390x844 (dark). Everything is local-equivalent evidence; hosted CI is
+at 1280x800, 820x1180 and 390x844 (light and dark). Everything is local-equivalent evidence; hosted CI is
 unavailable for the `horonomy` organization and this is not a hosted-CI pass.
 
 `manifest.json` is the record: tested SHAs, Governor binary sha256, image id (identical for both
@@ -27,11 +27,11 @@ Workload: 6 synthetic sessions per Governor through the real Claude Code hooks (
 no spend). Both control planes received 6 task records, schema `libra.sync.task-record/0.2`.
 
 ## Result
-- 95 screenshots (console: overview, forecast, exceptions, budget, policies, tasks, task
-  detail for two deployments; local: budget, tasks, metrics, sync, task detail), light at three
-  viewports and dark at two, 0 console errors or CSP violations, 0 serious or critical Axe
-  violations (axe-core 4.14.1, every captured page at every captured viewport and scheme: the
-  manifest lists the 95 scans).
+- 114 screenshots (console: overview, forecast, exceptions, budget, policies, tasks, task
+  detail for two deployments; local: budget, tasks, metrics, sync, task detail), light and dark at
+  three viewports, 0 console errors or CSP violations, 0 serious or critical Axe violations
+  (axe-core 4.14.1, every captured page at every captured viewport and scheme: the
+  manifest lists the 114 scans).
 - Parity, as text-presence checks on the rendered task detail at 1280x800 (not a full visual
   comparison), every configuration: replan section, admission section, "The admission limit is
   cooperative" wording, unknown rendered as unknown, never the word "bill", no hard-cap claim. The
@@ -58,14 +58,17 @@ the record.
 
 ## Control-plane outage (local authority)
 `live_outage` in the manifest: the self-host control plane is stopped while its enrolled Governor
-keeps handling real hooks. Hook exit codes and reply shapes equal the pre-outage baseline (shapes
-compare structure, not verdict text), sync stays `active` with rows pending and no gap, and after
+keeps handling real hooks. Hook exit codes equal the pre-outage baseline, the preflight ran (not skipped) within a latency
+budget, and the preflight headline and draft completion contract text are identical (ids, timings
+and the history-dependent estimate line are not compared). A blocking or deny decision during the
+outage is NOT exercised (no shared budget or denying policy is configured). Sync stays `active` with rows pending and no gap, and after
 the control plane is restarted the backlog is delivered (control-plane tasks 6 -> 10).
 
 ## Local dashboard states (SYNTHETIC ledger fixtures, not real-provider evidence)
 `local_dashboard_states` in the manifest and `screenshots/states/`: the real `libra-governor
 dashboard` over ledgers built by the test-only generator (`docs/design/local-dashboard-state-
-fixtures.md`), six sets at 1280x800, 820x1180 and 390x844 (143 screenshots: light at three viewports, dark at 1280x800 and 390x844; axe on every page:
+fixtures.md`), six sets at 1280x800, 820x1180 and 390x844 (165 screenshots: light and dark at three viewports (dark: navigation views and the first task);
+axe on every page:
 0 serious/critical, 0 console problems):
 
 | Set | What it shows |
@@ -82,7 +85,10 @@ Real-provider behaviour (all workloads and fixtures are synthetic: no provider c
 console rendering of deny, replans, overruns and known amounts (the console workload has unknown
 amounts; those states are exercised only by the local-dashboard fixtures, which prove rendering and
 not that a daemon produced them; the outcome source "this Governor" has no production writer in
-v0.0.6); retention enforcement in a live deployment (scheduled, not run here);
+v0.0.6); retention enforcement in a live deployment (scheduled, not run here); loop detection (Governor
+0.0.6 does not set the `loop_detected` flag; the console shows it as none reported, and the
+possible-tool-loop replan trigger is the loop signal it records; mapping loops to the overrun
+class awaits a founder decision);
 the `stale` view state (no backend path produces it in this build, only the component renders it);
 ledger freshness (not reported by the daemon); macOS peer-UID semantics of the two-principal
 harness (it ran in a Linux container: T01, T02, T10a, T11b pass); hosted CI for the control plane;
