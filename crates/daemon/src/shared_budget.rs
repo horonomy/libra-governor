@@ -745,12 +745,25 @@ fn is_claude_for_guarantee(provider: Option<&str>) -> bool {
 /// - an invalid file: `unknown`;
 /// - the file changed since the daemon started (so the mode in force at admit
 ///   may not be the one in force now): `unknown`;
-/// - hooks enforcement, Claude task: the cooperative label, never a hard-cap one;
+/// - hooks enforcement, Claude task: the cooperative label only while the
+///   ledger holds an active or settled hooks admission hold for the lane's
+///   main executor (a hook admitted it; subagent-only, released and expired
+///   holds do not count), else `unknown`; never a hard-cap label. The evidence is lane-level, in
+///   any period; it does not prove the final turn was admitted;
 /// - gateway enforcement, Claude task: the gateway label only while a
-///   `governor_held` gateway runs AND this session has a gateway row in the
-///   current pool (it was routed through the gateway), else `unknown`;
+///   `governor_held` gateway runs AND this session has a gateway row in some
+///   pool (it was routed through the gateway; any period, so a budget-period
+///   rollover between routing and finalize does not erase it), else `unknown`;
 /// - any non-Claude (Codex) task: `unknown`; no evidence that its lane was
 ///   cooperatively admitted for this task is read here.
+///
+/// `session_id` is the raw lane id. A subagent session that finalizes under a
+/// derived lane has no row under the raw id, so it reads `unknown` (fails
+/// closed): the evidence is looked up under exactly the id given here.
+///
+/// The enterprise label `admission-bounded-cooperative-authority-reserved` is
+/// mapped by the protocol helper but never produced here: enterprise-registered
+/// tasks in hooks mode get the plain cooperative label.
 pub fn running_sync_guarantee(
     ledger: &LedgerStore,
     rt: &SharedBudgetRuntime,
@@ -759,16 +772,23 @@ pub fn running_sync_guarantee(
 ) -> libra_governor_domain::sync_record::SyncGuarantee {
     let effective = rt.effective();
     let claude_task = is_claude_for_guarantee(provider);
-    // Only a gateway-mode Claude task needs the ledger: was it routed?
-    let routed = match &effective.state {
-        SharedBudgetFileState::Valid(cfg) if cfg.enforcement == Enforcement::Gateway => {
-            claude_task
-                // `None` is the Claude lane (the raw session id), whichever
-                // spelling the caller used for the provider.
-                && client_lane(session_id, None)
-                    .ok()
-                    .and_then(|lane| session_is_routed(ledger, rt, cfg, &lane).ok())
-                    .unwrap_or(false)
+    // Only a Claude task in a valid file needs the ledger: did a hook admit
+    // it (hooks) or was it routed (gateway)?
+    let admitted = match &effective.state {
+        SharedBudgetFileState::Valid(cfg) if claude_task => {
+            // `None` is the Claude lane (the raw session id), whichever
+            // spelling the caller used for the provider.
+            client_lane(session_id, None)
+                .ok()
+                .and_then(|lane| match cfg.enforcement {
+                    Enforcement::Hooks => ledger
+                        .has_hook_admission_for_session(&principal(), &lane)
+                        .ok(),
+                    Enforcement::Gateway => ledger
+                        .has_gateway_row_for_session_in_any_pool(&principal(), &lane)
+                        .ok(),
+                })
+                .unwrap_or(false)
         }
         _ => false,
     };
@@ -777,7 +797,7 @@ pub fn running_sync_guarantee(
         effective.changed_since_start,
         rt.gateway_run(),
         claude_task,
-        routed,
+        admitted,
     )
 }
 
@@ -787,7 +807,7 @@ fn sync_guarantee_for_state(
     changed_since_start: bool,
     gateway: GatewayRun,
     claude_task: bool,
-    routed: bool,
+    admitted: bool,
 ) -> libra_governor_domain::sync_record::SyncGuarantee {
     use libra_governor_domain::sync_record::SyncGuarantee;
     if changed_since_start {
@@ -798,10 +818,11 @@ fn sync_guarantee_for_state(
         SharedBudgetFileState::Invalid(_) => SyncGuarantee::Unknown,
         SharedBudgetFileState::Valid(_) if !claude_task => SyncGuarantee::Unknown,
         SharedBudgetFileState::Valid(cfg) => match cfg.enforcement {
-            Enforcement::Hooks => {
+            Enforcement::Hooks if admitted => {
                 libra_governor_protocol::sync_guarantee_for_label(SHARED_BUDGET_GUARANTEE)
             }
-            Enforcement::Gateway if gateway == GatewayRun::GovernorHeld && routed => {
+            Enforcement::Hooks => SyncGuarantee::Unknown,
+            Enforcement::Gateway if gateway == GatewayRun::GovernorHeld && admitted => {
                 libra_governor_protocol::sync_guarantee_for_label(SHARED_BUDGET_GUARANTEE_GATEWAY)
             }
             Enforcement::Gateway => SyncGuarantee::Unknown,

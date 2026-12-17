@@ -480,10 +480,18 @@ HORO-2936. The contract is slice G1; Rust emission is slice G2 (built, below).
   label the shared-budget status document would emit for the mode that was
   running, passed through and never upgraded (D5). Anything not positively
   established is `unknown`:
-  - hooks enforcement, Claude task: `admission_bounded_cooperative`;
+  - hooks enforcement, Claude task: `admission_bounded_cooperative` only while
+    the ledger holds an `active` or `settled` hooks admission hold for the main
+    executor of this lane (no `agent_id`), in any period; a task with no such
+    hold is `unknown`. A subagent-only hold does not count, and neither does a
+    `released` or `expired` hold. The evidence is lane-level: it shows the lane
+    was admitted, not that the final turn was. A subagent session finalizing
+    under a lane with no such hold reads `unknown` (fails closed);
   - gateway enforcement, Claude task: `gateway_reserved_modelled_worst_case`
     only while a `governor_held` gateway runs **and** this session has a
-    gateway row in the current pool (it was routed through the gateway); a
+    gateway row in some pool, any budget period (it was routed through the
+    gateway; a period rollover between routing and finalize does not erase
+    that, a pinned test covers it); a
     session that bypassed the gateway, or a gateway that is configured but not
     held (`GatewayUnavailable`), gives `unknown`;
   - a shared-budget file that changed since the daemon started gives `unknown`
@@ -500,7 +508,8 @@ HORO-2936. The contract is slice G1; Rust emission is slice G2 (built, below).
   spelling) are both the Claude provider; settlement, heartbeat and lane
   handling are unchanged and still match `claude-code` alone. The enum is unchanged, so the digest is unchanged. The
   enterprise slug `admission_bounded_cooperative_authority_reserved` is mapped
-  in the protocol helper but never emitted by the daemon in this slice:
+  in the protocol helper but never emitted by the daemon in this slice
+  (a comment on `running_sync_guarantee` says so):
   enterprise-registered tasks in hooks mode get plain cooperative.
 - **Month-end projections** (a forward projection of spend) remain future
   roadmap, not removed: they need a cap, open tasks and pool state, which no
