@@ -78,11 +78,30 @@ impl LedgerReadModel {
         }
         match LedgerStore::open_read_only(path) {
             Ok(store) => Ok(LedgerOpen::Ready(store)),
-            Err(LedgerError::SchemaNotCurrent { .. }) => Ok(LedgerOpen::Unavailable(
-                "the ledger schema is not current; run a writing command or the daemon once".into(),
+            // `open_read_only` reads a missing or unreadable `schema_migrations`
+            // table as version 0, so version 0 means "not a readable Libra
+            // ledger", never "an old schema that a migration would fix".
+            Err(LedgerError::SchemaNotCurrent { found: 0, .. }) => Ok(LedgerOpen::Unavailable(
+                "the ledger could not be read: it is empty, damaged or not a Libra ledger \
+                 (the dashboard never changes it)"
+                    .into(),
             )),
+            Err(LedgerError::SchemaNotCurrent { found, expected }) if found < expected => {
+                Ok(LedgerOpen::Unavailable(format!(
+                    "the ledger uses an older schema (version {found}, this build expects \
+                     {expected}); run a writing command or the daemon once to migrate it"
+                )))
+            }
+            Err(LedgerError::SchemaNotCurrent { found, expected }) => {
+                Ok(LedgerOpen::Unavailable(format!(
+                    "the ledger was written by a newer Libra (schema version {found}, this \
+                     build expects {expected}); use the newer Libra to read it"
+                )))
+            }
             Err(_) => Ok(LedgerOpen::Unavailable(
-                "the ledger could not be opened read-only".into(),
+                "the ledger could not be opened read-only: it may be damaged, unreadable or \
+                 locked (the dashboard never changes it)"
+                    .into(),
             )),
         }
     }
@@ -859,6 +878,34 @@ mod tests {
         let s = m.sync_status().unwrap();
         assert_eq!(s["sync_state"], "not_enrolled");
         assert_eq!(s["outbox_pending"], 0);
+    }
+
+    #[test]
+    fn an_unreadable_ledger_is_unavailable_with_advice_that_fits_an_unreadable_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let empty = dir.path().join("empty.sqlite3");
+        std::fs::write(&empty, b"").unwrap();
+        let junk = dir.path().join("junk.sqlite3");
+        std::fs::write(&junk, b"this is not a sqlite database at all, just text").unwrap();
+        for path in [empty, junk] {
+            let m = model_with(Some(path), json!({}));
+            let page = m
+                .list_tasks(&TaskListQuery {
+                    limit: 5,
+                    cursor: None,
+                    since: None,
+                    outcome_class: None,
+                })
+                .unwrap();
+            assert_eq!(page["view_state"], "unavailable");
+            let reason = page["reason"].as_str().unwrap();
+            assert!(!reason.contains("not current"), "{reason}");
+            assert!(
+                !reason.contains("run a writing command"),
+                "running a writer cannot repair an unreadable ledger: {reason}"
+            );
+            assert!(reason.contains("ledger"), "{reason}");
+        }
     }
 
     #[test]
