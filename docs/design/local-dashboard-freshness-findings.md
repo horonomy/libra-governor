@@ -1,6 +1,6 @@
 # Local dashboard: ledger freshness and the `stale` view state (HORO-2944)
 
-Status: findings, no code change. Repo at `origin/main` 437c1e5.
+Status: findings, no code change. Repo as of `origin/main` 437c1e5 (still true at a later main; no freshness code has changed).
 
 ## Question
 
@@ -24,7 +24,7 @@ acceptance contract require a producer, and is there an honest source?
   the owner `Query` route fills `budget_freshness`) for one task, the
   session's current one, when that task has a budget row. There is no aggregate
   and no value for the shared monthly budget.
-- The release QA record already lists "stale view state; ledger freshness" among
+- The release QA record (`docs/evidence/v0.0.6/hybrid-e2e/README.md` "Not verified", and `not_verified` in its `manifest.json`) already lists "stale view state; ledger freshness" among
   the accepted NOT_VERIFIED limits, and
   `docs/design/local-dashboard-state-fixtures.md` states that budget freshness
   is not reported.
@@ -62,3 +62,5 @@ answer; its test already asserts that `ledger_freshness` is null.
 - A founder decision if it could change what an operator is told about the
   budget guarantee (ADR-0022: "a material user-visible budget guarantee
   change").
+
+ADR-0015 gauge freshness: the dashboard has no gauge-freshness field either, so the same pass-through (null) applies.
