@@ -81,9 +81,9 @@ const APPROVAL_KIND: Record<ApprovalKind, string> = { resource: "resource", time
 const DENY_KIND: Record<DenyKind, string> = {
   confidence_below_threshold: "confidence below threshold",
   external_policy_rejected: "external policy rejected",
-  resource_exceeds_hard_ceiling: "resource exceeds hard ceiling",
-  resource_exceeds_turn_ceiling: "resource exceeds turn ceiling",
-  time_exceeds_hard_ceiling: "time exceeds hard ceiling",
+  resource_exceeds_hard_ceiling: "resource is above the configured ceiling (advisory)",
+  resource_exceeds_turn_ceiling: "resource is above the turn ceiling (advisory)",
+  time_exceeds_hard_ceiling: "time is above the configured ceiling (advisory)",
 };
 
 const isCount = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0;

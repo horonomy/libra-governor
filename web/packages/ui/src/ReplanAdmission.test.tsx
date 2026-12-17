@@ -122,6 +122,22 @@ describe("AdmissionSection", () => {
   });
 });
 
+describe("cooperative deny wording", () => {
+  it("never calls a ceiling 'hard' on a deny card", () => {
+    const { container } = render(
+      <AdmissionSection
+        admission={{
+          verdict: "deny",
+          approval_kinds: [],
+          deny_kinds: ["resource_exceeds_hard_ceiling", "time_exceeds_hard_ceiling", "resource_exceeds_turn_ceiling"],
+        }}
+      />,
+    );
+    expect(container.textContent ?? "").not.toMatch(/\bhard\b/i);
+    expect(container).toHaveTextContent("above the configured ceiling (advisory)");
+  });
+});
+
 describe("accessibility (axe)", () => {
   // One document per case: a page renders each section once, and two sections with the
   // same accessible name in one document trip axe's landmark-unique rule.

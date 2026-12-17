@@ -2,10 +2,9 @@
 //! HORO-2904): forgery, suppression, restart durability and the
 //! agent-versus-operator race.
 //!
-//! WRITTEN BUT NOT RUN by the author: the authoring session had no Docker.
-//! The first real run is `harness/two-principal/run.sh` in the reviewer's
-//! environment; treat any failure here as a test defect to fix, not as
-//! evidence about the product until it has been triaged.
+//! Run in the disposable Linux container by `harness/two-principal/run.sh` (locally and in the
+//! hosted "two-principal harness" job). The first run (2026-12) found a defect in the T01
+//! sensitivity control, fixed in #376. macOS peer-UID semantics are NOT covered by this file.
 //!
 //! The operator is stood in for by root running the attest CLI as
 //! `lg-provider` (`sudo -u` in production). The agent is `lg-agent`.

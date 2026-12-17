@@ -150,6 +150,9 @@ pub fn task_facts_view(row: &DashboardTaskRow) -> TaskFactsView {
         .and_then(|e| e.duration_p90_secs)
         .map(|s| s.saturating_mul(1000));
     let closed = row.receipt.as_ref().map(|r| {
+        // A negative recorded duration is corrupt data, not "zero milliseconds": keep the
+        // shown duration at 0 but pass no duration P90, so on-time is unknown, not met.
+        let duration_valid = r.actual_duration_secs >= 0;
         let duration_ms = u64::try_from(r.actual_duration_secs.max(0))
             .unwrap_or(0)
             .saturating_mul(1000);
@@ -164,9 +167,15 @@ pub fn task_facts_view(row: &DashboardTaskRow) -> TaskFactsView {
                 value: p90.value,
                 unit: p90.unit,
             },
-            duration_p90_ms,
-            // The ledger records no loop detection, post-hoc regret or
-            // boundary crossing; they stay unknown (gap).
+            duration_p90_ms: if duration_valid {
+                duration_p90_ms
+            } else {
+                None
+            },
+            // The ledger records no post-hoc regret or boundary crossing (unknown). Loop
+            // detection is passed as `false` (not detected): the gj3 input has no unknown
+            // state for it, so a possible_tool_loop replan never makes a task 'avoidable'.
+            // Mapping loops to the overrun class is the pending founder decision (F1/F3).
             loop_detected: false,
             post_hoc_regret: None,
             unauthorized_boundary_crossing: None,
@@ -268,5 +277,35 @@ mod tests {
         assert_eq!(v.settled.value, None);
         assert_eq!(v.settled.basis, SyncBasis::Unknown);
         assert_eq!(v.outcome, OutcomeClass::Unattested);
+    }
+    #[test]
+    fn a_negative_recorded_duration_never_counts_as_on_time() {
+        let usage = serde_json::to_string(&vec![ResourceAmount::Tokens(10)]).unwrap();
+        let mk = |secs: i64| {
+            let mut r = receipt(
+                &usage,
+                Some(USAGE_BASIS_FRESH_DEDUP_V1),
+                Some("claude-code"),
+            );
+            r.actual_duration_secs = secs;
+            let mut row = row(Some(r), Some("completed"));
+            row.plan_estimate_json = Some(r#"{"duration_p90_secs":60}"#.to_string());
+            task_facts_view(&row).closed.unwrap().facts.on_time
+        };
+        assert_eq!(
+            mk(30),
+            Some(true),
+            "control: a valid in-budget duration is on time"
+        );
+        assert_eq!(
+            mk(90),
+            Some(false),
+            "control: a valid long duration is late"
+        );
+        assert_eq!(
+            mk(-5),
+            None,
+            "corrupt duration is unknown, not 0 ms and on time"
+        );
     }
 }
