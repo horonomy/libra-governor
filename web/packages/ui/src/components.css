@@ -40,7 +40,7 @@
 .lb-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: var(--lb-space-3); margin: 0; }
 .lb-fact dt { color: var(--lb-text-muted); font-size: 0.8125rem; }
 .lb-fact dd { margin: 0; }
-.lb-pill { display: inline-block; padding: 0.0625rem 0.625rem; border-radius: 999px; font-size: 0.8125rem; border: 1px solid currentColor; }
+.lb-pill { display: inline-block; flex-shrink: 0; white-space: nowrap; padding: 0.0625rem 0.625rem; border-radius: 999px; font-size: 0.8125rem; border: 1px solid currentColor; }
 .lb-pill[data-tone="ok"] { color: var(--lb-ok); background: var(--lb-ok-bg); }
 .lb-pill[data-tone="warn"] { color: var(--lb-warn); background: var(--lb-warn-bg); }
 .lb-pill[data-tone="danger"] { color: var(--lb-danger); background: var(--lb-danger-bg); }

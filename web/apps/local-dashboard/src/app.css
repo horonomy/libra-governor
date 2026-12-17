@@ -32,11 +32,13 @@ table { width: 100%; border-collapse: collapse; background: var(--lb-surface-rai
 th, td { text-align: left; padding: var(--lb-space-2) var(--lb-space-3); border-bottom: 1px solid var(--lb-border-subtle); vertical-align: top; }
 th { color: var(--lb-text-muted); font-weight: 600; font-size: 0.8125rem; }
 table.plain { max-width: 32rem; }
+td[data-label="Duration"] { white-space: nowrap; }
 
 @media (max-width: 40rem) {
   .tasks-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .tasks-table, .tasks-table tbody, .tasks-table tr, .tasks-table td { display: block; }
   .tasks-table tr { margin-bottom: var(--lb-space-3); border: 1px solid var(--lb-border-subtle); border-radius: var(--lb-radius); }
   .tasks-table td { border-bottom: 0; display: flex; justify-content: space-between; gap: var(--lb-space-3); }
+  .tasks-table td a { min-width: 0; overflow-wrap: anywhere; }
   .tasks-table td::before { content: attr(data-label); color: var(--lb-text-muted); font-size: 0.8125rem; }
 }
