@@ -19,7 +19,7 @@
 //! `libra-governor install` wires into `statusLine.command` directly. It
 //! stays, byte-for-byte, because it is a *parsed* compatibility surface:
 //! the founder's DogFood wrapper matches on its exact phrases
-//! (`"idle"`, `"libra: -"`, `"awaiting approval"` (the legacy line formerly said this), `"replanned <n>x"`).
+//! (`"idle"`, `"libra: -"`, `"awaiting approval"`, `"replanned <n>x"`).
 //! Changing its wording would break a live statusline, so the corrections
 //! below are made here and the legacy line is left to be retired by the
 //! migration in `docs/statusline.md`.
@@ -37,7 +37,7 @@
 //!    `preflight confidence high` and the ambiguity is structurally gone
 //!    rather than fixed by a longer abbreviation.
 //!
-//! 2. **The former legacy label `escalated — awaiting approval` overstated what happened.**
+//! 2. **`escalated — awaiting approval` overstates what happened.**
 //!    [`ReplanState::EscalatedAwaitingApproval`] means the task's
 //!    *automatic*-replan budget is exhausted, so the next material
 //!    deviation will not be silently replanned again. Nothing is blocked

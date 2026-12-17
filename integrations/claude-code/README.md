@@ -164,7 +164,7 @@ external planner to remain registered or trusted.
   libra: task a1b2c3d4 | plan f00dcafe | preflight: high | recon: 0.4s | remaining P90: 90s | replanned 1x
   ```
 
-  `replanned 1x` (or `stable` / `escalated at the replan budget`,
+  `replanned 1x` (or `stable` / `escalated — awaiting approval`,
   HORO-1139) reflects the most recent material replan, if any — this is
   the primary visibility surface for runtime replanning; see "What ships"
   above. Never spawns the daemon and never makes an LLM call of its own —

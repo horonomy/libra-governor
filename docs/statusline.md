@@ -176,7 +176,7 @@ touch project-scoped files, and no Libra command deletes
 `libra-governor statusline` still prints today's line, unchanged:
 
 ```
-libra: task 1a2b3c4d | plan 9f8e7d6c | preflight: high | recon: 2.4s | remaining P90: 447120s | escalated at the replan budget
+libra: task 1a2b3c4d | plan 9f8e7d6c | preflight: high | recon: 2.4s | remaining P90: 447120s | escalated — awaiting approval
 ```
 
 It is byte-for-byte what it was, deliberately: the founder's wrapper parses its

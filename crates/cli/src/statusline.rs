@@ -81,7 +81,7 @@ fn format_replan_state(state: &ReplanState) -> String {
     match state {
         ReplanState::Stable => "stable".to_string(),
         ReplanState::Replanned { count } => format!("replanned {count}x"),
-        ReplanState::EscalatedAwaitingApproval => "escalated at the replan budget".to_string(),
+        ReplanState::EscalatedAwaitingApproval => "escalated — awaiting approval".to_string(),
     }
 }
 
@@ -308,8 +308,7 @@ mod tests {
         let status = status_for(Some(sample_task(ReplanState::EscalatedAwaitingApproval)));
         let line = format_status(&status);
         assert!(line.contains("escalated"));
-        assert!(line.contains("replan budget"));
-        assert!(!line.contains("awaiting approval"));
+        assert!(line.contains("awaiting approval"));
     }
 
     #[test]
