@@ -1,17 +1,17 @@
 {
   "schema": "libra.hybrid-e2e-manifest/1",
-  "generated_at": "2026-12-13T05:25:36Z",
+  "generated_at": "2026-12-17T04:09:50Z",
   "tested": {
-    "libra_governor_sha": "b61bd7ab48a0d72e0acc2a3dce3e862525db989d",
-    "libra_governor_binary_sha256": "f29381f701d3572b427980a28ab41ebcbcc93ee0efa3b95b85aab3cd5bbe6116",
-    "libra_control_plane_image_build_sha": "7ed16cde2db51e56635c881ba29ffea6a5380afe",
-    "libra_control_plane_base_main_sha": "0672fd5",
-    "libra_control_plane_harness_head_sha": "12ba8ba4e1e77dbfec2a8ec684c374ce973a35ea",
-    "note": "The image was built from the harness branch head (main plus the Dockerfile fixes and test-only tooling); no product source differs from the base main SHA."
+    "libra_governor_sha": "494def08bae91b997bf6ec792d39094a5c5079ed",
+    "libra_governor_binary_sha256": "f0e61efb5a7e5529c7cd29b6649c1dd07ee381534a5a47f374cade876e566b59",
+    "libra_control_plane_image_build_sha": "0b77deb8f4c217514ec5dcb5f12744ce69157c65",
+    "libra_control_plane_base_main_sha": "0b77deb8f4c217514ec5dcb5f12744ce69157c65",
+    "libra_control_plane_harness_head_sha": "182a007c61411f0a84168c3e228a195cd6dc6c33",
+    "note": "The image was built from the control-plane commit named above; it is the same commit as the base main SHA, so no product source differs. harness_head_sha is the checkout that drove this run (it may be later than the image commit and differ only in test tooling and evidence)."
   },
   "image": {
-    "id_selfhost": "sha256:c66399ac2fca217751892a44db9a213eba4ce8ee992d1cd58cec88d6786060b4",
-    "id_managed": "sha256:c66399ac2fca217751892a44db9a213eba4ce8ee992d1cd58cec88d6786060b4",
+    "id_selfhost": "sha256:404466a27193c1be596f71d9038c31644189bcb14d14f36e36b9777242aa3016",
+    "id_managed": "sha256:404466a27193c1be596f71d9038c31644189bcb14d14f36e36b9777242aa3016",
     "identical": true
   },
   "browser": {
@@ -20,8 +20,8 @@
   },
   "tls": {
     "mode": "test-only CA, TLS terminator bound to one RFC1918 address (address class recorded, not the address), per-run CA valid 7 days; Chromium trusts the leaf by SPKI pin (--ignore-certificate-errors-spki-list); the Governor trusts the CA via --ca-file; keychain and /etc/hosts untouched",
-    "ca_sha256": "f70f90ce06cfa906bd5cab6bbe210445bfb8175b4a83696af2af5a634407eb06",
-    "leaf_sha256": "42d72ce7654e860adc9e69448cf502222655c66a02f5f545cf1df7f9083cfa4f"
+    "ca_sha256": "f48be221d75a0ef9feb60b9b41bfba9dab1c1a8b3bb334f050da7fb3a595a767",
+    "leaf_sha256": "4fa4a0986c4a486c64d474ce52a9b7bc3d8ec1117132fb51a59dbc4614bb4e59"
   },
   "deployments": {
     "selfhost": {
@@ -30,7 +30,7 @@
         "docker-compose.yml"
       ],
       "real_tenant_non_synthetic": true,
-      "installation_id": "1bf87516-8715-4ab7-b242-1bfa107006b9",
+      "installation_id": "0cbc2f70-80ad-49cc-a0b6-b4c7adeb1d53",
       "field_set_digest_approved_by_the_test_operator_account": "c2a27d8e3086a006e7f4c91cc61ff13ced20750a0ceeb350e81a024280af314d",
       "task_records_in_control_plane": 6,
       "schema_version_emitted": "libra.sync.task-record/0.2"
@@ -42,7 +42,7 @@
         "docker-compose.managed-equivalent.yml"
       ],
       "real_tenant_non_synthetic": true,
-      "installation_id": "13c9edda-ca44-4748-a87a-f0e6627dac79",
+      "installation_id": "2993d571-ef02-4547-957d-1e9c073dda18",
       "field_set_digest_approved_by_the_test_operator_account": "c2a27d8e3086a006e7f4c91cc61ff13ced20750a0ceeb350e81a024280af314d",
       "task_records_in_control_plane": 6,
       "schema_version_emitted": "libra.sync.task-record/0.2"
@@ -51,42 +51,139 @@
   "workload": "6 synthetic sessions per Governor through the real Claude Code hooks (no provider calls, no spend); settled/estimate amounts are therefore unknown and shown as unknown",
   "axe": {
     "version": "4.14.1",
-    "viewport": "1280x800 only",
+    "coverage": "every captured page at every captured viewport, light and dark",
     "scanned": [
-      "selfhost/overview",
-      "selfhost/forecast",
-      "selfhost/exceptions",
-      "selfhost/budget",
-      "selfhost/policies",
-      "selfhost/tasks",
-      "selfhost/task-detail",
-      "managed/overview",
-      "managed/forecast",
-      "managed/exceptions",
-      "managed/budget",
-      "managed/policies",
-      "managed/tasks",
-      "managed/task-detail",
-      "local/budget",
-      "local/tasks",
-      "local/metrics",
-      "local/sync",
-      "local/task-detail"
+      "selfhost/overview/1280x800/light",
+      "selfhost/forecast/1280x800/light",
+      "selfhost/exceptions/1280x800/light",
+      "selfhost/budget/1280x800/light",
+      "selfhost/policies/1280x800/light",
+      "selfhost/tasks/1280x800/light",
+      "selfhost/task-detail/1280x800/light",
+      "selfhost/overview/820x1180/light",
+      "selfhost/forecast/820x1180/light",
+      "selfhost/exceptions/820x1180/light",
+      "selfhost/budget/820x1180/light",
+      "selfhost/policies/820x1180/light",
+      "selfhost/tasks/820x1180/light",
+      "selfhost/task-detail/820x1180/light",
+      "selfhost/overview/390x844/light",
+      "selfhost/forecast/390x844/light",
+      "selfhost/exceptions/390x844/light",
+      "selfhost/budget/390x844/light",
+      "selfhost/policies/390x844/light",
+      "selfhost/tasks/390x844/light",
+      "selfhost/task-detail/390x844/light",
+      "selfhost/overview/1280x800/dark",
+      "selfhost/forecast/1280x800/dark",
+      "selfhost/exceptions/1280x800/dark",
+      "selfhost/budget/1280x800/dark",
+      "selfhost/policies/1280x800/dark",
+      "selfhost/tasks/1280x800/dark",
+      "selfhost/task-detail/1280x800/dark",
+      "selfhost/overview/820x1180/dark",
+      "selfhost/forecast/820x1180/dark",
+      "selfhost/exceptions/820x1180/dark",
+      "selfhost/budget/820x1180/dark",
+      "selfhost/policies/820x1180/dark",
+      "selfhost/tasks/820x1180/dark",
+      "selfhost/task-detail/820x1180/dark",
+      "selfhost/overview/390x844/dark",
+      "selfhost/forecast/390x844/dark",
+      "selfhost/exceptions/390x844/dark",
+      "selfhost/budget/390x844/dark",
+      "selfhost/policies/390x844/dark",
+      "selfhost/tasks/390x844/dark",
+      "selfhost/task-detail/390x844/dark",
+      "managed/overview/1280x800/light",
+      "managed/forecast/1280x800/light",
+      "managed/exceptions/1280x800/light",
+      "managed/budget/1280x800/light",
+      "managed/policies/1280x800/light",
+      "managed/tasks/1280x800/light",
+      "managed/task-detail/1280x800/light",
+      "managed/overview/820x1180/light",
+      "managed/forecast/820x1180/light",
+      "managed/exceptions/820x1180/light",
+      "managed/budget/820x1180/light",
+      "managed/policies/820x1180/light",
+      "managed/tasks/820x1180/light",
+      "managed/task-detail/820x1180/light",
+      "managed/overview/390x844/light",
+      "managed/forecast/390x844/light",
+      "managed/exceptions/390x844/light",
+      "managed/budget/390x844/light",
+      "managed/policies/390x844/light",
+      "managed/tasks/390x844/light",
+      "managed/task-detail/390x844/light",
+      "managed/overview/1280x800/dark",
+      "managed/forecast/1280x800/dark",
+      "managed/exceptions/1280x800/dark",
+      "managed/budget/1280x800/dark",
+      "managed/policies/1280x800/dark",
+      "managed/tasks/1280x800/dark",
+      "managed/task-detail/1280x800/dark",
+      "managed/overview/820x1180/dark",
+      "managed/forecast/820x1180/dark",
+      "managed/exceptions/820x1180/dark",
+      "managed/budget/820x1180/dark",
+      "managed/policies/820x1180/dark",
+      "managed/tasks/820x1180/dark",
+      "managed/task-detail/820x1180/dark",
+      "managed/overview/390x844/dark",
+      "managed/forecast/390x844/dark",
+      "managed/exceptions/390x844/dark",
+      "managed/budget/390x844/dark",
+      "managed/policies/390x844/dark",
+      "managed/tasks/390x844/dark",
+      "managed/task-detail/390x844/dark",
+      "local/budget/1280x800/light",
+      "local/tasks/1280x800/light",
+      "local/metrics/1280x800/light",
+      "local/sync/1280x800/light",
+      "local/task-detail/1280x800/light",
+      "local/budget/820x1180/light",
+      "local/tasks/820x1180/light",
+      "local/metrics/820x1180/light",
+      "local/sync/820x1180/light",
+      "local/task-detail/820x1180/light",
+      "local/budget/390x844/light",
+      "local/tasks/390x844/light",
+      "local/metrics/390x844/light",
+      "local/sync/390x844/light",
+      "local/task-detail/390x844/light",
+      "local/budget/1280x800/dark",
+      "local/tasks/1280x800/dark",
+      "local/metrics/1280x800/dark",
+      "local/sync/1280x800/dark",
+      "local/task-detail/1280x800/dark",
+      "local/budget/820x1180/dark",
+      "local/tasks/820x1180/dark",
+      "local/metrics/820x1180/dark",
+      "local/sync/820x1180/dark",
+      "local/task-detail/820x1180/dark",
+      "local/budget/390x844/dark",
+      "local/tasks/390x844/dark",
+      "local/metrics/390x844/dark",
+      "local/sync/390x844/dark",
+      "local/task-detail/390x844/dark"
     ]
   },
   "screenshots": [
     {
       "target": "selfhost",
       "viewport": "1280x800",
+      "scheme": "light",
       "view": "overview",
       "file": "selfhost/overview-1280x800.png",
-      "sha256": "4eeb2af2b82fa5a75704777226c19ecd4f673fc870c62286cdfab8c02fc65ad3",
-      "bytes": 311891,
+      "sha256": "56972478303943402621763216b4ab90d2927b883583de4bcb763b925cc0fb93",
+      "bytes": 317156,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "selfhost",
       "viewport": "1280x800",
+      "scheme": "light",
       "view": "forecast",
       "file": "selfhost/forecast-1280x800.png",
       "sha256": "6859fec6f184787c870d222706c95f5590385eac63fe01df65cead2632b54fee",
@@ -96,60 +193,67 @@
     {
       "target": "selfhost",
       "viewport": "1280x800",
+      "scheme": "light",
       "view": "exceptions",
       "file": "selfhost/exceptions-1280x800.png",
-      "sha256": "bb4b5cbbe7598a328b1dbb86f2927259aa2e5fca3cafafba1d346d9ff3e34025",
-      "bytes": 305036,
+      "sha256": "ccdc401c7136b6876944a1bf1ff005747ac71a17235635fe2edf03de30ebcc6c",
+      "bytes": 326847,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "selfhost",
       "viewport": "1280x800",
+      "scheme": "light",
       "view": "budget",
       "file": "selfhost/budget-1280x800.png",
-      "sha256": "d5e6c3639d3040fec49f7ac03d66e36ce39118b606b236792865ca09c19b3f68",
-      "bytes": 116976,
+      "sha256": "35f7ce578f9da636170fc74cdf0ee7e02ef5e3c126a9d11ce37537a6563b9ce0",
+      "bytes": 117955,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "selfhost",
       "viewport": "1280x800",
+      "scheme": "light",
       "view": "policies",
       "file": "selfhost/policies-1280x800.png",
-      "sha256": "8544b5a06457d940845ae4ad0c3753a2c39165ff4b86048e4dc62f726e84795f",
-      "bytes": 101443,
+      "sha256": "d4cd7d57ba526b60f863a6c4a46af7626b64efeedeb4c8407feffc6cf18e1729",
+      "bytes": 101446,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "selfhost",
       "viewport": "1280x800",
+      "scheme": "light",
       "view": "tasks",
       "file": "selfhost/tasks-1280x800.png",
-      "sha256": "9beb8a197e9d095319c4220f811566154f6faeb2b27972e961597dbe9ba754b9",
-      "bytes": 131640,
+      "sha256": "a916d3bebff7c44ab8030d7ebb88d5bd104dfd3bbe291050315ed708b1f05c50",
+      "bytes": 129561,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "selfhost",
       "viewport": "1280x800",
+      "scheme": "light",
       "view": "task-detail",
       "file": "selfhost/task-detail-1280x800.png",
-      "sha256": "907f26760d8dbbae0bb1409e4cbd087ce80abdda8c6604957cb45d8a8fc330ce",
-      "bytes": 263863,
+      "sha256": "b0bce7a0548891bbf99d16bd09872bb1bc896a3a8cc1e56d509a2349753c7b1b",
+      "bytes": 276059,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "selfhost",
       "viewport": "820x1180",
+      "scheme": "light",
       "view": "overview",
       "file": "selfhost/overview-820x1180.png",
-      "sha256": "116f0592b00fc6fed4f0ecfa090c007d2716fd64e8514b65850c461fcda861c1",
-      "bytes": 307198,
+      "sha256": "d39cf79888f70ad07d0029fc71213195ee581e83ebf60c2bad0dba83b80c84a3",
+      "bytes": 312604,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "selfhost",
       "viewport": "820x1180",
+      "scheme": "light",
       "view": "forecast",
       "file": "selfhost/forecast-820x1180.png",
       "sha256": "e8571157b58edd78f2c401da695798ab878f9d75041f8defbfd64ba74062961c",
@@ -159,60 +263,67 @@
     {
       "target": "selfhost",
       "viewport": "820x1180",
+      "scheme": "light",
       "view": "exceptions",
       "file": "selfhost/exceptions-820x1180.png",
-      "sha256": "b94d7816a69e7abc18d62dd6e0f2828de95a3c86d6c9581fb06c2a5e6552a424",
-      "bytes": 303567,
+      "sha256": "ff1d77b0c7fcb8bcf6d4e528c9d817a05856f4b36e82b3c5e0b82938f3f1ad31",
+      "bytes": 332022,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "selfhost",
       "viewport": "820x1180",
+      "scheme": "light",
       "view": "budget",
       "file": "selfhost/budget-820x1180.png",
-      "sha256": "656a3f035303b1609b074076d4a3f08120593c026fa14da121a6f0734da1a359",
-      "bytes": 117566,
+      "sha256": "3005ab3912282b3f5be66cc312a782a62372db20633017a1dcd46808bb85eb3e",
+      "bytes": 117829,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "selfhost",
       "viewport": "820x1180",
+      "scheme": "light",
       "view": "policies",
       "file": "selfhost/policies-820x1180.png",
-      "sha256": "0fef150786b93761b998a273e52744cd14b53c3bae85f1c52c58b243fa53a7b6",
-      "bytes": 103430,
+      "sha256": "ba525dc2e130709a7ba51ed5ab34ce5b59886a93538d1765ef8457f4ef1cd5b1",
+      "bytes": 103432,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "selfhost",
       "viewport": "820x1180",
+      "scheme": "light",
       "view": "tasks",
       "file": "selfhost/tasks-820x1180.png",
-      "sha256": "e683647674f188ed1f8985dcbc31d5b488bceb9a7b97e471f7035fc36fa6bf0b",
-      "bytes": 137603,
+      "sha256": "7f7cd794e941c31c9eee0acfc6cd104ed53433be2df8864193889fcd2b9772af",
+      "bytes": 141576,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "selfhost",
       "viewport": "820x1180",
+      "scheme": "light",
       "view": "task-detail",
       "file": "selfhost/task-detail-820x1180.png",
-      "sha256": "4db8bd8032576cddd5a875ceb7aeeed0b0c44e6d9cc51698ca3d0477aa866101",
-      "bytes": 264173,
+      "sha256": "db77e6d0d9a25bb882d763a30c97414c50f7715199b8e3ea2237c6edee221c27",
+      "bytes": 274533,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "selfhost",
       "viewport": "390x844",
+      "scheme": "light",
       "view": "overview",
       "file": "selfhost/overview-390x844.png",
-      "sha256": "4011d73e98426119327fcaa1fcc923fb2c464d0deeb66dcf7b83c9486e404496",
-      "bytes": 309675,
+      "sha256": "703dc9b05b01d6575a8fa5edc04b4c7cb4297af69c60436f0da2e119793f970f",
+      "bytes": 315279,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "selfhost",
       "viewport": "390x844",
+      "scheme": "light",
       "view": "forecast",
       "file": "selfhost/forecast-390x844.png",
       "sha256": "260658a68bd8ae733dfe9f5deaa3b5ebd2c412a51099bd32ad5f77bab7c64719",
@@ -222,60 +333,277 @@
     {
       "target": "selfhost",
       "viewport": "390x844",
+      "scheme": "light",
       "view": "exceptions",
       "file": "selfhost/exceptions-390x844.png",
-      "sha256": "62bcedc9064a996bf6af0e546cb58ed95e06412228e1cd762182155185e62ecf",
-      "bytes": 362450,
+      "sha256": "5a0bbd0b52b0bbfdd8b5922feea358fd539fc692d176bac9297fd2c0618239c7",
+      "bytes": 387821,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "selfhost",
       "viewport": "390x844",
+      "scheme": "light",
       "view": "budget",
       "file": "selfhost/budget-390x844.png",
-      "sha256": "136dc3e7cd9e6ac88d3c8b1a08ec8c6b77dbf032eeb71934630d655fc282c9a5",
-      "bytes": 121637,
+      "sha256": "3905cb92fd15b6522d04bbdd8590fcf5ab0ca9867210634d2070df0a3404ed91",
+      "bytes": 122824,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "selfhost",
       "viewport": "390x844",
+      "scheme": "light",
       "view": "policies",
       "file": "selfhost/policies-390x844.png",
-      "sha256": "ac5ff716c35b87aeceff8ec28fa117b8a06875f4dd8a5a2b61a600c98352431c",
-      "bytes": 96919,
+      "sha256": "095a226dd57414befa41b2486cf24385ee9c6a4b248a32b8b85b72e2ff140754",
+      "bytes": 96920,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "selfhost",
       "viewport": "390x844",
+      "scheme": "light",
       "view": "tasks",
       "file": "selfhost/tasks-390x844.png",
-      "sha256": "b6bd52d99a3189e0caacaec668a10e004fd63ad1b9a342b9f4346ca12beacb5f",
-      "bytes": 174330,
+      "sha256": "1ebf2a0b274f745c2ec4aeecedb30244abb80e95bf66158235ad144f72954478",
+      "bytes": 177761,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "selfhost",
       "viewport": "390x844",
+      "scheme": "light",
       "view": "task-detail",
       "file": "selfhost/task-detail-390x844.png",
-      "sha256": "ef404e7eaa6c0577b6b4824f129150dba682d12cacc3de9cf9308623ef2676b1",
-      "bytes": 259787,
+      "sha256": "e6de00a53bc4a4f5b60ae7ec98e9c684b5ffbe10f91fefaf98403fb35d673abf",
+      "bytes": 268094,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "overview",
+      "file": "selfhost/overview-1280x800-dark.png",
+      "sha256": "10bfc0763bdf546b7b0ffe2efb3c945e573805fc54d750170ce2e7d35b8ccc24",
+      "bytes": 324248,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "forecast",
+      "file": "selfhost/forecast-1280x800-dark.png",
+      "sha256": "844228577c3ab307b267f6725eaf31973eb39b1da460aaef3cbb98ca5da6882c",
+      "bytes": 280427,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "exceptions",
+      "file": "selfhost/exceptions-1280x800-dark.png",
+      "sha256": "6aa5ed6746e936c86745e38381a87f479df32885e4f58e4a9e40ee21fb7e2f5a",
+      "bytes": 334781,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "budget",
+      "file": "selfhost/budget-1280x800-dark.png",
+      "sha256": "deec121a4ef39368ccc1e49e80284f09d7f80bbc28109a30634c400e9f209cd8",
+      "bytes": 119978,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "policies",
+      "file": "selfhost/policies-1280x800-dark.png",
+      "sha256": "8fb01131279f404a62956432109ad5a74ab2fd2a3dfe73ced02f62af74ff4359",
+      "bytes": 102977,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "tasks",
+      "file": "selfhost/tasks-1280x800-dark.png",
+      "sha256": "9967eaa4fe55900fe16126294c638f9613e75d7ebfd3f7740c6688e5277fadeb",
+      "bytes": 131437,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "task-detail",
+      "file": "selfhost/task-detail-1280x800-dark.png",
+      "sha256": "ded65f6d3f2a3ee73a6054d7eb53205b3c94cd797a6a276a8317c343e178cc96",
+      "bytes": 280243,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "820x1180",
+      "scheme": "dark",
+      "view": "overview",
+      "file": "selfhost/overview-820x1180-dark.png",
+      "sha256": "dc98a235bf427582a2b50fb825d15bcda601968a2574beeefe0ee26445b7be94",
+      "bytes": 320281,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "820x1180",
+      "scheme": "dark",
+      "view": "forecast",
+      "file": "selfhost/forecast-820x1180-dark.png",
+      "sha256": "28e434e10e6f50d72de7257cd36ea124a0d2eaa89f4834e60a41d5a703a3fc23",
+      "bytes": 282052,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "820x1180",
+      "scheme": "dark",
+      "view": "exceptions",
+      "file": "selfhost/exceptions-820x1180-dark.png",
+      "sha256": "dca16787e2288d34cb61d90872e850809de77c51651954a405ed5aac1b307361",
+      "bytes": 339820,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "820x1180",
+      "scheme": "dark",
+      "view": "budget",
+      "file": "selfhost/budget-820x1180-dark.png",
+      "sha256": "26c87b54b12738aa7b1ca2eb8b9df70e496187a416f8e7eb4c8ecd8f192699c2",
+      "bytes": 119839,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "820x1180",
+      "scheme": "dark",
+      "view": "policies",
+      "file": "selfhost/policies-820x1180-dark.png",
+      "sha256": "5ff57dcd04eef07f17b14398fffc6a9b5b19e4dfd9ed0bbec9edc5abd17544dd",
+      "bytes": 105393,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "820x1180",
+      "scheme": "dark",
+      "view": "tasks",
+      "file": "selfhost/tasks-820x1180-dark.png",
+      "sha256": "261e72d463db0d3e4b72e3bcb8d770f6cb1022714c8d28a51c7ad23317e96d64",
+      "bytes": 144234,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "820x1180",
+      "scheme": "dark",
+      "view": "task-detail",
+      "file": "selfhost/task-detail-820x1180-dark.png",
+      "sha256": "c77ea9e01ae9ccb2102b220058c7a237afd5c60f6faa0a8dee09cb72e68a71e3",
+      "bytes": 279521,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "390x844",
+      "scheme": "dark",
+      "view": "overview",
+      "file": "selfhost/overview-390x844-dark.png",
+      "sha256": "e500e7c5ee6024d90a77784c63f0769fda3950989dd2a0686db548a48681931c",
+      "bytes": 323716,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "390x844",
+      "scheme": "dark",
+      "view": "forecast",
+      "file": "selfhost/forecast-390x844-dark.png",
+      "sha256": "64d70889afea0bbc90c27017ef142f1277190936a40327e966015abba3d30e9d",
+      "bytes": 280504,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "390x844",
+      "scheme": "dark",
+      "view": "exceptions",
+      "file": "selfhost/exceptions-390x844-dark.png",
+      "sha256": "415a004ec6a537deac1379b52ae8fb4181ae59e03358b6da90d3caf3817950b1",
+      "bytes": 396097,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "390x844",
+      "scheme": "dark",
+      "view": "budget",
+      "file": "selfhost/budget-390x844-dark.png",
+      "sha256": "f0ed21dbea73c9e5057014e1c652c22bada8305e2ddfffa53433d5a47bd78913",
+      "bytes": 125134,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "390x844",
+      "scheme": "dark",
+      "view": "policies",
+      "file": "selfhost/policies-390x844-dark.png",
+      "sha256": "be5a3ef9c291718146f12b793e48254f9e525db12b2d842a5cfca98d1e3aa359",
+      "bytes": 98905,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "390x844",
+      "scheme": "dark",
+      "view": "tasks",
+      "file": "selfhost/tasks-390x844-dark.png",
+      "sha256": "4fda8a47e87f11db85c8d56040de07ffd8e8e591fade4f1e7c7e998211ae9dba",
+      "bytes": 179649,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "selfhost",
+      "viewport": "390x844",
+      "scheme": "dark",
+      "view": "task-detail",
+      "file": "selfhost/task-detail-390x844-dark.png",
+      "sha256": "2c73e0a1aea0e55d04c29f91deb57ce33042f312f9dce484e18caa25809336d7",
+      "bytes": 273787,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "managed",
       "viewport": "1280x800",
+      "scheme": "light",
       "view": "overview",
       "file": "managed/overview-1280x800.png",
-      "sha256": "a485032b36e42271f9eb3bb252c82d2f63781ea0f2c493b97fab1db641b90424",
-      "bytes": 312003,
+      "sha256": "b0db3817bb55d4b2c5304743061f9d563e66eabdf39fac2ee189c4ce41509d74",
+      "bytes": 317104,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "managed",
       "viewport": "1280x800",
+      "scheme": "light",
       "view": "forecast",
       "file": "managed/forecast-1280x800.png",
       "sha256": "190b94454818017d6a2f3c99cdcc308f9e0cf854a9119c714119931250ce6a3a",
@@ -285,60 +613,67 @@
     {
       "target": "managed",
       "viewport": "1280x800",
+      "scheme": "light",
       "view": "exceptions",
       "file": "managed/exceptions-1280x800.png",
-      "sha256": "8cf59f82ed21c14ec74caff3d7a1147c7f688de53df7471b094f7faf304eb127",
-      "bytes": 305030,
+      "sha256": "bce1f3f5a5e4c099c798ff30e3c1884cf45d6a11b17d1fe603276c617da04d34",
+      "bytes": 326822,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "managed",
       "viewport": "1280x800",
+      "scheme": "light",
       "view": "budget",
       "file": "managed/budget-1280x800.png",
-      "sha256": "753c261d4d179bd75ea76347fbf7d5250ee2ceb1bfe252072410953e7542681d",
-      "bytes": 117308,
+      "sha256": "f9ed892ea92362fbee2133e5dc9e8895bad2746b438b877a0e308d6eeaa5cbbb",
+      "bytes": 118596,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "managed",
       "viewport": "1280x800",
+      "scheme": "light",
       "view": "policies",
       "file": "managed/policies-1280x800.png",
-      "sha256": "c87e58c9f3e97e3f3233e000ba44a0f8ade6e00b65eec0c148012c5cc7e0168e",
-      "bytes": 101433,
+      "sha256": "368206f2f5b17f74c5c93f8fbd2dbf31b340003482a8035520ab79323e138510",
+      "bytes": 101431,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "managed",
       "viewport": "1280x800",
+      "scheme": "light",
       "view": "tasks",
       "file": "managed/tasks-1280x800.png",
-      "sha256": "a5eff2aefecffec5325d760ef42a45e92f522c894a01d074b9b659b9d7d0b850",
-      "bytes": 131351,
+      "sha256": "82f735a6934cdb8609d568393a73ea2785103b4fee534b4dc5cf7a13c548bfec",
+      "bytes": 129374,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "managed",
       "viewport": "1280x800",
+      "scheme": "light",
       "view": "task-detail",
       "file": "managed/task-detail-1280x800.png",
-      "sha256": "ecc03e0d20422f5e4f503d8bd47ce6634366aca3fd72e624a71f1df065037425",
-      "bytes": 263706,
+      "sha256": "5fdd43f6ec7ecc4599a4655db3c2149cfdc4e4637e926e1b145789a8b01a5cdb",
+      "bytes": 276377,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "managed",
       "viewport": "820x1180",
+      "scheme": "light",
       "view": "overview",
       "file": "managed/overview-820x1180.png",
-      "sha256": "ddeb49028f6d8de9c71d24e42167a51b300c6d3c556a957a01ab628a871ff78c",
-      "bytes": 307271,
+      "sha256": "969d3ed056c50732a29933338ac705c374d4667a30de90371d0e99573cdfd5e8",
+      "bytes": 312498,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "managed",
       "viewport": "820x1180",
+      "scheme": "light",
       "view": "forecast",
       "file": "managed/forecast-820x1180.png",
       "sha256": "801beaacd5d8df57eeeddfc14791bce803b5e5cbe32e79fce7b5fb854ec1c053",
@@ -348,60 +683,67 @@
     {
       "target": "managed",
       "viewport": "820x1180",
+      "scheme": "light",
       "view": "exceptions",
       "file": "managed/exceptions-820x1180.png",
-      "sha256": "395b005c52765110b3665352f28d8a0b6621e53acd4eb83e47c62909390b7f62",
-      "bytes": 303557,
+      "sha256": "733a329486115edba5fff91e1aebe3401687742cdb89bc48fce02b9467027748",
+      "bytes": 332015,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "managed",
       "viewport": "820x1180",
+      "scheme": "light",
       "view": "budget",
       "file": "managed/budget-820x1180.png",
-      "sha256": "b6e8e4c6dc6d02a0081fb9f3d932d71b985f341eca1707ea153ce38f4c227a2c",
-      "bytes": 117589,
+      "sha256": "c7dd7f970672dcb7822aff3c0a0d50d4a80a68a254ddd52e70a0e695c425c89f",
+      "bytes": 118084,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "managed",
       "viewport": "820x1180",
+      "scheme": "light",
       "view": "policies",
       "file": "managed/policies-820x1180.png",
-      "sha256": "b886a36c2c518660ba7169f7a4fad3a338371842ee4f3a50eebd5465ed477248",
-      "bytes": 103423,
+      "sha256": "6338f9dcfab9124185b4cb577793333ff87bc15a0e5f1e3c78c7e23ca0c98ec6",
+      "bytes": 103421,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "managed",
       "viewport": "820x1180",
+      "scheme": "light",
       "view": "tasks",
       "file": "managed/tasks-820x1180.png",
-      "sha256": "389c39ad9f0fa5f2e0f055549b79069a27ef7aead19839922572dbf0ad42965c",
-      "bytes": 137539,
+      "sha256": "8fbc4fe742e2231e6cac6d07cd3ecd59dee55e1289e29645c0e2c285d2d7bb88",
+      "bytes": 141090,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "managed",
       "viewport": "820x1180",
+      "scheme": "light",
       "view": "task-detail",
       "file": "managed/task-detail-820x1180.png",
-      "sha256": "500fe09550480c517fdcad0d63d4ce57f0b8e90463a71f7b250b4fe4bdedd60c",
-      "bytes": 263415,
+      "sha256": "37f96231f21c47dc2685dc8d57af853d4887850cd4ef7413a8665e04aeb9e74c",
+      "bytes": 274455,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "managed",
       "viewport": "390x844",
+      "scheme": "light",
       "view": "overview",
       "file": "managed/overview-390x844.png",
-      "sha256": "93163f0b47b28eec88065af612724b00855ada72808d0ec43d8370a78de5acaa",
-      "bytes": 309927,
+      "sha256": "b8e4dfa14ed923f5c6ccf99144249c52ee5d41732036b35a3d9d705c76a74fce",
+      "bytes": 315392,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "managed",
       "viewport": "390x844",
+      "scheme": "light",
       "view": "forecast",
       "file": "managed/forecast-390x844.png",
       "sha256": "0ec98852a8d3872d913973d09eced2cbe7e1fcacf9b7e5e15bc85e10ba9d0045",
@@ -411,69 +753,287 @@
     {
       "target": "managed",
       "viewport": "390x844",
+      "scheme": "light",
       "view": "exceptions",
       "file": "managed/exceptions-390x844.png",
-      "sha256": "7b530bba6d48c84fbaf06ca1f33fdbea2ef28fce5e083c2605ae35da1d5d2118",
-      "bytes": 362664,
+      "sha256": "a8eb063ef64a4b45fee45955c6e4667b376269e884d27e48e32c335c94f18a9b",
+      "bytes": 388011,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "managed",
       "viewport": "390x844",
+      "scheme": "light",
       "view": "budget",
       "file": "managed/budget-390x844.png",
-      "sha256": "9e35c7875dc29cec3323da32f930bb9bd856320d337938f9276a297138454bd7",
-      "bytes": 121867,
+      "sha256": "873783cd3d829f3946c913dd3fcf4502af62488a14a85ea2cce118ed4495b3ab",
+      "bytes": 123284,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "managed",
       "viewport": "390x844",
+      "scheme": "light",
       "view": "policies",
       "file": "managed/policies-390x844.png",
-      "sha256": "54f23967720b3d97a1fe110d007704c37e07fa98293ae644353ff60fc3d01764",
-      "bytes": 97128,
+      "sha256": "46717a34845bd1f9bad3cc31c9a698c44345310b4f26cc80e28f00d23ea124ca",
+      "bytes": 97127,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "managed",
       "viewport": "390x844",
+      "scheme": "light",
       "view": "tasks",
       "file": "managed/tasks-390x844.png",
-      "sha256": "0920c685237bc0d42bf53b7a0cf8b239073f684af90ef3bc88754971a2852b41",
-      "bytes": 174546,
+      "sha256": "539ceadcca4b20d614ebb28ad05b5d1a2c413d020c03afff39bae1befe8be369",
+      "bytes": 177760,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "managed",
       "viewport": "390x844",
+      "scheme": "light",
       "view": "task-detail",
       "file": "managed/task-detail-390x844.png",
-      "sha256": "bea940d4386185058b891e6534e803c86b82ab6539cec10e910ea43ac6aa30ee",
-      "bytes": 259460,
+      "sha256": "b606356dbb2379a9dfa58d2180475ec9d6e74c8df2273da93b320149f43c37de",
+      "bytes": 268131,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "overview",
+      "file": "managed/overview-1280x800-dark.png",
+      "sha256": "2dc881bbc97cf2f0b215bdebcda47ade2f9a170e27ca1c46bafea383c5df8dcf",
+      "bytes": 324193,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "forecast",
+      "file": "managed/forecast-1280x800-dark.png",
+      "sha256": "cea95fb72b2be07e2f984879c31c61b3ad7733b6918ebcc80e5e62ecb0bc2267",
+      "bytes": 280421,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "exceptions",
+      "file": "managed/exceptions-1280x800-dark.png",
+      "sha256": "770925fcddf5fcc1ef6cb1c188c1163819be9e304e7cf8bb01cf02c0e1645e1e",
+      "bytes": 334769,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "budget",
+      "file": "managed/budget-1280x800-dark.png",
+      "sha256": "d43cb35b45bc9878250f8b3ea834e0a455ec5d626d5ab0f2aceca301d7b4aa6b",
+      "bytes": 120140,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "policies",
+      "file": "managed/policies-1280x800-dark.png",
+      "sha256": "b9fc30135db76a0505662d561974c04f23d972ee602b02d1dbac489fc9b8b9a2",
+      "bytes": 102973,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "tasks",
+      "file": "managed/tasks-1280x800-dark.png",
+      "sha256": "81cb31e28fa5668bfb6871e9aab487e47dbc339b02eebed335bd26da4782373a",
+      "bytes": 130927,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "task-detail",
+      "file": "managed/task-detail-1280x800-dark.png",
+      "sha256": "ba5f7aea86a5569312ae116ece371e9af2a3fcc37bd4ead819bcaf49c8b23d9b",
+      "bytes": 280263,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "820x1180",
+      "scheme": "dark",
+      "view": "overview",
+      "file": "managed/overview-820x1180-dark.png",
+      "sha256": "83e52a5f56542bde2dd3ed5fb3a7cd3343834cb143bbd160fbb2ae7c072a2e82",
+      "bytes": 320294,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "820x1180",
+      "scheme": "dark",
+      "view": "forecast",
+      "file": "managed/forecast-820x1180-dark.png",
+      "sha256": "3c773f28c0859e32c1d3e4d881023029ea66bf4cc5f218ddbeebd44b63ed7fef",
+      "bytes": 282111,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "820x1180",
+      "scheme": "dark",
+      "view": "exceptions",
+      "file": "managed/exceptions-820x1180-dark.png",
+      "sha256": "5c342b993a9f9585d8ead00ba00f4ae0139ad1a3237f9e2b13ccb53b48c5b2f2",
+      "bytes": 339885,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "820x1180",
+      "scheme": "dark",
+      "view": "budget",
+      "file": "managed/budget-820x1180-dark.png",
+      "sha256": "1abc78cad3cd2df7581d9da6e826ed761c285f06b8447e65333ee66301884114",
+      "bytes": 120073,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "820x1180",
+      "scheme": "dark",
+      "view": "policies",
+      "file": "managed/policies-820x1180-dark.png",
+      "sha256": "2fb1501dda16acb36be5064456c3e1c113d4aefb847399961fc77480c7b0d756",
+      "bytes": 105454,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "820x1180",
+      "scheme": "dark",
+      "view": "tasks",
+      "file": "managed/tasks-820x1180-dark.png",
+      "sha256": "a46e89a74acee97e4476214b1f20a6dd29bca332904c0dd2a04aa85a52bce7a4",
+      "bytes": 143779,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "820x1180",
+      "scheme": "dark",
+      "view": "task-detail",
+      "file": "managed/task-detail-820x1180-dark.png",
+      "sha256": "ef09cb774db89015c3c70817083def286f3fb0fe59577cb7cd1ee7f85f4735a6",
+      "bytes": 279506,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "390x844",
+      "scheme": "dark",
+      "view": "overview",
+      "file": "managed/overview-390x844-dark.png",
+      "sha256": "bfda04189bb0da738e06b8de889af855b160dceb580c75bf50245334aa4289cd",
+      "bytes": 323963,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "390x844",
+      "scheme": "dark",
+      "view": "forecast",
+      "file": "managed/forecast-390x844-dark.png",
+      "sha256": "8e5e62689b96e73b40a8c77f31154287b7672044b5751184d8424a0119d4b69a",
+      "bytes": 280805,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "390x844",
+      "scheme": "dark",
+      "view": "exceptions",
+      "file": "managed/exceptions-390x844-dark.png",
+      "sha256": "a02dae56827ca24bcc85f325d2269214e493beb8d2cdc5e3f41f980498883133",
+      "bytes": 396365,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "390x844",
+      "scheme": "dark",
+      "view": "budget",
+      "file": "managed/budget-390x844-dark.png",
+      "sha256": "8f34c49c2c3325ff1cea25257aaff30f35afde4c107013db65337667aa34b7f9",
+      "bytes": 125576,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "390x844",
+      "scheme": "dark",
+      "view": "policies",
+      "file": "managed/policies-390x844-dark.png",
+      "sha256": "326ed1c49118935a3e3d26daa4e9d49fede967f07fb6219977d11b0668b44d96",
+      "bytes": 99192,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "390x844",
+      "scheme": "dark",
+      "view": "tasks",
+      "file": "managed/tasks-390x844-dark.png",
+      "sha256": "a867b356b801f4305d72a713c820b9b8df036d60cb71ed7a5b75a7b6a59454c1",
+      "bytes": 179745,
+      "stored_in": "libra-control-plane (private)"
+    },
+    {
+      "target": "managed",
+      "viewport": "390x844",
+      "scheme": "dark",
+      "view": "task-detail",
+      "file": "managed/task-detail-390x844-dark.png",
+      "sha256": "9ca47888d63e270b6b4c62992250a0f99a652cf5d4ae83f18f672a7fe6fb5470",
+      "bytes": 273897,
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "local",
       "viewport": "1280x800",
+      "scheme": "light",
       "view": "budget",
       "file": "local/budget-1280x800.png",
-      "sha256": "079d279cbad027280ee0531bf2b47835a8d4f532015951702d3eb76b1b13da80",
-      "bytes": 31633,
+      "sha256": "db57231fd53e5493b791dd9413d36ae134a4ab4cca9aa46037eadf7753298197",
+      "bytes": 35167,
       "stored_in": "libra-governor"
     },
     {
       "target": "local",
       "viewport": "1280x800",
+      "scheme": "light",
       "view": "tasks",
       "file": "local/tasks-1280x800.png",
-      "sha256": "fd4b753588b645d8accfb34bf33ec962b087a4494b067ea6b1b79a64390ecd19",
-      "bytes": 155404,
+      "sha256": "d67481ceffed0c3049eff867c182cf59346e4eb81e4bda48814926b613ea7663",
+      "bytes": 156021,
       "stored_in": "libra-governor"
     },
     {
       "target": "local",
       "viewport": "1280x800",
+      "scheme": "light",
       "view": "metrics",
       "file": "local/metrics-1280x800.png",
       "sha256": "25c941fe33f126d2fbbe832ca48f4457890b352386f8a8b9d1a8a84f0ee8a06a",
@@ -483,42 +1043,47 @@
     {
       "target": "local",
       "viewport": "1280x800",
+      "scheme": "light",
       "view": "sync",
       "file": "local/sync-1280x800.png",
-      "sha256": "2fd479272b10ede88e6bb6d692c4308e999ba6d1952894aa729fdcfe7914c11a",
-      "bytes": 151893,
+      "sha256": "86c57306f436c6748e33b2a41eb1f55ae31778a969d908a019ea5a1700963430",
+      "bytes": 152499,
       "stored_in": "libra-governor"
     },
     {
       "target": "local",
       "viewport": "1280x800",
+      "scheme": "light",
       "view": "task-detail",
       "file": "local/task-detail-1280x800.png",
-      "sha256": "2440df10d75c2c9631c5a2ea1ad695323498f804e4501bcfd49b02bc0cf6cffa",
-      "bytes": 185897,
+      "sha256": "3564fb076ce45764cfdcf750c861ac424526eb9e565152d703dcadea44cd51f8",
+      "bytes": 194691,
       "stored_in": "libra-governor"
     },
     {
       "target": "local",
       "viewport": "820x1180",
+      "scheme": "light",
       "view": "budget",
       "file": "local/budget-820x1180.png",
-      "sha256": "743e28f741463d7bdcbded1b5e07e26d1da5e25579289040a9074ea4e2b85e6a",
-      "bytes": 35456,
+      "sha256": "8d47e50e40cb5c80e07f3229fa4450c5b452e0d3fa09edd1d1852d84dadb9ffe",
+      "bytes": 38835,
       "stored_in": "libra-governor"
     },
     {
       "target": "local",
       "viewport": "820x1180",
+      "scheme": "light",
       "view": "tasks",
       "file": "local/tasks-820x1180.png",
-      "sha256": "c181a04db86761bcbabc03ee8be8b4237ef601a56a57216c8b4f7d16e95562fc",
-      "bytes": 154212,
+      "sha256": "60a94af595767271fb706e1227b81c4af36072bfd2418ce4b874a4d7b9193396",
+      "bytes": 155464,
       "stored_in": "libra-governor"
     },
     {
       "target": "local",
       "viewport": "820x1180",
+      "scheme": "light",
       "view": "metrics",
       "file": "local/metrics-820x1180.png",
       "sha256": "1b3f1f793720128826fd34f478d34f1e25b6e0aae58601db82df7afa3c4f3b6d",
@@ -528,42 +1093,47 @@
     {
       "target": "local",
       "viewport": "820x1180",
+      "scheme": "light",
       "view": "sync",
       "file": "local/sync-820x1180.png",
-      "sha256": "2cdf142d3ee75eb1c266355a875b0b57934597190b434519652bb32834cb0626",
-      "bytes": 149906,
+      "sha256": "d85267d3960074f73d41500f3d19f3edb13334db093c0107ef8a4c774dc0640d",
+      "bytes": 150509,
       "stored_in": "libra-governor"
     },
     {
       "target": "local",
       "viewport": "820x1180",
+      "scheme": "light",
       "view": "task-detail",
       "file": "local/task-detail-820x1180.png",
-      "sha256": "6f7ed040bcd49c6ee97dea977c835600bdc7c46994c15837ffd26c06f08656d7",
-      "bytes": 184503,
+      "sha256": "58ff2c281bc01b3e861b4c762a2e0c85b1bc9f3a28280702c7f5a856f1ef8660",
+      "bytes": 193221,
       "stored_in": "libra-governor"
     },
     {
       "target": "local",
       "viewport": "390x844",
+      "scheme": "light",
       "view": "budget",
       "file": "local/budget-390x844.png",
-      "sha256": "818898cffa60e8bbebfaa594b560196dd467d575846de38088ba4e82e52b9076",
-      "bytes": 28142,
+      "sha256": "93137ff9fc628ed284e4b77be099da397ea0bb66fa4fa5acc325c1736a51f4f3",
+      "bytes": 34318,
       "stored_in": "libra-governor"
     },
     {
       "target": "local",
       "viewport": "390x844",
+      "scheme": "light",
       "view": "tasks",
       "file": "local/tasks-390x844.png",
-      "sha256": "662273c72d7ef801691349f4e2ddf2120d2498d1ead1aaa9569a27c05554f07f",
-      "bytes": 180690,
+      "sha256": "a2b60130fd0430d047f04315a22470f6f7e24d895f8790676304fb3249d5dadd",
+      "bytes": 183138,
       "stored_in": "libra-governor"
     },
     {
       "target": "local",
       "viewport": "390x844",
+      "scheme": "light",
       "view": "metrics",
       "file": "local/metrics-390x844.png",
       "sha256": "04cf6e88dff1f722f3b6fd873a90b440be9facd8cef881828da480f32bb571bd",
@@ -573,22 +1143,1996 @@
     {
       "target": "local",
       "viewport": "390x844",
+      "scheme": "light",
       "view": "sync",
       "file": "local/sync-390x844.png",
-      "sha256": "9a41377aa4b2ac29fe8dbe032f47a4902d88826b64755c8367a85e32b7cb4f91",
-      "bytes": 157797,
+      "sha256": "d3024f718dc83e77bcaafc019c583208875cee793a4299689a01fdbe10751172",
+      "bytes": 158419,
       "stored_in": "libra-governor"
     },
     {
       "target": "local",
       "viewport": "390x844",
+      "scheme": "light",
       "view": "task-detail",
       "file": "local/task-detail-390x844.png",
-      "sha256": "e83d4873a11f658347e6536f8c33a0f8b6f085af58af3b155d034124951fea3a",
-      "bytes": 182316,
+      "sha256": "d4191d0cf24fdd1132be5331076db36055c550e0921bf5cdd080d83e776a687c",
+      "bytes": 191633,
+      "stored_in": "libra-governor"
+    },
+    {
+      "target": "local",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "budget",
+      "file": "local/budget-1280x800-dark.png",
+      "sha256": "fa684bd72866ceefc51f43278d6f819ee0d65c749095221eed3a2e71679ee710",
+      "bytes": 35654,
+      "stored_in": "libra-governor"
+    },
+    {
+      "target": "local",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "tasks",
+      "file": "local/tasks-1280x800-dark.png",
+      "sha256": "400f852b721449a3e9afed0cfb88f59d40e0e1918c048bd604de00da80e0fcd5",
+      "bytes": 157775,
+      "stored_in": "libra-governor"
+    },
+    {
+      "target": "local",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "metrics",
+      "file": "local/metrics-1280x800-dark.png",
+      "sha256": "bc9dfba4b75d69c4342fa0c27b7e2b123367f012030c9d0c2d8fff8a72b47c5a",
+      "bytes": 150691,
+      "stored_in": "libra-governor"
+    },
+    {
+      "target": "local",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "sync",
+      "file": "local/sync-1280x800-dark.png",
+      "sha256": "4e7a6ae17eeb56281182d871920830b698e15eddc3b9e7f4cc112d6f4f17de1d",
+      "bytes": 155720,
+      "stored_in": "libra-governor"
+    },
+    {
+      "target": "local",
+      "viewport": "1280x800",
+      "scheme": "dark",
+      "view": "task-detail",
+      "file": "local/task-detail-1280x800-dark.png",
+      "sha256": "c21bc152260ed3ee2e763dda2b04106451d3bc96c5ad230c7000e36bf811c75c",
+      "bytes": 197240,
+      "stored_in": "libra-governor"
+    },
+    {
+      "target": "local",
+      "viewport": "820x1180",
+      "scheme": "dark",
+      "view": "budget",
+      "file": "local/budget-820x1180-dark.png",
+      "sha256": "e1d728da62cd05313005543d2419abb1cfe7b8205b16430f77f5d777e3e36d5c",
+      "bytes": 39314,
+      "stored_in": "libra-governor"
+    },
+    {
+      "target": "local",
+      "viewport": "820x1180",
+      "scheme": "dark",
+      "view": "tasks",
+      "file": "local/tasks-820x1180-dark.png",
+      "sha256": "3522be6f6da11c82ec02b30e2a89bedf479bc02b74a0e6faa0b5f51eec8dd37d",
+      "bytes": 157213,
+      "stored_in": "libra-governor"
+    },
+    {
+      "target": "local",
+      "viewport": "820x1180",
+      "scheme": "dark",
+      "view": "metrics",
+      "file": "local/metrics-820x1180-dark.png",
+      "sha256": "6deba4f5f9b578c1bf78c2a90d2a33e99ce6a3aa8e03395bf766403af60985eb",
+      "bytes": 155709,
+      "stored_in": "libra-governor"
+    },
+    {
+      "target": "local",
+      "viewport": "820x1180",
+      "scheme": "dark",
+      "view": "sync",
+      "file": "local/sync-820x1180-dark.png",
+      "sha256": "aa19a284bab865e3b4284eabede84efef7b07ca80dbf4c330d85b794caeb82fb",
+      "bytes": 153854,
+      "stored_in": "libra-governor"
+    },
+    {
+      "target": "local",
+      "viewport": "820x1180",
+      "scheme": "dark",
+      "view": "task-detail",
+      "file": "local/task-detail-820x1180-dark.png",
+      "sha256": "1431a75f8cb566d528caa4f5f4c92c3b1b2ad9e070749a5d115dfd4acd909d93",
+      "bytes": 196485,
+      "stored_in": "libra-governor"
+    },
+    {
+      "target": "local",
+      "viewport": "390x844",
+      "scheme": "dark",
+      "view": "budget",
+      "file": "local/budget-390x844-dark.png",
+      "sha256": "3e0290808ca4a571834d7051a7e586ea24818cb44e98e99f9e4f3d84c268203f",
+      "bytes": 34989,
+      "stored_in": "libra-governor"
+    },
+    {
+      "target": "local",
+      "viewport": "390x844",
+      "scheme": "dark",
+      "view": "tasks",
+      "file": "local/tasks-390x844-dark.png",
+      "sha256": "0fea3404f1f4c14f07292c44ce87a1973cea9851a9dfee5368609b1eb05e8710",
+      "bytes": 186691,
+      "stored_in": "libra-governor"
+    },
+    {
+      "target": "local",
+      "viewport": "390x844",
+      "scheme": "dark",
+      "view": "metrics",
+      "file": "local/metrics-390x844-dark.png",
+      "sha256": "60cb2d80e35a0e5b9231d7465e4456e3aa3961f9568c001c17fd23093cca9a1f",
+      "bytes": 149758,
+      "stored_in": "libra-governor"
+    },
+    {
+      "target": "local",
+      "viewport": "390x844",
+      "scheme": "dark",
+      "view": "sync",
+      "file": "local/sync-390x844-dark.png",
+      "sha256": "2d25147986b821d298b8c24399bb6fc057a1a34cdde15e27512bda976e1b1584",
+      "bytes": 162349,
+      "stored_in": "libra-governor"
+    },
+    {
+      "target": "local",
+      "viewport": "390x844",
+      "scheme": "dark",
+      "view": "task-detail",
+      "file": "local/task-detail-390x844-dark.png",
+      "sha256": "7a8a6247a07167ae478ccca1466e8cd0c4ed2e6e5e88add0faf16a0f179fe181",
+      "bytes": 195444,
       "stored_in": "libra-governor"
     }
   ],
+  "live_isolation": {
+    "selfhost": {
+      "passed": 23,
+      "total": 23,
+      "checks": [
+        {
+          "check": "A lists its own tasks",
+          "expected": "6 tasks",
+          "observed": "6 tasks",
+          "pass": true
+        },
+        {
+          "check": "B lists its own tasks",
+          "expected": "3 tasks",
+          "observed": "3 tasks",
+          "pass": true
+        },
+        {
+          "check": "task id sets are disjoint",
+          "expected": "0 shared",
+          "observed": "0 shared",
+          "pass": true
+        },
+        {
+          "check": "B lists exactly the task ids that were ingested for B",
+          "expected": "3 known ids",
+          "observed": "3 listed, 0 differ",
+          "pass": true
+        },
+        {
+          "check": "A reads its own task detail",
+          "expected": "200",
+          "observed": "200",
+          "pass": true
+        },
+        {
+          "check": "B reads its own task detail",
+          "expected": "200",
+          "observed": "200",
+          "pass": true
+        },
+        {
+          "check": "A cannot read B's task detail",
+          "expected": "404",
+          "observed": "404",
+          "pass": true
+        },
+        {
+          "check": "B cannot read A's task detail",
+          "expected": "404",
+          "observed": "404",
+          "pass": true
+        },
+        {
+          "check": "a foreign task is indistinguishable from a missing one (no existence oracle)",
+          "expected": "same status, body and content/cache headers",
+          "observed": "404 vs 404, bodies equal: True, headers equal: True",
+          "pass": true
+        },
+        {
+          "check": "A lists only its installations",
+          "expected": "contains A's, not B's",
+          "observed": "2 listed",
+          "pass": true
+        },
+        {
+          "check": "B lists only its installations",
+          "expected": "contains B's, not A's",
+          "observed": "1 listed",
+          "pass": true
+        },
+        {
+          "check": "A reads its own installation",
+          "expected": "200",
+          "observed": "200",
+          "pass": true
+        },
+        {
+          "check": "B reads its own policy fingerprints",
+          "expected": "200",
+          "observed": "200",
+          "pass": true
+        },
+        {
+          "check": "A cannot read B's installation",
+          "expected": "404",
+          "observed": "404",
+          "pass": true
+        },
+        {
+          "check": "B cannot read A's policy fingerprints",
+          "expected": "404",
+          "observed": "404",
+          "pass": true
+        },
+        {
+          "check": "A's budget view never mentions B's installation",
+          "expected": "200 and B's installation id absent",
+          "observed": "200, B's id present: False",
+          "pass": true
+        },
+        {
+          "check": "A's policy list never mentions B's installation",
+          "expected": "200 and B's installation id absent",
+          "observed": "200, B's id present: False",
+          "pass": true
+        },
+        {
+          "check": "overview counts only A's tasks",
+          "expected": "6",
+          "observed": "6",
+          "pass": true
+        },
+        {
+          "check": "overview counts only B's tasks",
+          "expected": "3",
+          "observed": "3",
+          "pass": true
+        },
+        {
+          "check": "anonymous requests are refused on every tenant-scoped read route",
+          "expected": "401 on all 6 routes",
+          "observed": "/v1/tasks:401, /v1/installations:401, /v1/policies:401, /v1/metrics/overview:401, /v1/budget/installations:401, /v1/tenant/settings:401",
+          "pass": true
+        },
+        {
+          "check": "forged session cookie is refused",
+          "expected": "401",
+          "observed": "401",
+          "pass": true
+        },
+        {
+          "check": "a bearer token does not open the console API",
+          "expected": "401",
+          "observed": "401",
+          "pass": true
+        },
+        {
+          "check": "A's credential cannot write a record for B's installation",
+          "expected": "403 installation_mismatch and B's task count unchanged",
+          "observed": "status 403, detail 'installation_mismatch', B has 3",
+          "pass": true
+        }
+      ]
+    },
+    "managed": {
+      "passed": 23,
+      "total": 23,
+      "checks": [
+        {
+          "check": "A lists its own tasks",
+          "expected": "6 tasks",
+          "observed": "6 tasks",
+          "pass": true
+        },
+        {
+          "check": "B lists its own tasks",
+          "expected": "3 tasks",
+          "observed": "3 tasks",
+          "pass": true
+        },
+        {
+          "check": "task id sets are disjoint",
+          "expected": "0 shared",
+          "observed": "0 shared",
+          "pass": true
+        },
+        {
+          "check": "B lists exactly the task ids that were ingested for B",
+          "expected": "3 known ids",
+          "observed": "3 listed, 0 differ",
+          "pass": true
+        },
+        {
+          "check": "A reads its own task detail",
+          "expected": "200",
+          "observed": "200",
+          "pass": true
+        },
+        {
+          "check": "B reads its own task detail",
+          "expected": "200",
+          "observed": "200",
+          "pass": true
+        },
+        {
+          "check": "A cannot read B's task detail",
+          "expected": "404",
+          "observed": "404",
+          "pass": true
+        },
+        {
+          "check": "B cannot read A's task detail",
+          "expected": "404",
+          "observed": "404",
+          "pass": true
+        },
+        {
+          "check": "a foreign task is indistinguishable from a missing one (no existence oracle)",
+          "expected": "same status, body and content/cache headers",
+          "observed": "404 vs 404, bodies equal: True, headers equal: True",
+          "pass": true
+        },
+        {
+          "check": "A lists only its installations",
+          "expected": "contains A's, not B's",
+          "observed": "2 listed",
+          "pass": true
+        },
+        {
+          "check": "B lists only its installations",
+          "expected": "contains B's, not A's",
+          "observed": "1 listed",
+          "pass": true
+        },
+        {
+          "check": "A reads its own installation",
+          "expected": "200",
+          "observed": "200",
+          "pass": true
+        },
+        {
+          "check": "B reads its own policy fingerprints",
+          "expected": "200",
+          "observed": "200",
+          "pass": true
+        },
+        {
+          "check": "A cannot read B's installation",
+          "expected": "404",
+          "observed": "404",
+          "pass": true
+        },
+        {
+          "check": "B cannot read A's policy fingerprints",
+          "expected": "404",
+          "observed": "404",
+          "pass": true
+        },
+        {
+          "check": "A's budget view never mentions B's installation",
+          "expected": "200 and B's installation id absent",
+          "observed": "200, B's id present: False",
+          "pass": true
+        },
+        {
+          "check": "A's policy list never mentions B's installation",
+          "expected": "200 and B's installation id absent",
+          "observed": "200, B's id present: False",
+          "pass": true
+        },
+        {
+          "check": "overview counts only A's tasks",
+          "expected": "6",
+          "observed": "6",
+          "pass": true
+        },
+        {
+          "check": "overview counts only B's tasks",
+          "expected": "3",
+          "observed": "3",
+          "pass": true
+        },
+        {
+          "check": "anonymous requests are refused on every tenant-scoped read route",
+          "expected": "401 on all 6 routes",
+          "observed": "/v1/tasks:401, /v1/installations:401, /v1/policies:401, /v1/metrics/overview:401, /v1/budget/installations:401, /v1/tenant/settings:401",
+          "pass": true
+        },
+        {
+          "check": "forged session cookie is refused",
+          "expected": "401",
+          "observed": "401",
+          "pass": true
+        },
+        {
+          "check": "a bearer token does not open the console API",
+          "expected": "401",
+          "observed": "401",
+          "pass": true
+        },
+        {
+          "check": "A's credential cannot write a record for B's installation",
+          "expected": "403 installation_mismatch and B's task count unchanged",
+          "observed": "status 403, detail 'installation_mismatch', B has 3",
+          "pass": true
+        }
+      ]
+    }
+  },
+  "live_outage": {
+    "scenario": "self-host control plane stopped while the enrolled Governor keeps working",
+    "hook_exit_codes_equal": true,
+    "hook_reply_content_equal": true,
+    "preflight_ran_before_and_during": true,
+    "hook_seconds_before": 0.01,
+    "hook_seconds_during_max": 0.01,
+    "hook_within_budget_during": true,
+    "not_exercised": "A blocking or deny decision under outage: no shared budget or denying policy is configured in this deployment, so only an allow-with-preflight path is compared.",
+    "compared": "preflight headline and draft completion contract text; the estimate line varies with local history and is not compared",
+    "pre_outage_reply_exit": 0,
+    "sessions_during_outage": 3,
+    "sync_status_while_down": {
+      "outbox_pending": 4,
+      "sync_gap_count": 0,
+      "sync_state": "active"
+    },
+    "control_plane_tasks_before": 6,
+    "control_plane_tasks_after_recovery": 10,
+    "backlog_delivered_after_recovery": true,
+    "pass": true
+  },
+  "local_dashboard_states": {
+    "governor_binary_sha256": "f0e61efb5a7e5529c7cd29b6649c1dd07ee381534a5a47f374cade876e566b59",
+    "fixture_ledger_sha256": {
+      "empty": "90765c9a021ec835b54b43a66bf0ce50d0eeaf8b268fab1ddd4013a7283f92d9",
+      "full": "e18f5ccf13e1aa2ff379aecd9b39fca162d528737a5a086beb4e5e3293bd7cca",
+      "stale": "16b96c26b58469120bd258174cc595cfd4f5d11874667502e4b6ff65019293cd"
+    },
+    "limitations": [
+      "Admission verdicts, replan events/counters and outcome attestations are written into the ledger by the fixture generator: these screenshots prove rendering, not that a daemon produced them.",
+      "The outcome source 'this Governor' (governor_local) has no production writer in v0.0.6; it appears only because the fixture writes it.",
+      "'offline' means the dashboard server was stopped after load; it is not a control-plane outage.",
+      "The 'stale' set holds only old activity; no backend path emits a stale view state."
+    ],
+    "data": "SYNTHETIC ledger fixtures (libra-governor docs/design/local-dashboard-state-fixtures.md); not real-provider evidence",
+    "chromium": "159.0.8154.6",
+    "screenshots": [
+      {
+        "set": "full",
+        "viewport": "1280x800",
+        "scheme": "light",
+        "view": "budget",
+        "file": "full/budget-1280x800.png",
+        "sha256": "db57231fd53e5493b791dd9413d36ae134a4ab4cca9aa46037eadf7753298197"
+      },
+      {
+        "set": "full",
+        "viewport": "1280x800",
+        "scheme": "light",
+        "view": "tasks",
+        "file": "full/tasks-1280x800.png",
+        "sha256": "6918ae48d1125352ef8e45136c79e0abfe5f14c33a9fc182266efedf2eba746c"
+      },
+      {
+        "set": "full",
+        "viewport": "1280x800",
+        "scheme": "light",
+        "view": "metrics",
+        "file": "full/metrics-1280x800.png",
+        "sha256": "f872168bc255a1164eef7cc0ecb9ccd520a99d6db5d9ed729664c65ca3daa330"
+      },
+      {
+        "set": "full",
+        "viewport": "1280x800",
+        "scheme": "light",
+        "view": "sync",
+        "file": "full/sync-1280x800.png",
+        "sha256": "4b5d7d373ee4999d7d52039dd48a405309525888ba2f519fcd75039a8690e618"
+      },
+      {
+        "set": "full",
+        "viewport": "1280x800",
+        "scheme": "light",
+        "view": "task-01",
+        "file": "full/task-01-1280x800.png",
+        "sha256": "38b569ce0ebd89c16a1e2bc00b7eafd366da38da5666dda81e9cdcbafb92495e"
+      },
+      {
+        "set": "full",
+        "viewport": "1280x800",
+        "scheme": "light",
+        "view": "task-02",
+        "file": "full/task-02-1280x800.png",
+        "sha256": "ac56c6f172ef8be67c7332e3fea9024258cab57e04623e94075623e4758e8137"
+      },
+      {
+        "set": "full",
+        "viewport": "1280x800",
+        "scheme": "light",
+        "view": "task-03",
+        "file": "full/task-03-1280x800.png",
+        "sha256": "fd76e38132e0389a9242238aa644d8baa079b5f63f3c5df4f7ad6604ea568a71"
+      },
+      {
+        "set": "full",
+        "viewport": "1280x800",
+        "scheme": "light",
+        "view": "task-04",
+        "file": "full/task-04-1280x800.png",
+        "sha256": "482464638d6fd9de8fe677543947855fa40cfaaa4d7d26aae58db83176b51acc"
+      },
+      {
+        "set": "full",
+        "viewport": "1280x800",
+        "scheme": "light",
+        "view": "task-05",
+        "file": "full/task-05-1280x800.png",
+        "sha256": "82f72d65e0b0531df2a39d01c84e1f61995f512a22a4b77681f9e6562c33b0b3"
+      },
+      {
+        "set": "full",
+        "viewport": "1280x800",
+        "scheme": "light",
+        "view": "task-06",
+        "file": "full/task-06-1280x800.png",
+        "sha256": "1fc50f365980f71228729e2820bc065154df0af8ea92298e30ee304ed4b2e6a0"
+      },
+      {
+        "set": "full",
+        "viewport": "1280x800",
+        "scheme": "light",
+        "view": "task-07",
+        "file": "full/task-07-1280x800.png",
+        "sha256": "4cbe9b8fb66309b738abf4ea15a626aeccfac394f3494df0b842c75d7e298d4e"
+      },
+      {
+        "set": "full",
+        "viewport": "1280x800",
+        "scheme": "light",
+        "view": "task-08",
+        "file": "full/task-08-1280x800.png",
+        "sha256": "2c18481db217c63c78a9f33bd89072a1645305b56a074e23187a2859e234cfbb"
+      },
+      {
+        "set": "full",
+        "viewport": "1280x800",
+        "scheme": "light",
+        "view": "task-09",
+        "file": "full/task-09-1280x800.png",
+        "sha256": "0a07587b050ca48267e498332998ee08c82c9f90efa855ea2a16140a2d7931b5"
+      },
+      {
+        "set": "full",
+        "viewport": "1280x800",
+        "scheme": "light",
+        "view": "task-10",
+        "file": "full/task-10-1280x800.png",
+        "sha256": "688d5366e6459da925019e8d5bb03cbaba15e196d69191d7fd360233dd4885d4"
+      },
+      {
+        "set": "full",
+        "viewport": "820x1180",
+        "scheme": "light",
+        "view": "budget",
+        "file": "full/budget-820x1180.png",
+        "sha256": "8d47e50e40cb5c80e07f3229fa4450c5b452e0d3fa09edd1d1852d84dadb9ffe"
+      },
+      {
+        "set": "full",
+        "viewport": "820x1180",
+        "scheme": "light",
+        "view": "tasks",
+        "file": "full/tasks-820x1180.png",
+        "sha256": "57ca55b5eed8f1b2613274780525d5cb371ecad0f9b097c846c45af6c627afe1"
+      },
+      {
+        "set": "full",
+        "viewport": "820x1180",
+        "scheme": "light",
+        "view": "metrics",
+        "file": "full/metrics-820x1180.png",
+        "sha256": "2cd017f029a7e38a425a62c9ce3a2748d83fa7864f388d1eae79b812722b3a79"
+      },
+      {
+        "set": "full",
+        "viewport": "820x1180",
+        "scheme": "light",
+        "view": "sync",
+        "file": "full/sync-820x1180.png",
+        "sha256": "31cc9b682ca8b32cd7ecf630fdb19f829b363db842929acd32b597b88c623302"
+      },
+      {
+        "set": "full",
+        "viewport": "820x1180",
+        "scheme": "light",
+        "view": "task-01",
+        "file": "full/task-01-820x1180.png",
+        "sha256": "0f23194e4ba6d16e96fc93deb5b3ca97f1d18b1c4c2cea243383d9e01bca4c7d"
+      },
+      {
+        "set": "full",
+        "viewport": "820x1180",
+        "scheme": "light",
+        "view": "task-02",
+        "file": "full/task-02-820x1180.png",
+        "sha256": "72b4e353e89022cb72cdda610786d43436c3de2d5c3dcf3a054b660f430dd0c6"
+      },
+      {
+        "set": "full",
+        "viewport": "820x1180",
+        "scheme": "light",
+        "view": "task-03",
+        "file": "full/task-03-820x1180.png",
+        "sha256": "d3d3be9b3d8282fd55cec8020b61a247192faa96162c87591f0375ad271bb11c"
+      },
+      {
+        "set": "full",
+        "viewport": "820x1180",
+        "scheme": "light",
+        "view": "task-04",
+        "file": "full/task-04-820x1180.png",
+        "sha256": "5fc9668bcb273b5c6f37a82b6d9b5b3bf00ad07f789210c8c49c622ac6ee50a2"
+      },
+      {
+        "set": "full",
+        "viewport": "820x1180",
+        "scheme": "light",
+        "view": "task-05",
+        "file": "full/task-05-820x1180.png",
+        "sha256": "2f6c42ad7574ba2e0b3653e7cb19d5cd1dc5ffa9af8629ba24c30f7763ad9f6a"
+      },
+      {
+        "set": "full",
+        "viewport": "820x1180",
+        "scheme": "light",
+        "view": "task-06",
+        "file": "full/task-06-820x1180.png",
+        "sha256": "4c65732579ad20b7b2dc329895c8fbb9b7e61a123480f6d71d1260246ed3afcb"
+      },
+      {
+        "set": "full",
+        "viewport": "820x1180",
+        "scheme": "light",
+        "view": "task-07",
+        "file": "full/task-07-820x1180.png",
+        "sha256": "ca4b932a480aec543c5dcfb604b939f542bde985d54e39dd4801481f6f344afb"
+      },
+      {
+        "set": "full",
+        "viewport": "820x1180",
+        "scheme": "light",
+        "view": "task-08",
+        "file": "full/task-08-820x1180.png",
+        "sha256": "37a57aaddb9b5ccbfa38dd138b809e21fbc6391e67a2a44b505474042dcdc199"
+      },
+      {
+        "set": "full",
+        "viewport": "820x1180",
+        "scheme": "light",
+        "view": "task-09",
+        "file": "full/task-09-820x1180.png",
+        "sha256": "ff28c5cc8c8a1a517bbcd4f882f3014eb21b039aa939b75c61388875058c15b1"
+      },
+      {
+        "set": "full",
+        "viewport": "820x1180",
+        "scheme": "light",
+        "view": "task-10",
+        "file": "full/task-10-820x1180.png",
+        "sha256": "e1046a4e3a8694386b0dd5e53618998da15d21a411ec191ae3907c6332884c6f"
+      },
+      {
+        "set": "full",
+        "viewport": "390x844",
+        "scheme": "light",
+        "view": "budget",
+        "file": "full/budget-390x844.png",
+        "sha256": "93137ff9fc628ed284e4b77be099da397ea0bb66fa4fa5acc325c1736a51f4f3"
+      },
+      {
+        "set": "full",
+        "viewport": "390x844",
+        "scheme": "light",
+        "view": "tasks",
+        "file": "full/tasks-390x844.png",
+        "sha256": "41d603a859b2b5390793f3797c15eb4b2fc4966814512ed3e764ad5d709f5fc5"
+      },
+      {
+        "set": "full",
+        "viewport": "390x844",
+        "scheme": "light",
+        "view": "metrics",
+        "file": "full/metrics-390x844.png",
+        "sha256": "e88eb2d09d7d4656a6fbafe87caef6c0ae3c63323179d488a40cd6ae558102a5"
+      },
+      {
+        "set": "full",
+        "viewport": "390x844",
+        "scheme": "light",
+        "view": "sync",
+        "file": "full/sync-390x844.png",
+        "sha256": "e55d61e3ea5353f5dedb5df527c61de08f45426c75a9c136e92e9b5f8323a999"
+      },
+      {
+        "set": "full",
+        "viewport": "390x844",
+        "scheme": "light",
+        "view": "task-01",
+        "file": "full/task-01-390x844.png",
+        "sha256": "081b205be0a08971d8704c5b4b388d43b8d730ef61186e56d4a6093ecca074b4"
+      },
+      {
+        "set": "full",
+        "viewport": "390x844",
+        "scheme": "light",
+        "view": "task-02",
+        "file": "full/task-02-390x844.png",
+        "sha256": "c86b02ee5d09dfa1c7873e9bf28e7838381300ffc94de9dfd2ff8f4ed77cf68e"
+      },
+      {
+        "set": "full",
+        "viewport": "390x844",
+        "scheme": "light",
+        "view": "task-03",
+        "file": "full/task-03-390x844.png",
+        "sha256": "9913e2c74f101c18e896237de2a70e02718a3f1d4acbec1646a0ff7c6563c388"
+      },
+      {
+        "set": "full",
+        "viewport": "390x844",
+        "scheme": "light",
+        "view": "task-04",
+        "file": "full/task-04-390x844.png",
+        "sha256": "d1d7d6612117f1bf7044f360bb8ca164bbe3b55e835ba0033979e68a933b01f6"
+      },
+      {
+        "set": "full",
+        "viewport": "390x844",
+        "scheme": "light",
+        "view": "task-05",
+        "file": "full/task-05-390x844.png",
+        "sha256": "9d1c1b42d26378a1ac2301fddad5542356fc8113998dd5d203bb7cf854e3ba15"
+      },
+      {
+        "set": "full",
+        "viewport": "390x844",
+        "scheme": "light",
+        "view": "task-06",
+        "file": "full/task-06-390x844.png",
+        "sha256": "32042c6bb54c7340bc51b6e443f3116d6360e510bf6b17abf22fe2933e69492e"
+      },
+      {
+        "set": "full",
+        "viewport": "390x844",
+        "scheme": "light",
+        "view": "task-07",
+        "file": "full/task-07-390x844.png",
+        "sha256": "9208b2360c0d90846c843f0360387676694f0c376d53333221812269b11c5fb5"
+      },
+      {
+        "set": "full",
+        "viewport": "390x844",
+        "scheme": "light",
+        "view": "task-08",
+        "file": "full/task-08-390x844.png",
+        "sha256": "96bfc5e01b009f1f08b10d49d4c6ad13b69e9ead9d2a029f8c371074b8867d5d"
+      },
+      {
+        "set": "full",
+        "viewport": "390x844",
+        "scheme": "light",
+        "view": "task-09",
+        "file": "full/task-09-390x844.png",
+        "sha256": "ec8a59ef41677439f81222dbac12cea768fb4375e540c666a841c525d4b921c3"
+      },
+      {
+        "set": "full",
+        "viewport": "390x844",
+        "scheme": "light",
+        "view": "task-10",
+        "file": "full/task-10-390x844.png",
+        "sha256": "bdc2579c1c0121a3d99fb0b22902b9164f9398583059b5ead2e37da83a5d7750"
+      },
+      {
+        "set": "full",
+        "viewport": "1280x800",
+        "scheme": "dark",
+        "view": "budget",
+        "file": "full/budget-1280x800-dark.png",
+        "sha256": "fa684bd72866ceefc51f43278d6f819ee0d65c749095221eed3a2e71679ee710"
+      },
+      {
+        "set": "full",
+        "viewport": "1280x800",
+        "scheme": "dark",
+        "view": "tasks",
+        "file": "full/tasks-1280x800-dark.png",
+        "sha256": "3f49d543e1c53a29d2d822d796ab11d75376405442ed53e222782164b9c0202a"
+      },
+      {
+        "set": "full",
+        "viewport": "1280x800",
+        "scheme": "dark",
+        "view": "metrics",
+        "file": "full/metrics-1280x800-dark.png",
+        "sha256": "2a65fce959e73c8ef516151f6fc0f9b29183e351a8339af8af924eb78e938764"
+      },
+      {
+        "set": "full",
+        "viewport": "1280x800",
+        "scheme": "dark",
+        "view": "sync",
+        "file": "full/sync-1280x800-dark.png",
+        "sha256": "756527b96d741d704eaf6e3c789e26f821e5881220c2c4c557ea124f13bde80e"
+      },
+      {
+        "set": "full",
+        "viewport": "1280x800",
+        "scheme": "dark",
+        "view": "task-01",
+        "file": "full/task-01-1280x800-dark.png",
+        "sha256": "480bacd960d59d397795b90e20f4c0be1e599c2793c8da236d1bfbb08bd27a06"
+      },
+      {
+        "set": "full",
+        "viewport": "820x1180",
+        "scheme": "dark",
+        "view": "budget",
+        "file": "full/budget-820x1180-dark.png",
+        "sha256": "e1d728da62cd05313005543d2419abb1cfe7b8205b16430f77f5d777e3e36d5c"
+      },
+      {
+        "set": "full",
+        "viewport": "820x1180",
+        "scheme": "dark",
+        "view": "tasks",
+        "file": "full/tasks-820x1180-dark.png",
+        "sha256": "c1e300e676fb8484a9e369238cec112fdf54a6172f6163de681d820879d234aa"
+      },
+      {
+        "set": "full",
+        "viewport": "820x1180",
+        "scheme": "dark",
+        "view": "metrics",
+        "file": "full/metrics-820x1180-dark.png",
+        "sha256": "f2447974744f34d59044f312420706854989a287a5a718b6d1923e47dbec64df"
+      },
+      {
+        "set": "full",
+        "viewport": "820x1180",
+        "scheme": "dark",
+        "view": "sync",
+        "file": "full/sync-820x1180-dark.png",
+        "sha256": "58973597c01cc8bc273e6ed711d3dbb370c77c2c2b2f4d57ee14713ec51200d9"
+      },
+      {
+        "set": "full",
+        "viewport": "820x1180",
+        "scheme": "dark",
+        "view": "task-01",
+        "file": "full/task-01-820x1180-dark.png",
+        "sha256": "ae130fc2a2409183fab437dcf79fab536d4398a25416b7e6a8779ab63df2a4dd"
+      },
+      {
+        "set": "full",
+        "viewport": "390x844",
+        "scheme": "dark",
+        "view": "budget",
+        "file": "full/budget-390x844-dark.png",
+        "sha256": "3e0290808ca4a571834d7051a7e586ea24818cb44e98e99f9e4f3d84c268203f"
+      },
+      {
+        "set": "full",
+        "viewport": "390x844",
+        "scheme": "dark",
+        "view": "tasks",
+        "file": "full/tasks-390x844-dark.png",
+        "sha256": "dccdb9ff64bd6dc7bad586ec65dd76a159024360227c41574a99dddc98d6a997"
+      },
+      {
+        "set": "full",
+        "viewport": "390x844",
+        "scheme": "dark",
+        "view": "metrics",
+        "file": "full/metrics-390x844-dark.png",
+        "sha256": "2ce7a567e4b0e9bee1362a96f4666837c36f169a7d2fd8ab34c9fe43fa6a5fcd"
+      },
+      {
+        "set": "full",
+        "viewport": "390x844",
+        "scheme": "dark",
+        "view": "sync",
+        "file": "full/sync-390x844-dark.png",
+        "sha256": "b953b075a063d598489a1604fcad1ed47521070dc15dfd367e7ead3e37c0ba34"
+      },
+      {
+        "set": "full",
+        "viewport": "390x844",
+        "scheme": "dark",
+        "view": "task-01",
+        "file": "full/task-01-390x844-dark.png",
+        "sha256": "ca1307ebd57e3d683dcee1df799fbadf92595084aa66c4609bb71b2ec600e53c"
+      },
+      {
+        "set": "stale",
+        "viewport": "1280x800",
+        "scheme": "light",
+        "view": "budget",
+        "file": "stale/budget-1280x800.png",
+        "sha256": "db57231fd53e5493b791dd9413d36ae134a4ab4cca9aa46037eadf7753298197"
+      },
+      {
+        "set": "stale",
+        "viewport": "1280x800",
+        "scheme": "light",
+        "view": "tasks",
+        "file": "stale/tasks-1280x800.png",
+        "sha256": "1b6b70c655a9e432ca1c29daad0e7cbf8da7cc0a45a96da72f7aefa798a0dd11"
+      },
+      {
+        "set": "stale",
+        "viewport": "1280x800",
+        "scheme": "light",
+        "view": "metrics",
+        "file": "stale/metrics-1280x800.png",
+        "sha256": "47cb136c333a4de2b1e9393778fcffb05f13e97061b2b1a0e9bfbaf7faa33a1c"
+      },
+      {
+        "set": "stale",
+        "viewport": "1280x800",
+        "scheme": "light",
+        "view": "sync",
+        "file": "stale/sync-1280x800.png",
+        "sha256": "4b5d7d373ee4999d7d52039dd48a405309525888ba2f519fcd75039a8690e618"
+      },
+      {
+        "set": "stale",
+        "viewport": "1280x800",
+        "scheme": "light",
+        "view": "task-01",
+        "file": "stale/task-01-1280x800.png",
+        "sha256": "34f49925ee3ee1400158751b95fc0d49a31daa7a72d6425f9a00044322fb9513"
+      },
+      {
+        "set": "stale",
+        "viewport": "1280x800",
+        "scheme": "light",
+        "view": "task-02",
+        "file": "stale/task-02-1280x800.png",
+        "sha256": "f54a9e0f7551aa8f505cc2fcbb07237c3eb4139a42e9b1de90984f2daa459bcc"
+      },
+      {
+        "set": "stale",
+        "viewport": "820x1180",
+        "scheme": "light",
+        "view": "budget",
+        "file": "stale/budget-820x1180.png",
+        "sha256": "8d47e50e40cb5c80e07f3229fa4450c5b452e0d3fa09edd1d1852d84dadb9ffe"
+      },
+      {
+        "set": "stale",
+        "viewport": "820x1180",
+        "scheme": "light",
+        "view": "tasks",
+        "file": "stale/tasks-820x1180.png",
+        "sha256": "8c038e34ffb130e85c0a27d4359eb581a3a181c5826c265d2c41e09f6c2d7831"
+      },
+      {
+        "set": "stale",
+        "viewport": "820x1180",
+        "scheme": "light",
+        "view": "metrics",
+        "file": "stale/metrics-820x1180.png",
+        "sha256": "eb502170d763a975bb1c000f5b871df2519866025a0f2ac9202d1b7745902760"
+      },
+      {
+        "set": "stale",
+        "viewport": "820x1180",
+        "scheme": "light",
+        "view": "sync",
+        "file": "stale/sync-820x1180.png",
+        "sha256": "31cc9b682ca8b32cd7ecf630fdb19f829b363db842929acd32b597b88c623302"
+      },
+      {
+        "set": "stale",
+        "viewport": "820x1180",
+        "scheme": "light",
+        "view": "task-01",
+        "file": "stale/task-01-820x1180.png",
+        "sha256": "aa5eaa28672e3faff7f4cccd17ad896519e95ebd156fcfc16b4c86baa2a32643"
+      },
+      {
+        "set": "stale",
+        "viewport": "820x1180",
+        "scheme": "light",
+        "view": "task-02",
+        "file": "stale/task-02-820x1180.png",
+        "sha256": "322867e98c27cc654aa98fddf61d3eff13e8b6c20a02064dd450c013cd298320"
+      },
+      {
+        "set": "stale",
+        "viewport": "390x844",
+        "scheme": "light",
+        "view": "budget",
+        "file": "stale/budget-390x844.png",
+        "sha256": "93137ff9fc628ed284e4b77be099da397ea0bb66fa4fa5acc325c1736a51f4f3"
+      },
+      {
+        "set": "stale",
+        "viewport": "390x844",
+        "scheme": "light",
+        "view": "tasks",
+        "file": "stale/tasks-390x844.png",
+        "sha256": "f88a97dbea7b24fc58826bb42c685b5c99ba907f8c2f944bdc11d92a8a7cdda5"
+      },
+      {
+        "set": "stale",
+        "viewport": "390x844",
+        "scheme": "light",
+        "view": "metrics",
+        "file": "stale/metrics-390x844.png",
+        "sha256": "d0e49c0e42d7ee4f5981ac21cac7a8c9e3fdd4c2bcf4e4ba79bdaba8c56d657d"
+      },
+      {
+        "set": "stale",
+        "viewport": "390x844",
+        "scheme": "light",
+        "view": "sync",
+        "file": "stale/sync-390x844.png",
+        "sha256": "e55d61e3ea5353f5dedb5df527c61de08f45426c75a9c136e92e9b5f8323a999"
+      },
+      {
+        "set": "stale",
+        "viewport": "390x844",
+        "scheme": "light",
+        "view": "task-01",
+        "file": "stale/task-01-390x844.png",
+        "sha256": "208779e0d6212fbea6d809054b12ae96bab7d901a891c5d45ccc3a60b2f89195"
+      },
+      {
+        "set": "stale",
+        "viewport": "390x844",
+        "scheme": "light",
+        "view": "task-02",
+        "file": "stale/task-02-390x844.png",
+        "sha256": "7c2a0dfba869a361bf6bf70688d1e8b0e6e1254f6afa31c67c9f8d02ee30aac3"
+      },
+      {
+        "set": "stale",
+        "viewport": "1280x800",
+        "scheme": "dark",
+        "view": "budget",
+        "file": "stale/budget-1280x800-dark.png",
+        "sha256": "fa684bd72866ceefc51f43278d6f819ee0d65c749095221eed3a2e71679ee710"
+      },
+      {
+        "set": "stale",
+        "viewport": "1280x800",
+        "scheme": "dark",
+        "view": "tasks",
+        "file": "stale/tasks-1280x800-dark.png",
+        "sha256": "07d388f380afc006534261d47d503a3143d42a881c5f5df8a27bff832057fc5a"
+      },
+      {
+        "set": "stale",
+        "viewport": "1280x800",
+        "scheme": "dark",
+        "view": "metrics",
+        "file": "stale/metrics-1280x800-dark.png",
+        "sha256": "4d72044bef09132cf7932ba0aabc2d7063b02677988376f747e38090d33fe5b7"
+      },
+      {
+        "set": "stale",
+        "viewport": "1280x800",
+        "scheme": "dark",
+        "view": "sync",
+        "file": "stale/sync-1280x800-dark.png",
+        "sha256": "756527b96d741d704eaf6e3c789e26f821e5881220c2c4c557ea124f13bde80e"
+      },
+      {
+        "set": "stale",
+        "viewport": "1280x800",
+        "scheme": "dark",
+        "view": "task-01",
+        "file": "stale/task-01-1280x800-dark.png",
+        "sha256": "5c32122e5d0bbde840a41e3434d6dfc2127fb37384cba69736138083a5ed61fa"
+      },
+      {
+        "set": "stale",
+        "viewport": "820x1180",
+        "scheme": "dark",
+        "view": "budget",
+        "file": "stale/budget-820x1180-dark.png",
+        "sha256": "e1d728da62cd05313005543d2419abb1cfe7b8205b16430f77f5d777e3e36d5c"
+      },
+      {
+        "set": "stale",
+        "viewport": "820x1180",
+        "scheme": "dark",
+        "view": "tasks",
+        "file": "stale/tasks-820x1180-dark.png",
+        "sha256": "f0a0cceda6df20631fba4e7a7acdf04ef53b7344c7c85d1429fa7bbc90810d6f"
+      },
+      {
+        "set": "stale",
+        "viewport": "820x1180",
+        "scheme": "dark",
+        "view": "metrics",
+        "file": "stale/metrics-820x1180-dark.png",
+        "sha256": "d99d14b9fe3ad376591f729cbfffd643df0b63dcbdcb5c8e00388c935a83ff6b"
+      },
+      {
+        "set": "stale",
+        "viewport": "820x1180",
+        "scheme": "dark",
+        "view": "sync",
+        "file": "stale/sync-820x1180-dark.png",
+        "sha256": "58973597c01cc8bc273e6ed711d3dbb370c77c2c2b2f4d57ee14713ec51200d9"
+      },
+      {
+        "set": "stale",
+        "viewport": "820x1180",
+        "scheme": "dark",
+        "view": "task-01",
+        "file": "stale/task-01-820x1180-dark.png",
+        "sha256": "ab330eac3091732294156ff0e7420cde9f48238bb63db6b30bc728047a744a65"
+      },
+      {
+        "set": "stale",
+        "viewport": "390x844",
+        "scheme": "dark",
+        "view": "budget",
+        "file": "stale/budget-390x844-dark.png",
+        "sha256": "3e0290808ca4a571834d7051a7e586ea24818cb44e98e99f9e4f3d84c268203f"
+      },
+      {
+        "set": "stale",
+        "viewport": "390x844",
+        "scheme": "dark",
+        "view": "tasks",
+        "file": "stale/tasks-390x844-dark.png",
+        "sha256": "fe984c79e0328aa7cb7d4fd6cb4191c04c05561a688ec205e6d95407e6d0411d"
+      },
+      {
+        "set": "stale",
+        "viewport": "390x844",
+        "scheme": "dark",
+        "view": "metrics",
+        "file": "stale/metrics-390x844-dark.png",
+        "sha256": "dd5e1d396b9aafcab1d5cadc513f4fbd3ef7458b2847db14acf765fc7532a4db"
+      },
+      {
+        "set": "stale",
+        "viewport": "390x844",
+        "scheme": "dark",
+        "view": "sync",
+        "file": "stale/sync-390x844-dark.png",
+        "sha256": "b953b075a063d598489a1604fcad1ed47521070dc15dfd367e7ead3e37c0ba34"
+      },
+      {
+        "set": "stale",
+        "viewport": "390x844",
+        "scheme": "dark",
+        "view": "task-01",
+        "file": "stale/task-01-390x844-dark.png",
+        "sha256": "13cdaf4e87325378768b901a1920b94080759a795119333f28553c03b6a6377e"
+      },
+      {
+        "set": "empty",
+        "viewport": "1280x800",
+        "scheme": "light",
+        "view": "budget",
+        "file": "empty/budget-1280x800.png",
+        "sha256": "db57231fd53e5493b791dd9413d36ae134a4ab4cca9aa46037eadf7753298197"
+      },
+      {
+        "set": "empty",
+        "viewport": "1280x800",
+        "scheme": "light",
+        "view": "tasks",
+        "file": "empty/tasks-1280x800.png",
+        "sha256": "7b808825ed44bfcf788561750d6427da681a536e89d1acf6b7cb4d0a7c2e31da"
+      },
+      {
+        "set": "empty",
+        "viewport": "1280x800",
+        "scheme": "light",
+        "view": "metrics",
+        "file": "empty/metrics-1280x800.png",
+        "sha256": "608b21fb8dfad644913686fbb6ad24d5216c0f123164f35a2be78acac5757e2c"
+      },
+      {
+        "set": "empty",
+        "viewport": "1280x800",
+        "scheme": "light",
+        "view": "sync",
+        "file": "empty/sync-1280x800.png",
+        "sha256": "4b5d7d373ee4999d7d52039dd48a405309525888ba2f519fcd75039a8690e618"
+      },
+      {
+        "set": "empty",
+        "viewport": "820x1180",
+        "scheme": "light",
+        "view": "budget",
+        "file": "empty/budget-820x1180.png",
+        "sha256": "8d47e50e40cb5c80e07f3229fa4450c5b452e0d3fa09edd1d1852d84dadb9ffe"
+      },
+      {
+        "set": "empty",
+        "viewport": "820x1180",
+        "scheme": "light",
+        "view": "tasks",
+        "file": "empty/tasks-820x1180.png",
+        "sha256": "7169a60311ea8abd813dcddc1d76295200758445b2fb0c506e2b546163a24030"
+      },
+      {
+        "set": "empty",
+        "viewport": "820x1180",
+        "scheme": "light",
+        "view": "metrics",
+        "file": "empty/metrics-820x1180.png",
+        "sha256": "c3186d58f2895403d57a6b45b05d73e093310b8bfc0d59a01b67c2a6a7b12184"
+      },
+      {
+        "set": "empty",
+        "viewport": "820x1180",
+        "scheme": "light",
+        "view": "sync",
+        "file": "empty/sync-820x1180.png",
+        "sha256": "31cc9b682ca8b32cd7ecf630fdb19f829b363db842929acd32b597b88c623302"
+      },
+      {
+        "set": "empty",
+        "viewport": "390x844",
+        "scheme": "light",
+        "view": "budget",
+        "file": "empty/budget-390x844.png",
+        "sha256": "93137ff9fc628ed284e4b77be099da397ea0bb66fa4fa5acc325c1736a51f4f3"
+      },
+      {
+        "set": "empty",
+        "viewport": "390x844",
+        "scheme": "light",
+        "view": "tasks",
+        "file": "empty/tasks-390x844.png",
+        "sha256": "55da5a592a645881b64067f96846e16e8dd103e5366ca131b32a43d00173ee19"
+      },
+      {
+        "set": "empty",
+        "viewport": "390x844",
+        "scheme": "light",
+        "view": "metrics",
+        "file": "empty/metrics-390x844.png",
+        "sha256": "ff1af78750d84fd4ef1c47c2d67284e1ce3dfa5b5bb78d3f9522e0ec43f175b0"
+      },
+      {
+        "set": "empty",
+        "viewport": "390x844",
+        "scheme": "light",
+        "view": "sync",
+        "file": "empty/sync-390x844.png",
+        "sha256": "e55d61e3ea5353f5dedb5df527c61de08f45426c75a9c136e92e9b5f8323a999"
+      },
+      {
+        "set": "empty",
+        "viewport": "1280x800",
+        "scheme": "dark",
+        "view": "budget",
+        "file": "empty/budget-1280x800-dark.png",
+        "sha256": "fa684bd72866ceefc51f43278d6f819ee0d65c749095221eed3a2e71679ee710"
+      },
+      {
+        "set": "empty",
+        "viewport": "1280x800",
+        "scheme": "dark",
+        "view": "tasks",
+        "file": "empty/tasks-1280x800-dark.png",
+        "sha256": "f07a8c8e04aec41b1b13fe7558db8b52591f9900a89d48d493b39cf9a75332da"
+      },
+      {
+        "set": "empty",
+        "viewport": "1280x800",
+        "scheme": "dark",
+        "view": "metrics",
+        "file": "empty/metrics-1280x800-dark.png",
+        "sha256": "83d40ed8ef1dc7cd352c91a7af3039ff15d33d8923b9e0ff7c81692245856f98"
+      },
+      {
+        "set": "empty",
+        "viewport": "1280x800",
+        "scheme": "dark",
+        "view": "sync",
+        "file": "empty/sync-1280x800-dark.png",
+        "sha256": "756527b96d741d704eaf6e3c789e26f821e5881220c2c4c557ea124f13bde80e"
+      },
+      {
+        "set": "empty",
+        "viewport": "820x1180",
+        "scheme": "dark",
+        "view": "budget",
+        "file": "empty/budget-820x1180-dark.png",
+        "sha256": "e1d728da62cd05313005543d2419abb1cfe7b8205b16430f77f5d777e3e36d5c"
+      },
+      {
+        "set": "empty",
+        "viewport": "820x1180",
+        "scheme": "dark",
+        "view": "tasks",
+        "file": "empty/tasks-820x1180-dark.png",
+        "sha256": "16cd7eb89514febf6c7f46d52fc692a8a473c4c9d4f970025a7ab5db5b8affe8"
+      },
+      {
+        "set": "empty",
+        "viewport": "820x1180",
+        "scheme": "dark",
+        "view": "metrics",
+        "file": "empty/metrics-820x1180-dark.png",
+        "sha256": "d09980cdd974e9f3d77f9f758d42506fa8790f06b055d45cc1b6e47e6e4f7819"
+      },
+      {
+        "set": "empty",
+        "viewport": "820x1180",
+        "scheme": "dark",
+        "view": "sync",
+        "file": "empty/sync-820x1180-dark.png",
+        "sha256": "58973597c01cc8bc273e6ed711d3dbb370c77c2c2b2f4d57ee14713ec51200d9"
+      },
+      {
+        "set": "empty",
+        "viewport": "390x844",
+        "scheme": "dark",
+        "view": "budget",
+        "file": "empty/budget-390x844-dark.png",
+        "sha256": "3e0290808ca4a571834d7051a7e586ea24818cb44e98e99f9e4f3d84c268203f"
+      },
+      {
+        "set": "empty",
+        "viewport": "390x844",
+        "scheme": "dark",
+        "view": "tasks",
+        "file": "empty/tasks-390x844-dark.png",
+        "sha256": "daf2319453e5961d5b89aa6cd015a7cbe25a55ad970f9af3e06c1ce554793079"
+      },
+      {
+        "set": "empty",
+        "viewport": "390x844",
+        "scheme": "dark",
+        "view": "metrics",
+        "file": "empty/metrics-390x844-dark.png",
+        "sha256": "b8789aa25f0da8e797185a0ac7ddd4a35e8dbdfc896f98c84677531606289e2c"
+      },
+      {
+        "set": "empty",
+        "viewport": "390x844",
+        "scheme": "dark",
+        "view": "sync",
+        "file": "empty/sync-390x844-dark.png",
+        "sha256": "b953b075a063d598489a1604fcad1ed47521070dc15dfd367e7ead3e37c0ba34"
+      },
+      {
+        "set": "missing",
+        "viewport": "1280x800",
+        "scheme": "light",
+        "view": "budget",
+        "file": "missing/budget-1280x800.png",
+        "sha256": "db57231fd53e5493b791dd9413d36ae134a4ab4cca9aa46037eadf7753298197"
+      },
+      {
+        "set": "missing",
+        "viewport": "1280x800",
+        "scheme": "light",
+        "view": "tasks",
+        "file": "missing/tasks-1280x800.png",
+        "sha256": "7b808825ed44bfcf788561750d6427da681a536e89d1acf6b7cb4d0a7c2e31da"
+      },
+      {
+        "set": "missing",
+        "viewport": "1280x800",
+        "scheme": "light",
+        "view": "metrics",
+        "file": "missing/metrics-1280x800.png",
+        "sha256": "608b21fb8dfad644913686fbb6ad24d5216c0f123164f35a2be78acac5757e2c"
+      },
+      {
+        "set": "missing",
+        "viewport": "1280x800",
+        "scheme": "light",
+        "view": "sync",
+        "file": "missing/sync-1280x800.png",
+        "sha256": "4b5d7d373ee4999d7d52039dd48a405309525888ba2f519fcd75039a8690e618"
+      },
+      {
+        "set": "missing",
+        "viewport": "820x1180",
+        "scheme": "light",
+        "view": "budget",
+        "file": "missing/budget-820x1180.png",
+        "sha256": "8d47e50e40cb5c80e07f3229fa4450c5b452e0d3fa09edd1d1852d84dadb9ffe"
+      },
+      {
+        "set": "missing",
+        "viewport": "820x1180",
+        "scheme": "light",
+        "view": "tasks",
+        "file": "missing/tasks-820x1180.png",
+        "sha256": "7169a60311ea8abd813dcddc1d76295200758445b2fb0c506e2b546163a24030"
+      },
+      {
+        "set": "missing",
+        "viewport": "820x1180",
+        "scheme": "light",
+        "view": "metrics",
+        "file": "missing/metrics-820x1180.png",
+        "sha256": "c3186d58f2895403d57a6b45b05d73e093310b8bfc0d59a01b67c2a6a7b12184"
+      },
+      {
+        "set": "missing",
+        "viewport": "820x1180",
+        "scheme": "light",
+        "view": "sync",
+        "file": "missing/sync-820x1180.png",
+        "sha256": "31cc9b682ca8b32cd7ecf630fdb19f829b363db842929acd32b597b88c623302"
+      },
+      {
+        "set": "missing",
+        "viewport": "390x844",
+        "scheme": "light",
+        "view": "budget",
+        "file": "missing/budget-390x844.png",
+        "sha256": "93137ff9fc628ed284e4b77be099da397ea0bb66fa4fa5acc325c1736a51f4f3"
+      },
+      {
+        "set": "missing",
+        "viewport": "390x844",
+        "scheme": "light",
+        "view": "tasks",
+        "file": "missing/tasks-390x844.png",
+        "sha256": "55da5a592a645881b64067f96846e16e8dd103e5366ca131b32a43d00173ee19"
+      },
+      {
+        "set": "missing",
+        "viewport": "390x844",
+        "scheme": "light",
+        "view": "metrics",
+        "file": "missing/metrics-390x844.png",
+        "sha256": "ff1af78750d84fd4ef1c47c2d67284e1ce3dfa5b5bb78d3f9522e0ec43f175b0"
+      },
+      {
+        "set": "missing",
+        "viewport": "390x844",
+        "scheme": "light",
+        "view": "sync",
+        "file": "missing/sync-390x844.png",
+        "sha256": "e55d61e3ea5353f5dedb5df527c61de08f45426c75a9c136e92e9b5f8323a999"
+      },
+      {
+        "set": "missing",
+        "viewport": "1280x800",
+        "scheme": "dark",
+        "view": "budget",
+        "file": "missing/budget-1280x800-dark.png",
+        "sha256": "fa684bd72866ceefc51f43278d6f819ee0d65c749095221eed3a2e71679ee710"
+      },
+      {
+        "set": "missing",
+        "viewport": "1280x800",
+        "scheme": "dark",
+        "view": "tasks",
+        "file": "missing/tasks-1280x800-dark.png",
+        "sha256": "f07a8c8e04aec41b1b13fe7558db8b52591f9900a89d48d493b39cf9a75332da"
+      },
+      {
+        "set": "missing",
+        "viewport": "1280x800",
+        "scheme": "dark",
+        "view": "metrics",
+        "file": "missing/metrics-1280x800-dark.png",
+        "sha256": "83d40ed8ef1dc7cd352c91a7af3039ff15d33d8923b9e0ff7c81692245856f98"
+      },
+      {
+        "set": "missing",
+        "viewport": "1280x800",
+        "scheme": "dark",
+        "view": "sync",
+        "file": "missing/sync-1280x800-dark.png",
+        "sha256": "756527b96d741d704eaf6e3c789e26f821e5881220c2c4c557ea124f13bde80e"
+      },
+      {
+        "set": "missing",
+        "viewport": "820x1180",
+        "scheme": "dark",
+        "view": "budget",
+        "file": "missing/budget-820x1180-dark.png",
+        "sha256": "e1d728da62cd05313005543d2419abb1cfe7b8205b16430f77f5d777e3e36d5c"
+      },
+      {
+        "set": "missing",
+        "viewport": "820x1180",
+        "scheme": "dark",
+        "view": "tasks",
+        "file": "missing/tasks-820x1180-dark.png",
+        "sha256": "16cd7eb89514febf6c7f46d52fc692a8a473c4c9d4f970025a7ab5db5b8affe8"
+      },
+      {
+        "set": "missing",
+        "viewport": "820x1180",
+        "scheme": "dark",
+        "view": "metrics",
+        "file": "missing/metrics-820x1180-dark.png",
+        "sha256": "d09980cdd974e9f3d77f9f758d42506fa8790f06b055d45cc1b6e47e6e4f7819"
+      },
+      {
+        "set": "missing",
+        "viewport": "820x1180",
+        "scheme": "dark",
+        "view": "sync",
+        "file": "missing/sync-820x1180-dark.png",
+        "sha256": "58973597c01cc8bc273e6ed711d3dbb370c77c2c2b2f4d57ee14713ec51200d9"
+      },
+      {
+        "set": "missing",
+        "viewport": "390x844",
+        "scheme": "dark",
+        "view": "budget",
+        "file": "missing/budget-390x844-dark.png",
+        "sha256": "3e0290808ca4a571834d7051a7e586ea24818cb44e98e99f9e4f3d84c268203f"
+      },
+      {
+        "set": "missing",
+        "viewport": "390x844",
+        "scheme": "dark",
+        "view": "tasks",
+        "file": "missing/tasks-390x844-dark.png",
+        "sha256": "daf2319453e5961d5b89aa6cd015a7cbe25a55ad970f9af3e06c1ce554793079"
+      },
+      {
+        "set": "missing",
+        "viewport": "390x844",
+        "scheme": "dark",
+        "view": "metrics",
+        "file": "missing/metrics-390x844-dark.png",
+        "sha256": "b8789aa25f0da8e797185a0ac7ddd4a35e8dbdfc896f98c84677531606289e2c"
+      },
+      {
+        "set": "missing",
+        "viewport": "390x844",
+        "scheme": "dark",
+        "view": "sync",
+        "file": "missing/sync-390x844-dark.png",
+        "sha256": "b953b075a063d598489a1604fcad1ed47521070dc15dfd367e7ead3e37c0ba34"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "1280x800",
+        "scheme": "light",
+        "view": "budget",
+        "file": "corrupt/budget-1280x800.png",
+        "sha256": "db57231fd53e5493b791dd9413d36ae134a4ab4cca9aa46037eadf7753298197"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "1280x800",
+        "scheme": "light",
+        "view": "tasks",
+        "file": "corrupt/tasks-1280x800.png",
+        "sha256": "2102165060d99d5eaf5dab9bb3b797578d28269f307797b199037e69bd2fb97f"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "1280x800",
+        "scheme": "light",
+        "view": "metrics",
+        "file": "corrupt/metrics-1280x800.png",
+        "sha256": "b7b157f08cd321c4260862838f73e11a6e7b6bd764a4c73b6cb541a200136706"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "1280x800",
+        "scheme": "light",
+        "view": "sync",
+        "file": "corrupt/sync-1280x800.png",
+        "sha256": "b703f809d6866046d327d00a1c6d4f4fec778f088cd3376cceffbd60dad18de1"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "820x1180",
+        "scheme": "light",
+        "view": "budget",
+        "file": "corrupt/budget-820x1180.png",
+        "sha256": "8d47e50e40cb5c80e07f3229fa4450c5b452e0d3fa09edd1d1852d84dadb9ffe"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "820x1180",
+        "scheme": "light",
+        "view": "tasks",
+        "file": "corrupt/tasks-820x1180.png",
+        "sha256": "1650c04e84c6a2241c1f2214718483bfd6673252704218486735c3dd7920aaff"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "820x1180",
+        "scheme": "light",
+        "view": "metrics",
+        "file": "corrupt/metrics-820x1180.png",
+        "sha256": "d56fc4a3fd0b9804915858e5b77c5d1622de56d8b443527acfe1df0879e08f36"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "820x1180",
+        "scheme": "light",
+        "view": "sync",
+        "file": "corrupt/sync-820x1180.png",
+        "sha256": "ef04aff5f21bfd48622798905bb626b72005814f6f1be08b827596e580a7a5f3"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "390x844",
+        "scheme": "light",
+        "view": "budget",
+        "file": "corrupt/budget-390x844.png",
+        "sha256": "93137ff9fc628ed284e4b77be099da397ea0bb66fa4fa5acc325c1736a51f4f3"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "390x844",
+        "scheme": "light",
+        "view": "tasks",
+        "file": "corrupt/tasks-390x844.png",
+        "sha256": "381ca5765e996f004a1a848699f957491e498cf2ed6be4d5795f63c2b09e9f26"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "390x844",
+        "scheme": "light",
+        "view": "metrics",
+        "file": "corrupt/metrics-390x844.png",
+        "sha256": "8f9eb10ad865ca17d09c6667842bee3c6b454ba4d256b69abb76964158ca6451"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "390x844",
+        "scheme": "light",
+        "view": "sync",
+        "file": "corrupt/sync-390x844.png",
+        "sha256": "9a7e2a5e048921e2611f67f3f23c570c52defa819ebb4e96e4fd111a4c260d27"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "1280x800",
+        "scheme": "dark",
+        "view": "budget",
+        "file": "corrupt/budget-1280x800-dark.png",
+        "sha256": "fa684bd72866ceefc51f43278d6f819ee0d65c749095221eed3a2e71679ee710"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "1280x800",
+        "scheme": "dark",
+        "view": "tasks",
+        "file": "corrupt/tasks-1280x800-dark.png",
+        "sha256": "d46aa0e7fdfb2d06455875da9f8fc85cceb3b1d6d198211a0749c6ab0ce3cc22"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "1280x800",
+        "scheme": "dark",
+        "view": "metrics",
+        "file": "corrupt/metrics-1280x800-dark.png",
+        "sha256": "de34a94b0d12960c93d8b65f9d498468badcf576e5b62817f543ac0db4d41fdb"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "1280x800",
+        "scheme": "dark",
+        "view": "sync",
+        "file": "corrupt/sync-1280x800-dark.png",
+        "sha256": "f7ae5b81c4795daeeb53f7c74c4ad554f4daca5d6e835f03899d510f5733e1d0"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "820x1180",
+        "scheme": "dark",
+        "view": "budget",
+        "file": "corrupt/budget-820x1180-dark.png",
+        "sha256": "e1d728da62cd05313005543d2419abb1cfe7b8205b16430f77f5d777e3e36d5c"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "820x1180",
+        "scheme": "dark",
+        "view": "tasks",
+        "file": "corrupt/tasks-820x1180-dark.png",
+        "sha256": "3a74ae8beca18bd6a003d62868dc19e4c074ebb5be102d2f87b0b89375c595bd"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "820x1180",
+        "scheme": "dark",
+        "view": "metrics",
+        "file": "corrupt/metrics-820x1180-dark.png",
+        "sha256": "d34d6a554a349ae29b0c353c153b0668fe37f80fd839790b617532cf20b85190"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "820x1180",
+        "scheme": "dark",
+        "view": "sync",
+        "file": "corrupt/sync-820x1180-dark.png",
+        "sha256": "431ed930e9b3982d5b3448b68f61f58e9746b9101cab2241c1963cabdc94a55c"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "390x844",
+        "scheme": "dark",
+        "view": "budget",
+        "file": "corrupt/budget-390x844-dark.png",
+        "sha256": "3e0290808ca4a571834d7051a7e586ea24818cb44e98e99f9e4f3d84c268203f"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "390x844",
+        "scheme": "dark",
+        "view": "tasks",
+        "file": "corrupt/tasks-390x844-dark.png",
+        "sha256": "75da32f919bf6521ca130d25eb4e74b5d8e1d4c695fef2f7242fdc7ae0c460ff"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "390x844",
+        "scheme": "dark",
+        "view": "metrics",
+        "file": "corrupt/metrics-390x844-dark.png",
+        "sha256": "bdbb63be7b1956ac03bd01ef0ac86594c3ad24d0a5fe5dbd5d63f98541ecad65"
+      },
+      {
+        "set": "corrupt",
+        "viewport": "390x844",
+        "scheme": "dark",
+        "view": "sync",
+        "file": "corrupt/sync-390x844-dark.png",
+        "sha256": "0404e265557d7dfe8bcd6d0fd416a4c632808c69269ab5e3e5d55000d140f65d"
+      },
+      {
+        "set": "offline",
+        "viewport": "1280x800",
+        "view": "offline",
+        "file": "offline/offline-1280x800.png",
+        "sha256": "895fd372e1e0ddd8694dc1b2fdfe5d1e92995f5e6f855a56ceeba2990ade8419"
+      },
+      {
+        "set": "offline",
+        "viewport": "820x1180",
+        "view": "offline",
+        "file": "offline/offline-820x1180.png",
+        "sha256": "7cef64694878cafc024ea285068d81314789fb94279067c5213627bbe55f7fb7"
+      },
+      {
+        "set": "offline",
+        "viewport": "390x844",
+        "view": "offline",
+        "file": "offline/offline-390x844.png",
+        "sha256": "526319574ad9081f970854a24396fafca77fd909de9616c279a2825a14ce87b6"
+      }
+    ],
+    "per_task_checks": {
+      "full/0": {
+        "ran_despite_cooperative_deny": false,
+        "approval_decision_not_recorded": false,
+        "verdict": "admit",
+        "overrun_class": null,
+        "cooperative_limit_wording": true,
+        "attestations_disagree": false,
+        "outcome_not_attested": true,
+        "has_unknown": true,
+        "never_bill": true,
+        "replan_count_line": "0",
+        "outcome_source": "No authoritative attestation (unverified claims do not count)"
+      },
+      "full/1": {
+        "ran_despite_cooperative_deny": false,
+        "approval_decision_not_recorded": false,
+        "verdict": "unknown",
+        "overrun_class": null,
+        "cooperative_limit_wording": true,
+        "attestations_disagree": false,
+        "outcome_not_attested": true,
+        "has_unknown": true,
+        "never_bill": true,
+        "replan_count_line": "0",
+        "outcome_source": "No authoritative attestation (unverified claims do not count)"
+      },
+      "full/2": {
+        "ran_despite_cooperative_deny": false,
+        "approval_decision_not_recorded": false,
+        "verdict": "admit",
+        "overrun_class": "No overrun",
+        "cooperative_limit_wording": true,
+        "attestations_disagree": true,
+        "outcome_not_attested": true,
+        "has_unknown": true,
+        "never_bill": true,
+        "replan_count_line": "0",
+        "outcome_source": "Attestations disagree, so the outcome is shown as unknown"
+      },
+      "full/3": {
+        "ran_despite_cooperative_deny": false,
+        "approval_decision_not_recorded": true,
+        "verdict": "approval required",
+        "overrun_class": "Unclassified overrun",
+        "cooperative_limit_wording": true,
+        "attestations_disagree": false,
+        "outcome_not_attested": true,
+        "has_unknown": true,
+        "never_bill": true,
+        "replan_count_line": "0",
+        "outcome_source": "No authoritative attestation (unverified claims do not count)"
+      },
+      "full/4": {
+        "ran_despite_cooperative_deny": true,
+        "approval_decision_not_recorded": false,
+        "verdict": "deny",
+        "overrun_class": "Avoidable overrun",
+        "cooperative_limit_wording": true,
+        "attestations_disagree": false,
+        "outcome_not_attested": false,
+        "has_unknown": true,
+        "never_bill": true,
+        "replan_count_line": "0",
+        "outcome_source": "Attested by an authoritative source: this Governor"
+      },
+      "full/5": {
+        "ran_despite_cooperative_deny": false,
+        "approval_decision_not_recorded": false,
+        "verdict": "admit",
+        "overrun_class": "No overrun",
+        "cooperative_limit_wording": true,
+        "attestations_disagree": false,
+        "outcome_not_attested": true,
+        "has_unknown": true,
+        "never_bill": true,
+        "replan_count_line": "unknown",
+        "outcome_source": "No authoritative attestation (unverified claims do not count)"
+      },
+      "full/6": {
+        "ran_despite_cooperative_deny": false,
+        "approval_decision_not_recorded": false,
+        "verdict": "admit",
+        "overrun_class": "No overrun",
+        "cooperative_limit_wording": true,
+        "attestations_disagree": false,
+        "outcome_not_attested": false,
+        "has_unknown": true,
+        "never_bill": true,
+        "replan_count_line": "3",
+        "outcome_source": "Attested by an authoritative source: an outcome provider"
+      },
+      "full/7": {
+        "ran_despite_cooperative_deny": false,
+        "approval_decision_not_recorded": false,
+        "verdict": "admit",
+        "overrun_class": "No overrun",
+        "cooperative_limit_wording": true,
+        "attestations_disagree": false,
+        "outcome_not_attested": false,
+        "has_unknown": true,
+        "never_bill": true,
+        "replan_count_line": "2",
+        "outcome_source": "Attested by an authoritative source: this Governor"
+      },
+      "full/8": {
+        "ran_despite_cooperative_deny": false,
+        "approval_decision_not_recorded": false,
+        "verdict": "not evaluated",
+        "overrun_class": "Not evaluable",
+        "cooperative_limit_wording": true,
+        "attestations_disagree": false,
+        "outcome_not_attested": true,
+        "has_unknown": true,
+        "never_bill": true,
+        "replan_count_line": "0",
+        "outcome_source": "No authoritative attestation (unverified claims do not count)"
+      },
+      "full/9": {
+        "ran_despite_cooperative_deny": false,
+        "approval_decision_not_recorded": false,
+        "verdict": "admit",
+        "overrun_class": "No overrun",
+        "cooperative_limit_wording": true,
+        "attestations_disagree": false,
+        "outcome_not_attested": false,
+        "has_unknown": true,
+        "never_bill": true,
+        "replan_count_line": "0",
+        "outcome_source": "Attested by an authoritative source: an outcome provider"
+      },
+      "stale/0": {
+        "ran_despite_cooperative_deny": false,
+        "approval_decision_not_recorded": false,
+        "verdict": "not evaluated",
+        "overrun_class": "Not evaluable",
+        "cooperative_limit_wording": true,
+        "attestations_disagree": false,
+        "outcome_not_attested": true,
+        "has_unknown": true,
+        "never_bill": true,
+        "replan_count_line": "0",
+        "outcome_source": "No authoritative attestation (unverified claims do not count)"
+      },
+      "stale/1": {
+        "ran_despite_cooperative_deny": false,
+        "approval_decision_not_recorded": false,
+        "verdict": "admit",
+        "overrun_class": "No overrun",
+        "cooperative_limit_wording": true,
+        "attestations_disagree": false,
+        "outcome_not_attested": true,
+        "has_unknown": true,
+        "never_bill": true,
+        "replan_count_line": "0",
+        "outcome_source": "No authoritative attestation (unverified claims do not count)"
+      }
+    },
+    "axe_serious_or_critical": [],
+    "axe_scanned": 165,
+    "offline": {
+      "1280x800": {
+        "says_unreachable": true,
+        "shows_task_rows": false
+      },
+      "820x1180": {
+        "says_unreachable": true,
+        "shows_task_rows": false
+      },
+      "390x844": {
+        "says_unreachable": true,
+        "shows_task_rows": false
+      }
+    },
+    "console_problems": []
+  },
   "axe_serious_or_critical": {},
   "console_problems": [],
   "parity_matrix": {
@@ -621,12 +3165,15 @@
     }
   },
   "not_verified": [
-    "Settled and estimate amounts, replan counts above zero, and deny/approval_required admission verdicts: the no-provider hook workload cannot produce them; the views show them as unknown or zero exactly as recorded",
-    "Hosted CI: unavailable for the horonomy org; all results are local",
-    "Dark theme, Firefox and WebKit: not run (Chromium, light theme only)",
-    "Cloud or production deployment: not performed and not authorized in this run; the deployments here are local Docker only",
-    "Operator re-approval of the new field-set digest: the test account approved it on test installations only; real operators must re-approve",
-    "Cross-tenant isolation: covered by the test suite, not exercised in this live run",
-    "Parity checks are text-presence checks on the rendered task detail at 1280x800, not full visual parity; the local dashboard has no per-task privacy sentence (its read-only footer is checked instead; the never-synced list is on its Sync page)"
+    "Real-provider behaviour: every workload and fixture is synthetic (no provider calls, no spend); amounts are unknown by design.",
+    "macOS peer-UID semantics of the two-principal harness (it ran only in the Linux container).",
+    "The dashboard 'stale' view state: no backend code path produces it in this build; only the component renders it.",
+    "Ledger freshness: the daemon does not report it to the dashboard; shown as 'Freshness not reported'.",
+    "Hosted CI for the control plane: only SonarCloud runs there; control-plane tooling results are local-equivalent, not hosted CI results.",
+    "Console views of deny, replans, overruns and known amounts: the console workload is synthetic hook sessions with unknown amounts; those states are exercised only in the local-dashboard fixtures (rendering evidence).",
+    "A blocking or deny admission decision during a control-plane outage: no shared budget or denying policy is configured, so only an allow-with-preflight path is compared.",
+    "Retention enforcement in a live deployment (the expire job is scheduled in compose/Terraform but not run in this evidence).",
+    "Loop detection: Governor 0.0.6 does not set the loop_detected flag (the console shows it as none reported); mapping loops to the overrun class is a pending founder decision.",
+    "Cloud deployment, operator digest approval and publication: not performed (plan only)."
   ]
 }
