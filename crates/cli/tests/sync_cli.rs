@@ -32,7 +32,13 @@ fn sync(state: &Path, args: &[&str], stdin: Option<&str>) -> Run {
     {
         let mut pipe = child.stdin.take().expect("stdin");
         if let Some(text) = stdin {
-            pipe.write_all(text.as_bytes()).expect("write stdin");
+            // A refusal (the cases under test) can exit before reading stdin, so the write may
+            // hit a closed pipe; that is the expected race, any other write error is real.
+            match pipe.write_all(text.as_bytes()) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => {}
+                Err(e) => panic!("write stdin: {e}"),
+            }
         }
     }
     let out = child.wait_with_output().expect("wait");
