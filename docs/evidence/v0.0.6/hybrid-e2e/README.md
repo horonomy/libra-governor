@@ -30,11 +30,17 @@ configured with `shared-budget init`, policy denials and an approval-required ve
 product's own `config.json` policy presets, automatic replans from the daemon's tool-loop detector
 (counts 1 and 3) and an overrun (settled far above the admission P90). Nothing writes the ledger
 directly. Task records (schema `libra.sync.task-record/0.2`) present in the consoles when the
-screenshots were taken: self-host 20, managed-equivalent 17 (the self-host Governor also ran three
-policy probes). The outage steps run afterwards and add more.
+screenshots were taken: 16 per deployment (6 plain sessions and 10 rich ones), equal to each
+Governor's own count of tasks revised for sync. The outage steps run afterwards and add more.
 
-Governor under test: `437c1e5` (origin/main); the binary sha256 is in the manifest. Control plane:
-image built from `42eb809`.
+Governor under test: `942b900decc9986c9f82c83aac138f84aaf63465` (origin/main), binary sha256
+`0c4e330da400dd74e2486056e8d01b16ca59e433d6b72db153678c4923698174`. Control plane: image
+`libra-control-plane:e2e7` (`sha256:b0ef3f3a3c06795b0c6d137018038683add941db4b96581795a433df27a8b533`)
+built from `70c14bb234fa610421292fb849aeecf4807ab1a5`, the head of control-plane PR #41
+(`v0.0.6/HORO-2936/fix/vendor_ui_refresh`), not from main (`9bb2260`). All outputs here come from ONE
+clean run (one stack instance, started 2026-12-18 14:45:31Z, last step 15:10:06Z UTC); an earlier
+rehearsal run of the same scripts (its `shots` step failed because Node dependencies were missing)
+is not used as evidence.
 
 ## Result
 - 150 screenshots (console: overview, forecast, exceptions, budget, policies, tasks, task
@@ -42,20 +48,24 @@ image built from `42eb809`.
   (denied, replanned, overrun, known amounts) at 1280x800; local: budget, tasks, metrics, sync, task
   detail), light and dark, 0 console errors or CSP violations, 0 serious or critical Axe violations
   (axe-core 4.14.1, every captured page: the manifest lists the 150 scans).
-- Console states now rendered from real synced data: admission deny (4 self-host, 3 managed) and
-  approval required (1, self-host), automatic replans 1 and 3 (final state "escalated awaiting
-  approval"), overruns (unclassified), known token amounts with estimate versus actual, on-budget
-  met and missed.
-- 3 walkthrough videos (webm, light, 1280x800: login to overview, tasks, task detail, exceptions,
-  budget, policies; and the local dashboard task flow). sha256 and size in `videos` in the manifest;
-  stored by sha256 in the private control-plane repository only (about 1.5 MB each).
+- Console states rendered from real synced data (identical counts in both deployments, 16 tasks):
+  admit 13, deny (ran despite a cooperative deny) 3, approval required 0, unclassified overrun 3,
+  loop detected "none reported (this version does not set this flag)", known token amounts with
+  estimate versus actual, on-budget met and missed. Approval required was NOT produced in this run
+  (the approval-phase session resolved to a deny); it is rendered only from the synthetic fixture
+  set below. Loop detected, avoidable overrun and unclassified overrun are separate rows on the
+  Exceptions page (checked by eye, not asserted).
+- 3 walkthrough videos (webm, vp9, light, 1280x800, 8 to 10 s each). Console: overview, tasks, task
+  detail, tasks, exceptions, budget, policies (the recording starts after login). Local: budget,
+  tasks, task detail, tasks, metrics, sync. sha256 and size in `videos` in the manifest; stored by
+  sha256 in the private control-plane repository only (1.3 to 1.8 MB each). See Video review.
 - Parity, as text-presence checks on the rendered task detail at 1280x800 (not a full visual
   comparison), every configuration: replan section, admission section, "The admission limit is
   cooperative" wording, unknown rendered as unknown, never the word "bill", no hard-cap claim. The
   consoles also show the "never sent to the control plane" privacy sentence; the local dashboard
   has no such per-task sentence, so its read-only footer is checked instead (its "never synced"
   list is on the Sync page).
-- The first run of this harness found a real defect: the local dashboard violated its own CSP
+- Earlier runs of this harness found a real defect: the local dashboard violated its own CSP
   (`script-src` `eval`, zod JIT). Fixed in libra-governor #371 (HORO-2903); this evidence is from
   the fixed Governor (binary sha256 in the manifest).
 - The image build also found two defects (Node 22.12.0 could not run pnpm 11; the bundled corepack
@@ -81,15 +91,15 @@ the record.
 real hooks. Exit codes equal the baseline, the preflight ran within the latency budget, and the
 preflight headline and draft completion contract text are equal; the comparison fails if the
 contract text is empty (it is not), and the normalised reply tuples are stored. Sync stays
-`active` with rows pending and no gap, and the backlog is delivered after restart (20 -> 24 tasks).
+`active` with rows pending and no gap, and the backlog is delivered after restart (16 -> 20 tasks; 3 sessions during the outage, 4 records pending while down, no sync gap). The outage JSON still says a deny under outage was not exercised: that sentence refers to this step only; `live_block_outage` covers it.
 
 `live_block_outage`: a REAL deny/block decision. The self-host Governor's shared monthly budget is
 configured through `shared-budget init` and lowered with `--force` so that remaining ($0.10) is
 below the turn hold ($0.40). The hook returns `decision: block` with the cooperative wording
 ("admission-bounded (cooperative) ... not provider quota", never "hard cap"). The identical
-decision, exit code and reason text (state-dir path masked) is made before the outage, three times
-during it, again after a local cap raise, two real tasks and a cap lowering while the control plane
-is still down, and twice after restart. The two backlog tasks are delivered afterwards (24 -> 26).
+decision (`block`, exit 0) and reason text (state-dir path masked) is made once before the outage, three
+times during it, once after a local cap edit during it, and twice after restart; all four sets are
+equal. The two backlog tasks are delivered afterwards (20 -> 22).
 Policy denials are advisory in hooks mode (the reply says so); the block comes from the budget.
 
 ## Live retention
@@ -115,20 +125,53 @@ including the offline set; the states run reported axe 0 serious/critical and 0 
 | corrupt | an unreadable ledger: red "Unavailable" card (wording is imprecise: says the schema is not current, tracked in HORO-2944) |
 | offline | server stopped after load: the page says the dashboard server is unreachable and shows no rows (all three viewports, light and dark) |
 
+## Video review (frame by frame, one reviewer)
+Method: ffmpeg 1 fps frames, scene-change frames (score above 0.08, with timestamps), contact
+sheets (viewed, stored in the private repository under `videos/review/`), luma statistics,
+freeze (2 s) and black detection, and full-resolution frames for the console Tasks page. Scope
+limit: the scripted walk-through does not scroll, so only the first 800 px of each page is on
+video; the screenshots cover the rest. Details per video are in `video_review` in the manifest.
+
+| Video (sha256 prefix) | Length | Sequence | Blank/black frames | Freeze of 2 s or more | Findings |
+|---|---|---|---|---|---|
+| self-host console (`6c80ed87`) | 10.32 s | Overview, Tasks, Task detail, Tasks, Exceptions, Budget, Policies | 0 | 0 | no error or overlay frames; light, 1280x800; starts after login; **task-id wrap defect** (below) |
+| managed-equivalent console (`807c3576`) | 10.28 s | same | 0 | 0 | same as self-host; same defect |
+| local dashboard (`3ae044b3`) | 8.04 s | Budget, Tasks, Task detail, Tasks, Metrics, Sync | 0 | 1 (Budget held 0.04 to 2.4 s) | no error or overlay frames; "Freshness not reported" on Budget; 3 unclassified overruns on Metrics |
+
+Defect found: in the console Tasks list at 1280x800 the last character of every 8-character task
+id wraps onto a second line (for example `b243fba` over `6`), in both deployments, light and
+dark. Cosmetic; not fixed here, to be filed. Not defects: the pages are cut at the 800 px fold
+(no scrolling in the script); the Budget-to-Policies transition scored below the detector
+threshold and was identified visually.
+
 ## Not verified (see `not_verified` in the manifest)
-Real-provider behaviour (all workloads are synthetic); USD amounts in the console (settled amounts
-sync as tokens here, so cost per task and USD forecast stay unknown; the Governor's USD shared
-budget is local); approval required in the managed-equivalent console (self-host only); overrun
-classes avoidable/rational and outcome classes succeeded/failed (outcome authority needs a separate
-principal, so tasks are unattested); replan count 2; the outcome source "this Governor" and the
-`stale` view state (fixture-only: no real path produces them); loop detection flag; the restore
-readiness 503 gate and audit read-back; reproducible-build proof for the binary; macOS peer-UID
-semantics of the two-principal harness; hosted CI for the control plane; other browsers; any cloud or
-production deployment; real-operator digest re-approval; frame-by-frame review of the videos.
+- Real-provider behaviour (all workloads are synthetic).
+- USD amounts in the console (settled amounts sync as tokens here); the Governor's USD shared
+  budget is local.
+- Admission verdict approval required in the consoles: 0 tasks in this run in both deployments;
+  rendered only from the synthetic fixture set (the previous run produced 1 in self-host, so it
+  is not reproducible on demand).
+- Overrun classes avoidable/rational and outcome classes succeeded/failed; **attested outcomes**
+  (outcome authority needs a separate principal, so every task is unattested).
+- Replan count 2 live; the outcome source "this Governor" and the `stale` view state (fixture-only).
+- `loop_detected`: Governor `942b900` does not set the flag; that loop, regret and overrun are
+  distinct signals (ADR-0028 D8a) was checked by eye on the Exceptions page, with no automated
+  assertion.
+- Freshness: the local dashboard shows "Freshness not reported" for a live ledger; the producer
+  of a freshness value is not exercised (investigated in libra-governor #383), so a live
+  fresh/stale transition is NOT_VERIFIED.
+- The restore readiness 503 gate and audit read-back for expire/restore.
+- Reproducible-build proof for the binary; macOS peer-UID semantics of the two-principal harness
+  (ran in a Linux container); hosted CI for both repositories; other browsers; any cloud or
+  production deployment; real-operator digest re-approval.
+- Videos: reviewed as described above by one reviewer, covering only the scripted walk-through.
+
+Now exercised (previously listed as not verified): a real deny/block decision across a
+control-plane outage (`live_block_outage`) and live retention with `libra-cp expire`
+(`live_retention`).
 
 ## Field-set digest for operator re-approval
-`c2a27d8e3086a006e7f4c91cc61ff13ced20750a0ceeb350e81a024280af314d` (schema 0.2, Governor `437c1e5`;
-unchanged from `2f17301`). Operators must run `libra-governor sync preview --json` and
+`c2a27d8e3086a006e7f4c91cc61ff13ced20750a0ceeb350e81a024280af314d` (schema 0.2, Governor `942b900`; identical to the digest approved on both test installations in this run). Operators must run `libra-governor sync preview --json` and
 `sync approve --expect <digest>` themselves. This run's approvals were on test installations only.
 
 Console screenshots are stored by sha256 in the private `libra-control-plane` repository
