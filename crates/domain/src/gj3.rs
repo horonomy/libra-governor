@@ -1,9 +1,9 @@
 //! GJ3 v1 per-task facts and cohort aggregation (ADR-0028 D8).
 //!
 //! Pure functions over already-settled inputs: no I/O, no clock, no ledger
-//! access. The metadata-sync record (`schemas/sync/0.1`) carries these facts
+//! access. The metadata-sync record (`schemas/sync/0.2`, and 0.1 for older records) carries these facts
 //! and a receiver recomputes them, so this module must stay in lock-step with
-//! `gj3_facts` / `aggregate` in `schemas/sync/0.1/validate.py`.
+//! `gj3_facts` / `aggregate` in `schemas/sync/0.2/validate.py`.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
