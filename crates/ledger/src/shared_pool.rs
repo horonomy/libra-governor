@@ -1336,6 +1336,13 @@ impl LedgerStore {
     /// without being used, so it is not evidence the task ran admitted). This
     /// is the ledger's evidence that a hook admitted the lane; it is
     /// lane-level, not per turn. Read-only.
+    ///
+    /// "No `agent_id`" deliberately includes every executor kind that carries
+    /// none: `agent_absent` (the main executor), `unattributed` (the hook
+    /// knew the session but not the agent) and rows written before the kind
+    /// column existed (NULL). Each is a hook that admitted this lane without
+    /// naming a subagent, which is exactly the lane-level evidence asked for;
+    /// only a row with an `agent_id` (kind `agent`) is excluded.
     pub fn has_hook_admission_for_session(
         &self,
         principal_id: &PrincipalId,
