@@ -1,17 +1,17 @@
 {
   "schema": "libra.hybrid-e2e-manifest/1",
-  "generated_at": "2026-12-17T06:56:00Z",
+  "generated_at": "2026-12-18T15:12:36Z",
   "tested": {
-    "libra_governor_sha": "437c1e5ce16360402c6841f821b9031175c4ad4b",
-    "libra_governor_binary_sha256": "f0e61efb5a7e5529c7cd29b6649c1dd07ee381534a5a47f374cade876e566b59",
-    "libra_control_plane_image_build_sha": "42eb809a67d3c6dbd848b6bd13d1ba3dc3065692",
-    "libra_control_plane_base_main_sha": "42eb809a67d3c6dbd848b6bd13d1ba3dc3065692",
-    "libra_control_plane_harness_head_sha": "117451c72ec179e614a33f16b62d53e0c24723b3",
-    "note": "The image was built from the control-plane commit named above; it is the same commit as the base main SHA, so no product source differs. harness_head_sha is the checkout that drove this run (it may be later than the image commit and differ only in test tooling and evidence)."
+    "libra_governor_sha": "942b900decc9986c9f82c83aac138f84aaf63465",
+    "libra_governor_binary_sha256": "0c4e330da400dd74e2486056e8d01b16ca59e433d6b72db153678c4923698174",
+    "libra_control_plane_image_build_sha": "70c14bb234fa610421292fb849aeecf4807ab1a5",
+    "libra_control_plane_base_main_sha": "9bb22605576f1b44a344fbad99b767d7e001f3f3",
+    "libra_control_plane_harness_head_sha": "70c14bb234fa610421292fb849aeecf4807ab1a5",
+    "note": "The image was built from the control-plane commit named above; it differs from the base main SHA: the image carries the product changes of the commit it was built from. harness_head_sha is the checkout that drove this run (it may be later than the image commit and differ only in test tooling and evidence)."
   },
   "image": {
-    "id_selfhost": "sha256:404466a27193c1be596f71d9038c31644189bcb14d14f36e36b9777242aa3016",
-    "id_managed": "sha256:404466a27193c1be596f71d9038c31644189bcb14d14f36e36b9777242aa3016",
+    "id_selfhost": "sha256:b0ef3f3a3c06795b0c6d137018038683add941db4b96581795a433df27a8b533",
+    "id_managed": "sha256:b0ef3f3a3c06795b0c6d137018038683add941db4b96581795a433df27a8b533",
     "identical": true
   },
   "browser": {
@@ -20,8 +20,8 @@
   },
   "tls": {
     "mode": "test-only CA, TLS terminator bound to one RFC1918 address (address class recorded, not the address), per-run CA valid 7 days; Chromium trusts the leaf by SPKI pin (--ignore-certificate-errors-spki-list); the Governor trusts the CA via --ca-file; keychain and /etc/hosts untouched",
-    "ca_sha256": "77548347fc3322e9923b9171c512f4a69fea4d7ead1cbe160bf2cb60f527926c",
-    "leaf_sha256": "51a084f5db93924b2f85fcb660897f037457c110a7e9681422ef2d33903ee9b9"
+    "ca_sha256": "8e0bc1c7c2669c35e820da9acc9c8976379cc01b40bcc56b25da53fbcd771c25",
+    "leaf_sha256": "ba334bf3b4c4839c72b5e03ad278e5b52b55d75a3c9ba71602eb2721e373a897"
   },
   "deployments": {
     "selfhost": {
@@ -30,9 +30,9 @@
         "docker-compose.yml"
       ],
       "real_tenant_non_synthetic": true,
-      "installation_id": "e1ddfc4b-cc69-44ea-bd03-714ca132c9ad",
+      "installation_id": "1a56a33f-e9c5-4a85-985c-8dfa002b90b0",
       "field_set_digest_approved_by_the_test_operator_account": "c2a27d8e3086a006e7f4c91cc61ff13ced20750a0ceeb350e81a024280af314d",
-      "task_records_in_control_plane": 20,
+      "task_records_in_control_plane": 16,
       "task_records_note": "tasks present when the screenshots were taken; the outage and block-outage steps run afterwards and add more (see live_outage, live_block_outage)",
       "schema_version_emitted": "libra.sync.task-record/0.2"
     },
@@ -43,9 +43,9 @@
         "docker-compose.managed-equivalent.yml"
       ],
       "real_tenant_non_synthetic": true,
-      "installation_id": "e7cf1da1-9ca1-4476-b979-7345e9232a85",
+      "installation_id": "919b8c47-17ad-4873-a299-6f50e2e9e073",
       "field_set_digest_approved_by_the_test_operator_account": "c2a27d8e3086a006e7f4c91cc61ff13ced20750a0ceeb350e81a024280af314d",
-      "task_records_in_control_plane": 17,
+      "task_records_in_control_plane": 16,
       "task_records_note": "tasks present when the screenshots were taken; the outage and block-outage steps run afterwards and add more (see live_outage, live_block_outage)",
       "schema_version_emitted": "libra.sync.task-record/0.2"
     }
@@ -214,8 +214,8 @@
       "scheme": "light",
       "view": "overview",
       "file": "selfhost/overview-1280x800.png",
-      "sha256": "b18bf378c4d0dcc85b0b6080aacaf3d97e61e91faf2aec62e90eceb810e7d775",
-      "bytes": 344418,
+      "sha256": "fa036051f4df5ab86b2f54dbb5564bea4e7e9968cc676f649d0a8393a09b0c1c",
+      "bytes": 345489,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -224,8 +224,8 @@
       "scheme": "light",
       "view": "forecast",
       "file": "selfhost/forecast-1280x800.png",
-      "sha256": "f0e973c1bf1de871dcf7dacc9ad954589f63a2d2fd747b024eea82b5d2a5ec1f",
-      "bytes": 276534,
+      "sha256": "4a6ea43aa3da744a9c1c5389dbfbb8db38ff93cfa5918969306e4493462e38ae",
+      "bytes": 279868,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -234,8 +234,8 @@
       "scheme": "light",
       "view": "exceptions",
       "file": "selfhost/exceptions-1280x800.png",
-      "sha256": "e460b152ed0e9e7f1802729be2075ebe328975139dc2e43db8f9fef2245f31e0",
-      "bytes": 326565,
+      "sha256": "718b6f52e27d6ea8b0826bb3ceb8a8a402d0b0e6b933ddf42e6ec9c445985fa2",
+      "bytes": 328139,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -244,8 +244,8 @@
       "scheme": "light",
       "view": "budget",
       "file": "selfhost/budget-1280x800.png",
-      "sha256": "e082314eab488ff1b9519d1227043f94393131bace9a33a103d471fcd966c312",
-      "bytes": 198094,
+      "sha256": "c68da01c395a0e3c4a69b8f8b841ac93455e1cbda0350771c85608a8a17f40d2",
+      "bytes": 143693,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -254,8 +254,8 @@
       "scheme": "light",
       "view": "policies",
       "file": "selfhost/policies-1280x800.png",
-      "sha256": "7dc81d2f430c3e14ff0132cb0199a75d251de63bae60a129d6316ea13b0264ea",
-      "bytes": 101442,
+      "sha256": "7d0a77db8f05bb65b827dc38bb0877a4fbcf333fcfa3e376b51e2dfc9becd988",
+      "bytes": 101443,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -264,8 +264,8 @@
       "scheme": "light",
       "view": "tasks",
       "file": "selfhost/tasks-1280x800.png",
-      "sha256": "ad7674eb507be6f4ef2dbb34f820a08cfbca880deb9fa9792cdd79b1c61c9a39",
-      "bytes": 347390,
+      "sha256": "24d576b91ef081002481da02dc7fbe10768158702a72d3fd38f66984037dddc4",
+      "bytes": 272529,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -274,8 +274,8 @@
       "scheme": "light",
       "view": "task-detail",
       "file": "selfhost/task-detail-1280x800.png",
-      "sha256": "11591b79c65bf2f1789f373446782b476f2e7f5ea47b31d64e7348938852c474",
-      "bytes": 272640,
+      "sha256": "050424020c6d79dae42897c77993ec2ae628c7725d5b7fd3db1edf88cd4dd6b6",
+      "bytes": 276498,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -284,8 +284,8 @@
       "scheme": "light",
       "view": "task-detail-r1",
       "file": "selfhost/task-detail-r1-1280x800.png",
-      "sha256": "44016a6be07b2afa383ce88c86c9a330340d1742eca5ce24b39ba037e77c6531",
-      "bytes": 279555,
+      "sha256": "658221cad991ac75dd796627cecf4750c1266e38b9b7418ac91ed17289188b21",
+      "bytes": 290544,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -294,8 +294,8 @@
       "scheme": "light",
       "view": "task-detail-r2",
       "file": "selfhost/task-detail-r2-1280x800.png",
-      "sha256": "ca04d9fb89d26baf91229710ea7995eeb15b1e110d97fa89e7c25db638fc73f2",
-      "bytes": 272591,
+      "sha256": "e194cc1428c17a16b9ae06e9fc1702348dc881a274298461ac1270f40b52544d",
+      "bytes": 290755,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -304,8 +304,8 @@
       "scheme": "light",
       "view": "task-detail-r3",
       "file": "selfhost/task-detail-r3-1280x800.png",
-      "sha256": "36a08f3da4d0e3c7d7192bed50c63d16a11f1a54e75132db8cb43571a97334dd",
-      "bytes": 283294,
+      "sha256": "190f00b9e9b1c57e40d1e17f3d1a646525efa0189533fb77a7e81bcf12ab9c79",
+      "bytes": 287375,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -314,8 +314,8 @@
       "scheme": "light",
       "view": "task-detail-r4",
       "file": "selfhost/task-detail-r4-1280x800.png",
-      "sha256": "d3b9d520447adb7e82721df10b7ec16621c2f834d455ca385b7805a6509455bc",
-      "bytes": 284765,
+      "sha256": "01f7a0d4cce2f6a37d71fe42cce9c94f7abc570d0327fe7a038f58748acfdfff",
+      "bytes": 275804,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -324,8 +324,8 @@
       "scheme": "light",
       "view": "task-detail-r5",
       "file": "selfhost/task-detail-r5-1280x800.png",
-      "sha256": "494b4b48e0a17336b43d9ae5168cf1f9f76eea7acb62ab8a6325db4e2c384628",
-      "bytes": 276738,
+      "sha256": "7d2428847434288073ee3e0fb68a799b5d863af23337520cf8ac81d8475846f4",
+      "bytes": 275772,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -334,8 +334,8 @@
       "scheme": "light",
       "view": "task-detail-r6",
       "file": "selfhost/task-detail-r6-1280x800.png",
-      "sha256": "439b64450cdf75feb9cee814103a78686f90e3e65eb667ae83303c8950da63c9",
-      "bytes": 290458,
+      "sha256": "a5961adedfaf86806da70e3ddf39f4c44a4c25735688ba8de5da468ba15b6ec4",
+      "bytes": 270213,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -344,8 +344,8 @@
       "scheme": "light",
       "view": "task-detail-r7",
       "file": "selfhost/task-detail-r7-1280x800.png",
-      "sha256": "c00ba8ed94e893073df1daa99f1439ad7c29ad6fbf7ae75812b9e30062f5faa1",
-      "bytes": 290343,
+      "sha256": "ef456573ae8f5cf6c0f0eda6b0803cd507f3d66c7bf24ba32735cfdecd8f5046",
+      "bytes": 275125,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -354,8 +354,8 @@
       "scheme": "light",
       "view": "task-detail-r8",
       "file": "selfhost/task-detail-r8-1280x800.png",
-      "sha256": "fa1790e1c9c8f1a79acb0a41f8b61131476881ece56182872111c5107329f578",
-      "bytes": 276500,
+      "sha256": "69a3aa3790392881c19c42f3056ff46500d6dba5d104afe76ea887c04e622340",
+      "bytes": 275204,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -364,8 +364,8 @@
       "scheme": "light",
       "view": "task-detail-r9",
       "file": "selfhost/task-detail-r9-1280x800.png",
-      "sha256": "dcb5a3a85ee09d1ff1dffc05273bf1cdea0534ce92487ddccf984fdcaeb52ab9",
-      "bytes": 276467,
+      "sha256": "38360e5386b0ab1c0f65eca2f21045bb041489bf323887aa121b56c1553670e2",
+      "bytes": 276955,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -374,8 +374,8 @@
       "scheme": "light",
       "view": "overview",
       "file": "selfhost/overview-820x1180.png",
-      "sha256": "b03b13181d3b148f4a607556eb470198fe1073f3139131fc076ded0f953360d2",
-      "bytes": 337972,
+      "sha256": "b39e91f0c7cde919ff034b525c7af4e1c0c30a8c1f4aff2b3989d21c501fb1a9",
+      "bytes": 338875,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -384,8 +384,8 @@
       "scheme": "light",
       "view": "forecast",
       "file": "selfhost/forecast-820x1180.png",
-      "sha256": "6431c32a22343545614b6b40c4e28cc02abd3eeff7e525bf435d3484c81a2f86",
-      "bytes": 277425,
+      "sha256": "ccdbd92c67ed65773d7fe66118df3c37d234f58aeadc029846d1d66c91d688e8",
+      "bytes": 280076,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -394,8 +394,8 @@
       "scheme": "light",
       "view": "exceptions",
       "file": "selfhost/exceptions-820x1180.png",
-      "sha256": "7ba74abeb7f213d6d9d58ee81dfa59b282e03e908f3ee93f94d7b3e6efd28965",
-      "bytes": 330685,
+      "sha256": "b72114ff41db900ca307941a7a7f9d1f1fdb07e60f6f1a61021cca51bf6e0285",
+      "bytes": 332584,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -404,8 +404,8 @@
       "scheme": "light",
       "view": "budget",
       "file": "selfhost/budget-820x1180.png",
-      "sha256": "5b0ef2a9641ec4368b70115e24548f1b0d594448464f3132da3d529badad9846",
-      "bytes": 196529,
+      "sha256": "520fd2d3cb1c3143f15bee4293ab8ac0050b5e5dbed348c8cca56bdd025a6e4d",
+      "bytes": 141622,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -414,8 +414,8 @@
       "scheme": "light",
       "view": "policies",
       "file": "selfhost/policies-820x1180.png",
-      "sha256": "09d088eb2d7d5d352bf258be209b0405e6fbb7543b3cc926d12d0e79da953847",
-      "bytes": 103430,
+      "sha256": "a9edb5fda6064847808db34e7c470ccc672b015a16fea6a34ac87f1dd1a11952",
+      "bytes": 103432,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -424,8 +424,8 @@
       "scheme": "light",
       "view": "tasks",
       "file": "selfhost/tasks-820x1180.png",
-      "sha256": "00a0f19691f63fcdab86205aa46fdb6d94105d6f547f18a84f18270943182954",
-      "bytes": 344999,
+      "sha256": "616507afcf9aa85c8c55692868cd7cae4be0ce18a53250e5f8e16862de98cbd4",
+      "bytes": 269573,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -434,8 +434,8 @@
       "scheme": "light",
       "view": "task-detail",
       "file": "selfhost/task-detail-820x1180.png",
-      "sha256": "ee9d0de45d997350f9da46005be65cec0b87e122e26a283adab1d4d692b09e23",
-      "bytes": 269310,
+      "sha256": "5a9166f82340b65d9ff541108d4c3c4485b15286b29426beeaa4ba1fc38efec1",
+      "bytes": 272347,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -444,8 +444,8 @@
       "scheme": "light",
       "view": "overview",
       "file": "selfhost/overview-390x844.png",
-      "sha256": "f9e4ff079cb89bc5d9f01215447715fb0effdf6342305e86595aa03983f6bfe3",
-      "bytes": 340123,
+      "sha256": "005073dbb8e61e3479e2ca1ab63d58a9753a89bb904158984cd415e00588a513",
+      "bytes": 340968,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -454,8 +454,8 @@
       "scheme": "light",
       "view": "forecast",
       "file": "selfhost/forecast-390x844.png",
-      "sha256": "2a1afa1027cab1a8a2f8c934903a07f421a88390e4f17c0cb1a078e2dbe3c15f",
-      "bytes": 277091,
+      "sha256": "2772953711a506e2124f007467033c3f24505c7289f660277ecf478b93939fb6",
+      "bytes": 279538,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -464,8 +464,8 @@
       "scheme": "light",
       "view": "exceptions",
       "file": "selfhost/exceptions-390x844.png",
-      "sha256": "c04a1fe2c5a50e5246ce9ea01bc7e8cbdf38a9705585a20f743a79a3b681410e",
-      "bytes": 387429,
+      "sha256": "f9ff35c5e9f04395967e983baa2a8696b46b7c308b89812c0bc1b0814b2e8460",
+      "bytes": 389199,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -474,8 +474,8 @@
       "scheme": "light",
       "view": "budget",
       "file": "selfhost/budget-390x844.png",
-      "sha256": "c0cda6a8830e000d989158e18dced5be8931bb9abc80b6d484559ca1824d03ad",
-      "bytes": 207633,
+      "sha256": "0eb2edd8a92c64d66879be27bf477122544c23c6c90a4aa7e0135ad0be4af5f8",
+      "bytes": 147841,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -484,8 +484,8 @@
       "scheme": "light",
       "view": "policies",
       "file": "selfhost/policies-390x844.png",
-      "sha256": "de63bd8903b8c560c1ec1c8da163bce3805a4c921c8d5a42c417a9299e0fa64b",
-      "bytes": 96921,
+      "sha256": "6fa48c17bf5f4b07289d332c4637a03149f51296423977f3221ca2da5029b0b7",
+      "bytes": 96920,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -494,8 +494,8 @@
       "scheme": "light",
       "view": "tasks",
       "file": "selfhost/tasks-390x844.png",
-      "sha256": "e695d79a588bbd100878bdb0e6410a3daacbde63385bc06fcb2e0f33c936973c",
-      "bytes": 482605,
+      "sha256": "973ab05a62206a75fe828c39e7cf6e5c188b4b096526df63ade7acd91331951f",
+      "bytes": 397994,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -504,8 +504,8 @@
       "scheme": "light",
       "view": "task-detail",
       "file": "selfhost/task-detail-390x844.png",
-      "sha256": "ce793dd45aba534d4c7d5838fd196f9a948e31eb21cd16c79003eaee1260a20d",
-      "bytes": 271508,
+      "sha256": "c1403cac2c8466589bd77f9b8e931ab780c6322cb3ba646932eb55e497d43eb4",
+      "bytes": 272371,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -514,8 +514,8 @@
       "scheme": "dark",
       "view": "overview",
       "file": "selfhost/overview-1280x800-dark.png",
-      "sha256": "62aabb017f2a606b24e412b29fd135950e4ddfc286f40aa1f60a0df1e0381ee9",
-      "bytes": 352157,
+      "sha256": "51f9efbbb25372bd4ead96c732884e5d7da19a294dcfd442b5c3f866c6f328ab",
+      "bytes": 353610,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -524,8 +524,8 @@
       "scheme": "dark",
       "view": "forecast",
       "file": "selfhost/forecast-1280x800-dark.png",
-      "sha256": "a591fc15e91665fb803e71fe2293240e0b315da8a33227588d5a66f2f40a091b",
-      "bytes": 280446,
+      "sha256": "1abad3ac8317209247fc8d51d302df292c7cc68f81a625b7b191798587bab902",
+      "bytes": 283591,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -534,8 +534,8 @@
       "scheme": "dark",
       "view": "exceptions",
       "file": "selfhost/exceptions-1280x800-dark.png",
-      "sha256": "21b1843f0069d5678f81881ccf9aea079fab212448ce051ae384d299fcc55c17",
-      "bytes": 334376,
+      "sha256": "e7c8acb29b40ec06bc3005f8517220937c9c0fecce3cd89e0013767561263c80",
+      "bytes": 336023,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -544,8 +544,8 @@
       "scheme": "dark",
       "view": "budget",
       "file": "selfhost/budget-1280x800-dark.png",
-      "sha256": "81888ae29513dcd078ceeea4c908b5cc5a4315aa6912ae57a9f9dbfd554ae6c1",
-      "bytes": 201432,
+      "sha256": "79011b6d28d77538d1742f7e4a9713517bf23c30e7e0bd572053ff48526a5500",
+      "bytes": 146268,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -554,8 +554,8 @@
       "scheme": "dark",
       "view": "policies",
       "file": "selfhost/policies-1280x800-dark.png",
-      "sha256": "6389c2df780fdc0a776a60ad58fcfadb2bca25e1db926a3d1d8299dd386b7eef",
-      "bytes": 102972,
+      "sha256": "843f36c8dac7db60a58045ef3b9944f00fc5194498c3b05d5685014f64c02de3",
+      "bytes": 102974,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -564,8 +564,8 @@
       "scheme": "dark",
       "view": "tasks",
       "file": "selfhost/tasks-1280x800-dark.png",
-      "sha256": "081aef58b1193b8a29ccc69e248c79b9e6d976376d44e9d2746d78031954cb26",
-      "bytes": 353980,
+      "sha256": "c3131d31474a905ecdcbfd9dfe619233f235b604798a73b9582699e7b1cd646f",
+      "bytes": 277018,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -574,8 +574,8 @@
       "scheme": "dark",
       "view": "task-detail",
       "file": "selfhost/task-detail-1280x800-dark.png",
-      "sha256": "d29763dee7f41d6c5eedaf85629e8f1dc2a5298096831eb2c4347e34c5ad3de9",
-      "bytes": 276988,
+      "sha256": "9f689dde22eb6171f1dc00f24b1e106edb67834cb54804b97521124f41895471",
+      "bytes": 281050,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -584,8 +584,8 @@
       "scheme": "dark",
       "view": "task-detail-r1",
       "file": "selfhost/task-detail-r1-1280x800-dark.png",
-      "sha256": "1a41b2578fcb6633603c51fd0771a83b6d457905de5f09456aa22b7c3b9a5dd1",
-      "bytes": 283985,
+      "sha256": "fe47209857aea74052e85e9c406b4f6f00455ba348ddd3820ddc26d67562145f",
+      "bytes": 295310,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -594,8 +594,8 @@
       "scheme": "dark",
       "view": "task-detail-r2",
       "file": "selfhost/task-detail-r2-1280x800-dark.png",
-      "sha256": "d36aa4a1c228daaa11b106c57e3fb6c15b629bd2476c939afacd885f355b95bc",
-      "bytes": 276960,
+      "sha256": "b3831b403626cbff3ecaeefb04e232ee3828c6671553dedc8e5c00e05f8a2c99",
+      "bytes": 295475,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -604,8 +604,8 @@
       "scheme": "dark",
       "view": "task-detail-r3",
       "file": "selfhost/task-detail-r3-1280x800-dark.png",
-      "sha256": "1b2ec91941121cb896d1e9ebb148eb3e571b337ce6c93b6bb33ddf44a4cfd5fd",
-      "bytes": 287768,
+      "sha256": "a4c72d5e189139bfa4a3c4c739530a97f3d72d4408e4d231301e472bd243b056",
+      "bytes": 292108,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -614,8 +614,8 @@
       "scheme": "dark",
       "view": "task-detail-r4",
       "file": "selfhost/task-detail-r4-1280x800-dark.png",
-      "sha256": "84b1d271ce60179a03b0260406147710da5b977488e00fa479f9ce141555299d",
-      "bytes": 289250,
+      "sha256": "a527fae9da536ced8316f8f8ff841d210d68688030ddae03e9113c77747c4e2b",
+      "bytes": 280105,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -624,8 +624,8 @@
       "scheme": "dark",
       "view": "task-detail-r5",
       "file": "selfhost/task-detail-r5-1280x800-dark.png",
-      "sha256": "14eb8e004a362a28b79edd7a2e65931fcfcc986d26e1cd50b412c402b0281911",
-      "bytes": 281004,
+      "sha256": "2d91a8de4a0107ed315dcd6e7f47603017ca6d993b522bb1382ab26fc082fdad",
+      "bytes": 280745,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -634,8 +634,8 @@
       "scheme": "dark",
       "view": "task-detail-r6",
       "file": "selfhost/task-detail-r6-1280x800-dark.png",
-      "sha256": "9a6bad99db645afd42d0dde4da191580f033b219c5f67a346761ad9480caa360",
-      "bytes": 294818,
+      "sha256": "36b2a5c1cdaa1998fcb39af46174f33965a57286af020bff0f399741678d29a3",
+      "bytes": 274778,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -644,8 +644,8 @@
       "scheme": "dark",
       "view": "task-detail-r7",
       "file": "selfhost/task-detail-r7-1280x800-dark.png",
-      "sha256": "b252b05d35127176f8fa78eb3b119d8f6aa4c83081048bdcb914d70cf5621f07",
-      "bytes": 294727,
+      "sha256": "bd890742c88623ce3e2327e2f38b365b0a3fb19cc47de431c5686324804514c4",
+      "bytes": 279865,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -654,8 +654,8 @@
       "scheme": "dark",
       "view": "task-detail-r8",
       "file": "selfhost/task-detail-r8-1280x800-dark.png",
-      "sha256": "51da2fa1b70995b79f90a1b6c388ad18a7cb6b28054ae771324cc74f31b4a73c",
-      "bytes": 280868,
+      "sha256": "809faad8abe2d1498ad0470b480b78c4de91bb090cd5bcf934d5a5c37e26fb02",
+      "bytes": 280057,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -664,8 +664,8 @@
       "scheme": "dark",
       "view": "task-detail-r9",
       "file": "selfhost/task-detail-r9-1280x800-dark.png",
-      "sha256": "142cad36e89ecd6b68ccbd30242615ff7170a2619020ad4e6d22f66beeebc5d2",
-      "bytes": 281567,
+      "sha256": "526cc8129fd45bfe98209cb9652f3926fc15f651ffb77c9ac1fdaf5dce5b4f33",
+      "bytes": 281587,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -674,8 +674,8 @@
       "scheme": "dark",
       "view": "overview",
       "file": "selfhost/overview-820x1180-dark.png",
-      "sha256": "5cbf5d7f433af5aa4869e3c12e4d82befb1345d5abfad29c4581f4bca67268ac",
-      "bytes": 346289,
+      "sha256": "52c106ef652de62cf771fec478547d15d02c84240d9b526df7cee0c0843dfded",
+      "bytes": 347642,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -684,8 +684,8 @@
       "scheme": "dark",
       "view": "forecast",
       "file": "selfhost/forecast-820x1180-dark.png",
-      "sha256": "c2e929903e4ea24d17b5ffcea679c3d1f30522d0e59064f34bdb5d08d831c141",
-      "bytes": 281839,
+      "sha256": "b4c09ed1f745c08741dcbbb275c1b4be1d1fe510dcbe32a74c0d69b7dbd09ade",
+      "bytes": 284518,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -694,8 +694,8 @@
       "scheme": "dark",
       "view": "exceptions",
       "file": "selfhost/exceptions-820x1180-dark.png",
-      "sha256": "9f45045df1a3e98590588496bf07977d09497400095a0627d80aa44ec6867738",
-      "bytes": 338556,
+      "sha256": "f85f113d2a2746234a82ebe1ddd901eb185cd77ae24d6c98f31eb132e7fdaba3",
+      "bytes": 340616,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -704,8 +704,8 @@
       "scheme": "dark",
       "view": "budget",
       "file": "selfhost/budget-820x1180-dark.png",
-      "sha256": "b7c73f3e72758c68373d39740e2dfc50e0046c6811209522467831e9ca519656",
-      "bytes": 199969,
+      "sha256": "50e4ac9e5a08921346db0c0696b29a61a34f6ea79f2b2339f3c7ff292de4eadf",
+      "bytes": 143947,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -714,8 +714,8 @@
       "scheme": "dark",
       "view": "policies",
       "file": "selfhost/policies-820x1180-dark.png",
-      "sha256": "dc6447a885b373f85c77d8c7ab33bddd2cfe781b9cd9ac97ce69bb16762f44ea",
-      "bytes": 105394,
+      "sha256": "f74c6a5543d4271ff4266750589d55efccb23565c221cd453a4f03acd5a9907c",
+      "bytes": 105393,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -724,8 +724,8 @@
       "scheme": "dark",
       "view": "tasks",
       "file": "selfhost/tasks-820x1180-dark.png",
-      "sha256": "8c5603795f3a771f66890634f6d66749942762540d9f8d77e76ca87dcee49556",
-      "bytes": 351690,
+      "sha256": "497d4e7d243a54017c9e20290b196a49a4cf889e8a607d2c8160b4924a2ae029",
+      "bytes": 274054,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -734,8 +734,8 @@
       "scheme": "dark",
       "view": "task-detail",
       "file": "selfhost/task-detail-820x1180-dark.png",
-      "sha256": "cf87b959d458b5edf93a5c8e0b2872d71a24c6b820c2db3906f2713c683b3086",
-      "bytes": 274781,
+      "sha256": "0673b266f74df464dbed709a68ca7ca7059162874d749bc06a09cc38d8aba1ab",
+      "bytes": 277447,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -744,8 +744,8 @@
       "scheme": "dark",
       "view": "overview",
       "file": "selfhost/overview-390x844-dark.png",
-      "sha256": "9934863ff2a8761a75577188bb0dcdc5a88afb0cb2ea6ca8a4772f83d8fe218b",
-      "bytes": 349340,
+      "sha256": "5e491fc3407dc3f1c1d9db41fdfc57e5e1d11a9d6faaeaf73c4766138780c1a4",
+      "bytes": 350453,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -754,8 +754,8 @@
       "scheme": "dark",
       "view": "forecast",
       "file": "selfhost/forecast-390x844-dark.png",
-      "sha256": "89a7c87ff0ae21a8abfbc2b7be24ea93dde3344b91da0688c1784ac623c01dcc",
-      "bytes": 280979,
+      "sha256": "178ccd1e8c55354c4f22564263905f0f61894e34382bf973463ff078d7ccc593",
+      "bytes": 283469,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -764,8 +764,8 @@
       "scheme": "dark",
       "view": "exceptions",
       "file": "selfhost/exceptions-390x844-dark.png",
-      "sha256": "a1b2701db5bfa6998b09ef63bf03c7a174205c7b3b5fee1239dec3e30af433ba",
-      "bytes": 395572,
+      "sha256": "807d78ddce17eed9f14c3963a9dfb887b63c5e71240f3762b4fe19af720be32d",
+      "bytes": 397468,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -774,8 +774,8 @@
       "scheme": "dark",
       "view": "budget",
       "file": "selfhost/budget-390x844-dark.png",
-      "sha256": "d93e24891a5ffc73480ada4bd75b8e06501ba8e266fe9872370a8372a634c853",
-      "bytes": 212235,
+      "sha256": "bbf192445879ea05c6222e6afe5d747ccb1d368f91cc87d280294b4baf43011b",
+      "bytes": 151261,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -784,8 +784,8 @@
       "scheme": "dark",
       "view": "policies",
       "file": "selfhost/policies-390x844-dark.png",
-      "sha256": "b3a0395b1df4f88f093a8de64002e520b3af97a65ed2488d6bbf8db26cae2b6f",
-      "bytes": 98906,
+      "sha256": "0b761fddb2c6f65048692360cc9d2dbb754b7e4710a2f3fe0e27127cfeb470fe",
+      "bytes": 98905,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -794,8 +794,8 @@
       "scheme": "dark",
       "view": "tasks",
       "file": "selfhost/tasks-390x844-dark.png",
-      "sha256": "e43328eb8e02aff30136070437cd0200a1edc27a17e177fbee30047bd8506a5f",
-      "bytes": 487542,
+      "sha256": "d38861f705bb0a06a370ec71bf5c8992a8cb19cb2dc23ebb9641963bc185071d",
+      "bytes": 402831,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -804,8 +804,8 @@
       "scheme": "dark",
       "view": "task-detail",
       "file": "selfhost/task-detail-390x844-dark.png",
-      "sha256": "8a5efd1ea79ecae168501d52fd52f69147cfde3bebafdb357407977dab932a14",
-      "bytes": 277322,
+      "sha256": "3cb681892908cb9b6b79424fe0207fefdd1325a2b3578fb5715b8eaef6928522",
+      "bytes": 278215,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -814,8 +814,8 @@
       "scheme": "light",
       "view": "overview",
       "file": "managed/overview-1280x800.png",
-      "sha256": "020284a5bec9e0bc10de173fe625f9ab174f747b2e2d97eeca3e62342f68e1a5",
-      "bytes": 342258,
+      "sha256": "41295fb22266576ff56904de45a48b2aa9f9d3deacb25bd1417e2e6f0e35d898",
+      "bytes": 345569,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -824,8 +824,8 @@
       "scheme": "light",
       "view": "forecast",
       "file": "managed/forecast-1280x800.png",
-      "sha256": "bfcddcacec3c767e770c62f3a17027bd7b293fc3e4f77d674f5f554f1e386d96",
-      "bytes": 274977,
+      "sha256": "14133d1ef78a523826dc72a87ce7fce8ad54cdac3199ea5216ad1eb9dd9f31f7",
+      "bytes": 280197,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -834,8 +834,8 @@
       "scheme": "light",
       "view": "exceptions",
       "file": "managed/exceptions-1280x800.png",
-      "sha256": "89e51201fe2fb6e96467573b5ccb7c7fa23eae0963bfedf44801431afa9198bd",
-      "bytes": 326522,
+      "sha256": "38fbc2e5f34c6193f0e776616fccf07678aac8efd53d6a653e10ca13f351e7fa",
+      "bytes": 328118,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -844,8 +844,8 @@
       "scheme": "light",
       "view": "budget",
       "file": "managed/budget-1280x800.png",
-      "sha256": "1f9a3ed6a96c974e0e83a230e3f09faaa06630fa1098a3a7b3ce51a9ab77dfc5",
-      "bytes": 198146,
+      "sha256": "894028e69c024a4fe9bcf94a5fc8bd50dbd93445f8ecdd78b46320865b453e6d",
+      "bytes": 144284,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -854,8 +854,8 @@
       "scheme": "light",
       "view": "policies",
       "file": "managed/policies-1280x800.png",
-      "sha256": "963b9ad238534c3a1b931ff27aacf911bbbf08cd2ec077c30abfd3030587e2eb",
-      "bytes": 101431,
+      "sha256": "3a326ceb54754bb5aff99028d859b399438845b862497e9869fb4abc0f6c29b4",
+      "bytes": 101432,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -864,8 +864,8 @@
       "scheme": "light",
       "view": "tasks",
       "file": "managed/tasks-1280x800.png",
-      "sha256": "c27789bb31d0905b88dec9378b0480e72c622395d31ad7b5e90a2ec33cf4341c",
-      "bytes": 303070,
+      "sha256": "b6aab3a5d51078dfcb7f74e789b5f383430cd017a66cf04c46fce27fcec5c2f8",
+      "bytes": 272694,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -874,8 +874,8 @@
       "scheme": "light",
       "view": "task-detail",
       "file": "managed/task-detail-1280x800.png",
-      "sha256": "78554f8f26b3b887fdf5193148e13411127ef1d0b611e03e61c829d2aad73974",
-      "bytes": 272724,
+      "sha256": "b39acc2ffbf9c209dd04d1c157165a2b36a67dda2df1f36a5dab1464d42e9dc9",
+      "bytes": 276935,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -884,8 +884,8 @@
       "scheme": "light",
       "view": "task-detail-r1",
       "file": "managed/task-detail-r1-1280x800.png",
-      "sha256": "44c73971ac9329f9f63567f1a3f7b8f8bd4f2c1d730261b00f27573a7a705b6c",
-      "bytes": 284906,
+      "sha256": "968149bf854f526109df0295dc2179a808aceacfafc42c61ddfedf272f198e28",
+      "bytes": 290769,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -894,8 +894,8 @@
       "scheme": "light",
       "view": "task-detail-r2",
       "file": "managed/task-detail-r2-1280x800.png",
-      "sha256": "90728fdf29e55fecacf9dc5d8149f9ae9ca84ed1ea7e3ffe5ccbe9406c0d53ab",
-      "bytes": 276970,
+      "sha256": "09ef343c132b3a04c8439e67e164a3360844c68646ae77f6a11f6692d61edd83",
+      "bytes": 290751,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -904,8 +904,8 @@
       "scheme": "light",
       "view": "task-detail-r3",
       "file": "managed/task-detail-r3-1280x800.png",
-      "sha256": "f640bdb0e46dce559934271943d2922b3757176874f91f6b25a2e2dccf5cb8da",
-      "bytes": 290792,
+      "sha256": "f39827dcfc95263b373a97e005e21266bf4c847525becc3079ef0a0532454079",
+      "bytes": 287652,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -914,8 +914,8 @@
       "scheme": "light",
       "view": "task-detail-r4",
       "file": "managed/task-detail-r4-1280x800.png",
-      "sha256": "b90765c8743a45ace064bf7bf9659e24c27767857f4c805dffd93e97d50c97c0",
-      "bytes": 290810,
+      "sha256": "1bf059f2dd16ae54eddc6ebc51074469134d67f4d00201a59319b41abfc35ba3",
+      "bytes": 275792,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -924,8 +924,8 @@
       "scheme": "light",
       "view": "task-detail-r5",
       "file": "managed/task-detail-r5-1280x800.png",
-      "sha256": "232122d9f9d7c7cb635ab91b33999be224c31a283b5e1c6908a4b80e4f04511b",
-      "bytes": 276734,
+      "sha256": "3208d856bdff13a0320384d190560baf25bb195c808cbfb5e90124dd1a6868f6",
+      "bytes": 276090,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -934,8 +934,8 @@
       "scheme": "light",
       "view": "task-detail-r6",
       "file": "managed/task-detail-r6-1280x800.png",
-      "sha256": "e8142a067d9ec2d8b4ee3f7ed05cb859b0eb359178e17491156a46da874e505f",
-      "bytes": 276485,
+      "sha256": "977ea657516411efd222904e6ea73eeb76d52e9f34a82229a661f4e1cfe90189",
+      "bytes": 270474,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -944,8 +944,8 @@
       "scheme": "light",
       "view": "task-detail-r7",
       "file": "managed/task-detail-r7-1280x800.png",
-      "sha256": "56645649c34373ea5a961403367b3fcbc9d9f962e386638c0b29079d8c3c42e3",
-      "bytes": 269926,
+      "sha256": "5f80efcfe52bea122b2487a89bb8c6bd55268f34bd10aac42ab5e73d14c85068",
+      "bytes": 274979,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -954,8 +954,8 @@
       "scheme": "light",
       "view": "task-detail-r8",
       "file": "managed/task-detail-r8-1280x800.png",
-      "sha256": "ff0d5b2c9b4101d81feb325feaf39cee4b62e71b74fef2ceecd84a909e5f1bc1",
-      "bytes": 275021,
+      "sha256": "edb170d9926af2a75eec63cb0c182a3f3fba2f34b6f22909735e32cd8090efeb",
+      "bytes": 275516,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -964,8 +964,8 @@
       "scheme": "light",
       "view": "task-detail-r9",
       "file": "managed/task-detail-r9-1280x800.png",
-      "sha256": "f7fbbc8ec8adbe4ce22c2d64eed8f15b9947c8518357c547b3c4260ae4ef037b",
-      "bytes": 275566,
+      "sha256": "02f9d6b313b01e7e63c177b039070fa3b00a70e63d031917bc1ed61fbdff4b27",
+      "bytes": 276935,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -974,8 +974,8 @@
       "scheme": "light",
       "view": "overview",
       "file": "managed/overview-820x1180.png",
-      "sha256": "fd72f5a61a679e70e1cda89dd242894b5435b1faa61424d57c29c34dbd636cef",
-      "bytes": 335790,
+      "sha256": "462be8395083a2779fdd030b094b545d6431edfdfb39cb853582bce38d5dfd05",
+      "bytes": 338880,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -984,8 +984,8 @@
       "scheme": "light",
       "view": "forecast",
       "file": "managed/forecast-820x1180.png",
-      "sha256": "7df3b3304df7f111d6275c3f0611425dc0834ee07b641a9fabf789c831d349f4",
-      "bytes": 274992,
+      "sha256": "0458e4d68129d2a0cf702a5e4a2babda5993f8433f7aab487d1e9099e1429a3b",
+      "bytes": 280067,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -994,8 +994,8 @@
       "scheme": "light",
       "view": "exceptions",
       "file": "managed/exceptions-820x1180.png",
-      "sha256": "15ee9a75e8be1d568ae5e1c47fd1b54c46ec607bacc526e6b25ba423f01c2f2a",
-      "bytes": 331166,
+      "sha256": "c802bf5164100a106fb042b6715318e7e87a997bffe76d284f3be9e72d2cf893",
+      "bytes": 332576,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1004,8 +1004,8 @@
       "scheme": "light",
       "view": "budget",
       "file": "managed/budget-820x1180.png",
-      "sha256": "aa46979eb9aca04d78616bcdbe4983bd88619986960a9dac81e7b96bd2003970",
-      "bytes": 196046,
+      "sha256": "d495e7a3f55d426f11a7168f4d5fa233f09211443aad56c61d0e7a135e6f6927",
+      "bytes": 141827,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1014,8 +1014,8 @@
       "scheme": "light",
       "view": "policies",
       "file": "managed/policies-820x1180.png",
-      "sha256": "21befee08716d2cb5c00c25d26f6c0bb17a58f33db1d9766263dea258343ad1a",
-      "bytes": 103425,
+      "sha256": "f105848a297a132c3d96dd1e1e49d00b2d8108c9450a4542841c5765da3edb82",
+      "bytes": 103423,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1024,8 +1024,8 @@
       "scheme": "light",
       "view": "tasks",
       "file": "managed/tasks-820x1180.png",
-      "sha256": "e3218099ec3b81659f79023c9b50c1c48897c0a50bf73afb7e3da660dbb207db",
-      "bytes": 300967,
+      "sha256": "eae32dd247f2e80b7f22e89e3f42b8003c5d7acdd75b8f56a6b2fb45ad659776",
+      "bytes": 269315,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1034,8 +1034,8 @@
       "scheme": "light",
       "view": "task-detail",
       "file": "managed/task-detail-820x1180.png",
-      "sha256": "5da32187650dcda7ac42c4405a74254d1dd4473aef03446d58c3f6d15b8180b6",
-      "bytes": 269202,
+      "sha256": "99b8cc13926f36f2d1339a01f58b0be3652f1aec5a5c85c9a0870f51e8cd35b6",
+      "bytes": 272350,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1044,8 +1044,8 @@
       "scheme": "light",
       "view": "overview",
       "file": "managed/overview-390x844.png",
-      "sha256": "a878b1b0a6bb3d66112272830b2ba6bee2f2b7905ae5ce995ba9d6f0b21bb24c",
-      "bytes": 338699,
+      "sha256": "f3469d1437b1400b9200da7e4cd58837a2d6dddb65ce8dd6610b9c5d362eef29",
+      "bytes": 341078,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1054,8 +1054,8 @@
       "scheme": "light",
       "view": "forecast",
       "file": "managed/forecast-390x844.png",
-      "sha256": "89440aef115c74a84fd91c9ceefa19910a5b957f05db68dfd6b2bc6eaac5b2a4",
-      "bytes": 275197,
+      "sha256": "e9478aa824eb7756c8a10d5d6d1557ebcc8932d214963642fe7c2f6bb1014bdc",
+      "bytes": 279740,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1064,8 +1064,8 @@
       "scheme": "light",
       "view": "exceptions",
       "file": "managed/exceptions-390x844.png",
-      "sha256": "f84ef0ba561aae42e48a9e3e8e4642fea0cd39a50f43cd88e42fb1684164aab6",
-      "bytes": 387577,
+      "sha256": "f76a93618aa0af0e24bcc9e10cb7b5aedd4135219f0b097b1d60303e483ea5f8",
+      "bytes": 389383,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1074,8 +1074,8 @@
       "scheme": "light",
       "view": "budget",
       "file": "managed/budget-390x844.png",
-      "sha256": "7d74ba226e96ee1effbd35a3ec4bcbcb39966e968d1b5a50b6cf61af6ff92a90",
-      "bytes": 207269,
+      "sha256": "db3df874879b64fea1ec50002928d3b8ee6174842323e9587421cdf597cfeeb4",
+      "bytes": 148270,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1084,7 +1084,7 @@
       "scheme": "light",
       "view": "policies",
       "file": "managed/policies-390x844.png",
-      "sha256": "3c92482020162a31b967d24d482c63221e7d12b8174daff7244d749669043a78",
+      "sha256": "d38b1381e4023600c8dc0d8266611d2ab6b2908768446c9c5ca3257bfaf4fd8c",
       "bytes": 97128,
       "stored_in": "libra-control-plane (private)"
     },
@@ -1094,8 +1094,8 @@
       "scheme": "light",
       "view": "tasks",
       "file": "managed/tasks-390x844.png",
-      "sha256": "5db59a4cbf69ed98c3d448b451e061637de1b96691ab7e8b6d7b92cc06cee89b",
-      "bytes": 418841,
+      "sha256": "1a6aadcce9919cc82883d0392152d7895847c66651d623ae63e8b34a8b2a8600",
+      "bytes": 397542,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1104,8 +1104,8 @@
       "scheme": "light",
       "view": "task-detail",
       "file": "managed/task-detail-390x844.png",
-      "sha256": "1bb31f64f73a578ec6b61c89c8545614be76ea0f52d43864d62f9e2e4d8a4763",
-      "bytes": 271171,
+      "sha256": "a2178d188f52841ae5e9865c952a994ee564b4c771a30b20f220226723294d37",
+      "bytes": 272662,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1114,8 +1114,8 @@
       "scheme": "dark",
       "view": "overview",
       "file": "managed/overview-1280x800-dark.png",
-      "sha256": "f3b29dcaee0f4cefc4c589e44b818f067dba56868480953b8f1184e2efe59aae",
-      "bytes": 350192,
+      "sha256": "9c149fb9d4ac4d7e57784610502ffb8613f7a1b30a6e5478bb28788f41ab8f97",
+      "bytes": 353643,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1124,8 +1124,8 @@
       "scheme": "dark",
       "view": "forecast",
       "file": "managed/forecast-1280x800-dark.png",
-      "sha256": "ec57aef15033f1abd9fadf1530206d84b2ff1b4eefd220c19c5f6d9ae0e55b68",
-      "bytes": 278613,
+      "sha256": "edfaa2da55e7d4a3831073241a434d738dd4a050fa49e71582da086e31b8ee16",
+      "bytes": 283585,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1134,8 +1134,8 @@
       "scheme": "dark",
       "view": "exceptions",
       "file": "managed/exceptions-1280x800-dark.png",
-      "sha256": "05968d86e651bb8b08f18d8c6b99fa2b172c28346dc6b14d3c3b68ad4f96714c",
-      "bytes": 334229,
+      "sha256": "1d0ac317f070eccb2ea7957ce96e70f91c27654f5bdfa2cdc44ef422509c438e",
+      "bytes": 336014,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1144,8 +1144,8 @@
       "scheme": "dark",
       "view": "budget",
       "file": "managed/budget-1280x800-dark.png",
-      "sha256": "e1b2df9f344001a6a749c6141e39be85851c01dd7654e777be8dce547e7bce49",
-      "bytes": 201027,
+      "sha256": "a6694d75edf525fb8f7e30c0daf8a5f9c42ca4dd26f8c73ce5dc10b5db565db8",
+      "bytes": 146499,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1154,7 +1154,7 @@
       "scheme": "dark",
       "view": "policies",
       "file": "managed/policies-1280x800-dark.png",
-      "sha256": "977f24a8015458b216cd8a3d05f0d8f185224948031f2aedec85d4bd96198dbc",
+      "sha256": "1141d8033046128984d7fc1d1f720b29ea4b8fca7a06ab1c7dd90d8d8eac78c1",
       "bytes": 102976,
       "stored_in": "libra-control-plane (private)"
     },
@@ -1164,8 +1164,8 @@
       "scheme": "dark",
       "view": "tasks",
       "file": "managed/tasks-1280x800-dark.png",
-      "sha256": "553f706b9996cdead5de58e4b65167c9b20d575041515f6bdbf873df339ae611",
-      "bytes": 308422,
+      "sha256": "1f54d55b72084ae2753bd7f26b607d764ec9d1a4a93c348ce179df71788e6954",
+      "bytes": 276962,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1174,8 +1174,8 @@
       "scheme": "dark",
       "view": "task-detail",
       "file": "managed/task-detail-1280x800-dark.png",
-      "sha256": "11ef1693e879284a112751248672a62bc2a79b615fb2f4d162f4b8054b155558",
-      "bytes": 276582,
+      "sha256": "065e752534e4f6fbcc285e70efea7f342bc0ded5538f850e5b20e1e72756ae14",
+      "bytes": 280918,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1184,8 +1184,8 @@
       "scheme": "dark",
       "view": "task-detail-r1",
       "file": "managed/task-detail-r1-1280x800-dark.png",
-      "sha256": "eb2003009d9bc3ec3f18bd2490029c9358fac92f0df15bdb4d839691c90ef1c0",
-      "bytes": 288981,
+      "sha256": "a014d4a1e001925fd26703cf1884d821cb1945b4c46ff102d14bd548b75dce85",
+      "bytes": 295009,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1194,8 +1194,8 @@
       "scheme": "dark",
       "view": "task-detail-r2",
       "file": "managed/task-detail-r2-1280x800-dark.png",
-      "sha256": "d5df776eec737d9ab865b903e921d6b495a0fa49132f24aa5a90f4ebfd278936",
-      "bytes": 280783,
+      "sha256": "beab7b34b8747273e7a6105973b8046f44568c4a4550421abfc6ec4ad9c2e755",
+      "bytes": 294914,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1204,8 +1204,8 @@
       "scheme": "dark",
       "view": "task-detail-r3",
       "file": "managed/task-detail-r3-1280x800-dark.png",
-      "sha256": "45a43d9129a667646e548a37291faf1a752a88136d47a83cad79a582fc220d93",
-      "bytes": 294704,
+      "sha256": "2a696c31290a90fd745ade38354f3dc89a88be2ddd265ef9038fcfad1daa2285",
+      "bytes": 291830,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1214,8 +1214,8 @@
       "scheme": "dark",
       "view": "task-detail-r4",
       "file": "managed/task-detail-r4-1280x800-dark.png",
-      "sha256": "d00c2d514eca69bb746e346c9937845c118343a6f068974c2f36018b3c50720a",
-      "bytes": 294699,
+      "sha256": "11aeb531063b0fd04fd36bdfa9bdff8426336f9d577b0e0ac27dd2ef2d92b40c",
+      "bytes": 279577,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1224,8 +1224,8 @@
       "scheme": "dark",
       "view": "task-detail-r5",
       "file": "managed/task-detail-r5-1280x800-dark.png",
-      "sha256": "faa32bfd7523ed83dcf00f1b74109b1609a1e174ac05d00a0f7a18cfa8c2aae1",
-      "bytes": 280681,
+      "sha256": "b9ade1cf2fcdf49d7df228635542c5da684f2a291065f5762a661658952a20f6",
+      "bytes": 280536,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1234,8 +1234,8 @@
       "scheme": "dark",
       "view": "task-detail-r6",
       "file": "managed/task-detail-r6-1280x800-dark.png",
-      "sha256": "d2a6baae8791579c191bc2383dfbd32cab3f86b8d382f55e5520121fcf2b0465",
-      "bytes": 281153,
+      "sha256": "e382b923d5fb58da3683d00dfbe9ebbdfc45e4aacdace7526f5d6b443b4084c5",
+      "bytes": 274437,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1244,8 +1244,8 @@
       "scheme": "dark",
       "view": "task-detail-r7",
       "file": "managed/task-detail-r7-1280x800-dark.png",
-      "sha256": "625d84d1b611ca59459f2bab49f9fd97166a7bd2375977f3bbca2c11f589c492",
-      "bytes": 274095,
+      "sha256": "7b42cafcef7752a1d7ac9a4b0796718b67a0bb66b970d26fe59d73018376b556",
+      "bytes": 279190,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1254,8 +1254,8 @@
       "scheme": "dark",
       "view": "task-detail-r8",
       "file": "managed/task-detail-r8-1280x800-dark.png",
-      "sha256": "43e317fcc1e79ccdec528b19f0c4e15751ca1bccff1e4c11b036555aed7267a1",
-      "bytes": 279377,
+      "sha256": "6bc58d199de368a0ddfd7c3b7e417ee2a122673a30342547c750ce280f65d844",
+      "bytes": 279812,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1264,8 +1264,8 @@
       "scheme": "dark",
       "view": "task-detail-r9",
       "file": "managed/task-detail-r9-1280x800-dark.png",
-      "sha256": "76e3d899608395102c12ee1f6aa97415886d05f93715c781e3e2379f822646a0",
-      "bytes": 280023,
+      "sha256": "d5384c24811bca4b1dbddba8c83334cf2a66040bac421c5afe3a2673ad50a847",
+      "bytes": 281012,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1274,8 +1274,8 @@
       "scheme": "dark",
       "view": "overview",
       "file": "managed/overview-820x1180-dark.png",
-      "sha256": "29140a5250cc29c65f35c439b200f7e21b95e43b2f7fda78b44369cfd8b432b8",
-      "bytes": 344350,
+      "sha256": "479ed53c525bbc5189574f6110d322fdb49abd5b7bd0684cc08e9d8ca1c239d6",
+      "bytes": 347720,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1284,8 +1284,8 @@
       "scheme": "dark",
       "view": "forecast",
       "file": "managed/forecast-820x1180-dark.png",
-      "sha256": "8c5ad9c9907c52446858e97229180219fe16c97b8b7842fa40ef5bb4ec9a6c58",
-      "bytes": 279349,
+      "sha256": "8538688f5808d23fad2c7357421ba857ff0b3576a61c21cce3281594c9472e5a",
+      "bytes": 284575,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1294,8 +1294,8 @@
       "scheme": "dark",
       "view": "exceptions",
       "file": "managed/exceptions-820x1180-dark.png",
-      "sha256": "616fad338491b305bcd9ad21816ca494718a7064f278892eab97049ce263efaa",
-      "bytes": 339002,
+      "sha256": "b5533d5fa76d1fd6471fd8556f7fbdc7d20762388b6752730ff828941e045527",
+      "bytes": 340685,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1304,8 +1304,8 @@
       "scheme": "dark",
       "view": "budget",
       "file": "managed/budget-820x1180-dark.png",
-      "sha256": "5338a49aff6eb21dc1621b20f35a1d8f3b277ef8f4425b6464ef11ee48a7ce73",
-      "bytes": 199457,
+      "sha256": "958c545edbec21fa8b0d284a6c658d72d10eb40f50c2890861aeac9690ff4456",
+      "bytes": 144226,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1314,8 +1314,8 @@
       "scheme": "dark",
       "view": "policies",
       "file": "managed/policies-820x1180-dark.png",
-      "sha256": "146403a91fe9587e86f5eb6ecb6228b72f076dc48e8413517d40b61f59ed375c",
-      "bytes": 105459,
+      "sha256": "4195b9b16f4a18c6b99bae75fed500a5b5bf6461b59634450936ffe56a4057d9",
+      "bytes": 105456,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1324,8 +1324,8 @@
       "scheme": "dark",
       "view": "tasks",
       "file": "managed/tasks-820x1180-dark.png",
-      "sha256": "884926e9d69592a947e82c228f99474ef4ea7735b3e50cea66045e701c2efbb0",
-      "bytes": 307333,
+      "sha256": "6e29cba5b173a72c07cabbdb6098de07c4b3074bb444e43bf366f585ad91c3ea",
+      "bytes": 274147,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1334,8 +1334,8 @@
       "scheme": "dark",
       "view": "task-detail",
       "file": "managed/task-detail-820x1180-dark.png",
-      "sha256": "8ecb6c2d7440b8683cd1ed058fe838fc05851561772913b28cd21d6395a5a388",
-      "bytes": 274629,
+      "sha256": "de5d2bf30d53277760b51364bd8160f9ffb9697d92c73c0a3a48903c5998089f",
+      "bytes": 277410,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1344,8 +1344,8 @@
       "scheme": "dark",
       "view": "overview",
       "file": "managed/overview-390x844-dark.png",
-      "sha256": "9a0adc7bb5e11da64bddb315fbdbd882699cb7ab967eaef9aff33223857d9255",
-      "bytes": 347905,
+      "sha256": "055dd6e3d02c5387f4db097d44d7fe740ebd25802d6734f38d0d6306224bb2ad",
+      "bytes": 350774,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1354,8 +1354,8 @@
       "scheme": "dark",
       "view": "forecast",
       "file": "managed/forecast-390x844-dark.png",
-      "sha256": "4cce2290e4becf1fa2e23b201a35f2c1e4c91b87d6fe80c540abaff48cfc9f6d",
-      "bytes": 279179,
+      "sha256": "d85218d03e7f25dd64587fce2097da6b2d6d03ea1864d0806c9f28fe6ca6796e",
+      "bytes": 283770,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1364,8 +1364,8 @@
       "scheme": "dark",
       "view": "exceptions",
       "file": "managed/exceptions-390x844-dark.png",
-      "sha256": "7961b2f783624b0c8b9f6acd8e6794d4c5332d57160f5f334b8bf3f6e284d579",
-      "bytes": 395777,
+      "sha256": "a8ddb16d964cec282c701e71b9e42666b87ba3b788d751368e9907432190b109",
+      "bytes": 397762,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1374,8 +1374,8 @@
       "scheme": "dark",
       "view": "budget",
       "file": "managed/budget-390x844-dark.png",
-      "sha256": "2d90b7699cb4721cc4c3c8941b2782788403fc85d7b403249a6d3cabfe4a9aa4",
-      "bytes": 211816,
+      "sha256": "20ecc9ae1d60df2a44160ca7ad718181c309701a84c0a4bd84c62ca2e17c77b8",
+      "bytes": 151772,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1384,8 +1384,8 @@
       "scheme": "dark",
       "view": "policies",
       "file": "managed/policies-390x844-dark.png",
-      "sha256": "42c99a36ee0039b8cd9b9f07959b9bc0c636ec60170907bc77fc3a76fa579193",
-      "bytes": 99191,
+      "sha256": "b71438eae373c5dbda0eb43cb3f16d6ea6360438f94cd015f4ceb9e6a53fd9a8",
+      "bytes": 99192,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1394,8 +1394,8 @@
       "scheme": "dark",
       "view": "tasks",
       "file": "managed/tasks-390x844-dark.png",
-      "sha256": "a70460e004c31b83846a6bdba0260cd1133f10686bcc41c3a98dcd969ce701ab",
-      "bytes": 423349,
+      "sha256": "5349e8868987e4a9011474ff19b09d7f321a151d78dd13582a5c0f72f8c68549",
+      "bytes": 402521,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1404,8 +1404,8 @@
       "scheme": "dark",
       "view": "task-detail",
       "file": "managed/task-detail-390x844-dark.png",
-      "sha256": "5e3d8408d2943df8a3367b7e0eb25aac2277aaffc687ca5c53e78823df7867e4",
-      "bytes": 277102,
+      "sha256": "6e95f008f042332b6c494eb552bdcc547a8eee31c9a3a3dcf5e7bb1feeeb9c2a",
+      "bytes": 278597,
       "stored_in": "libra-control-plane (private)"
     },
     {
@@ -1414,8 +1414,8 @@
       "scheme": "light",
       "view": "budget",
       "file": "local/budget-1280x800.png",
-      "sha256": "5d86864805a7f577f897e6c2179216cfc576ae38bb0ba5b3c1c69a1538289ce1",
-      "bytes": 174963,
+      "sha256": "cdf6704daf600dd2a43ff91b5a01788361d4e36b9e28b72ada1d747eb5244a36",
+      "bytes": 176546,
       "stored_in": "libra-governor"
     },
     {
@@ -1424,8 +1424,8 @@
       "scheme": "light",
       "view": "tasks",
       "file": "local/tasks-1280x800.png",
-      "sha256": "f064282a3314c568a627f3ea9ad7b252e7ec68ccb5b558848bccf74961dad189",
-      "bytes": 464163,
+      "sha256": "eb8b1d0dc4435e3fa8064a12cba2f1c9bc9d4c6174fb318b0313dc86e3b30522",
+      "bytes": 342905,
       "stored_in": "libra-governor"
     },
     {
@@ -1434,8 +1434,8 @@
       "scheme": "light",
       "view": "metrics",
       "file": "local/metrics-1280x800.png",
-      "sha256": "a1eeff7cde5857c0a5e1909eb462494e5c9c31fdb5b9783aadb6c9bb437d3d12",
-      "bytes": 148811,
+      "sha256": "a148aa27aa0ef7431a61bc5bda9ac7381b6b583b7abe3b65a99e5b051ffd09b5",
+      "bytes": 159698,
       "stored_in": "libra-governor"
     },
     {
@@ -1444,8 +1444,8 @@
       "scheme": "light",
       "view": "sync",
       "file": "local/sync-1280x800.png",
-      "sha256": "70141e58826d10ec6af783334535cbc4864066901d989b109c1bd858aa5103d2",
-      "bytes": 152372,
+      "sha256": "a57368170e8ae0b10f1fd078d880e30aac88eb8665b735ab323e9d6a921731a8",
+      "bytes": 152517,
       "stored_in": "libra-governor"
     },
     {
@@ -1454,8 +1454,8 @@
       "scheme": "light",
       "view": "task-detail",
       "file": "local/task-detail-1280x800.png",
-      "sha256": "dae0006438e05021e859360f7cc64b5c2417378e878bbaab58a0b1022bb9aed0",
-      "bytes": 195790,
+      "sha256": "f8b184ef7db796342340e7a857040dbce1a4d5f4b1d760ae0a5e0bdc3239cf05",
+      "bytes": 198184,
       "stored_in": "libra-governor"
     },
     {
@@ -1464,8 +1464,8 @@
       "scheme": "light",
       "view": "budget",
       "file": "local/budget-820x1180.png",
-      "sha256": "77afa454faddca316ef24a1423e6e9b2ed00fe856d35b3d0bb25056ad6b34e8f",
-      "bytes": 178048,
+      "sha256": "e9194a07d5033d4c324cb0d94249a80791aa59280290e35dfff15b51000b2261",
+      "bytes": 179555,
       "stored_in": "libra-governor"
     },
     {
@@ -1474,8 +1474,8 @@
       "scheme": "light",
       "view": "tasks",
       "file": "local/tasks-820x1180.png",
-      "sha256": "5334f69c2bb65fb0f751d0f4e821046e7f00ad195d229830bafb00d9b0626ee4",
-      "bytes": 464053,
+      "sha256": "674909805a9ed3c5a65ab29231c27ebb76047a29ad77ad6bdb201a5110f83741",
+      "bytes": 348169,
       "stored_in": "libra-governor"
     },
     {
@@ -1484,8 +1484,8 @@
       "scheme": "light",
       "view": "metrics",
       "file": "local/metrics-820x1180.png",
-      "sha256": "34a395ee4d79b22297b3a13c51325cee0452f4a4e196fc881ae58ae69a1fb6b7",
-      "bytes": 153069,
+      "sha256": "3c13ebc7c8ca616bc265b050cda8ae684b1ad7e6acd2b297c448bf880f5a1cb7",
+      "bytes": 164766,
       "stored_in": "libra-governor"
     },
     {
@@ -1494,8 +1494,8 @@
       "scheme": "light",
       "view": "sync",
       "file": "local/sync-820x1180.png",
-      "sha256": "271befed6efb5cde5e73c3c88e12be88ac18a8014ca303267784e51c354443dd",
-      "bytes": 150362,
+      "sha256": "69469afd31fee5c5c0f7eacceb476ed41c2ad7e2178cb9604a06f147bca05c3e",
+      "bytes": 150535,
       "stored_in": "libra-governor"
     },
     {
@@ -1504,8 +1504,8 @@
       "scheme": "light",
       "view": "task-detail",
       "file": "local/task-detail-820x1180.png",
-      "sha256": "93e37872d1365956017643fa0a8c0ad4e842f685a6826952d6548f849746f23b",
-      "bytes": 193551,
+      "sha256": "307a3cfcc9f29f7696f05de3630e9cd7eb369fdcacff8a68e02c1095b027b13a",
+      "bytes": 195359,
       "stored_in": "libra-governor"
     },
     {
@@ -1514,8 +1514,8 @@
       "scheme": "light",
       "view": "budget",
       "file": "local/budget-390x844.png",
-      "sha256": "56f09ed94704e054b51785bb0b84f81b9f8500bb102a45d05b2c4ac7e4cac4d2",
-      "bytes": 180992,
+      "sha256": "2de3f530739239b88a76eeba767c6cce69891d314442187841b61cc324f1e497",
+      "bytes": 182719,
       "stored_in": "libra-governor"
     },
     {
@@ -1524,8 +1524,8 @@
       "scheme": "light",
       "view": "tasks",
       "file": "local/tasks-390x844.png",
-      "sha256": "e1ca98e3b37a83aaeb0c8386c8c2930db8cfdc6616136d352102c709fc9c6296",
-      "bytes": 573105,
+      "sha256": "a2e350be86ccb3173446ab9db60097771f45d4b5c8337402f644d76f32a4f0f6",
+      "bytes": 460316,
       "stored_in": "libra-governor"
     },
     {
@@ -1534,8 +1534,8 @@
       "scheme": "light",
       "view": "metrics",
       "file": "local/metrics-390x844.png",
-      "sha256": "f4412facaad7ef8cfd1f846ad6156ad17f4daf553199dbdb297ccb3e0377143d",
-      "bytes": 145414,
+      "sha256": "6e0fdb715340adb717c482320f12fea20dda3c5e64802cb63fdf5a81e7ff2327",
+      "bytes": 153454,
       "stored_in": "libra-governor"
     },
     {
@@ -1544,8 +1544,8 @@
       "scheme": "light",
       "view": "sync",
       "file": "local/sync-390x844.png",
-      "sha256": "f5ed284cabf58a538d3feb5649c326e2314730938c22eb2d5fe8dce67680df84",
-      "bytes": 158224,
+      "sha256": "86bae879a7982b8effb336ad0b28d01a56467985c4f875c0a02ccffa56688850",
+      "bytes": 158391,
       "stored_in": "libra-governor"
     },
     {
@@ -1554,8 +1554,8 @@
       "scheme": "light",
       "view": "task-detail",
       "file": "local/task-detail-390x844.png",
-      "sha256": "dd7f6de3995766a63a982fcc0b91f65af20a46103dfde536a35d85b9c3f0accf",
-      "bytes": 192698,
+      "sha256": "d4b0ea2d64f11f01562e87a310d22b40f1d07e602af0e29f1da266c303ecb457",
+      "bytes": 194124,
       "stored_in": "libra-governor"
     },
     {
@@ -1564,8 +1564,8 @@
       "scheme": "dark",
       "view": "budget",
       "file": "local/budget-1280x800-dark.png",
-      "sha256": "c9164dd3c7be091da55dbc018a2a03531ad89f09ac64f54821434568f80a489d",
-      "bytes": 178311,
+      "sha256": "7478d5ffe0962d7d73bb7082259e0fa413604c080aab6a837ca8f154473874b4",
+      "bytes": 179853,
       "stored_in": "libra-governor"
     },
     {
@@ -1574,8 +1574,8 @@
       "scheme": "dark",
       "view": "tasks",
       "file": "local/tasks-1280x800-dark.png",
-      "sha256": "4bbdfd94ff8dc5cce9ea55a9ef42f42122691182f1e5b4eb6b494f64bf4287b8",
-      "bytes": 472254,
+      "sha256": "9aa8996539e267134a0b31bd639ef06ff59b38fd6996160d96feea0358f7ddd1",
+      "bytes": 349279,
       "stored_in": "libra-governor"
     },
     {
@@ -1584,8 +1584,8 @@
       "scheme": "dark",
       "view": "metrics",
       "file": "local/metrics-1280x800-dark.png",
-      "sha256": "edacb0ff3b2ad847141d8d9cdb7083ae4194facf56a9ebb7523ecffd24fd7a59",
-      "bytes": 151009,
+      "sha256": "ab154a9b9c448a23d5e9bbe78519052841627b54f68f3015122c9fffb0a5913f",
+      "bytes": 162150,
       "stored_in": "libra-governor"
     },
     {
@@ -1594,8 +1594,8 @@
       "scheme": "dark",
       "view": "sync",
       "file": "local/sync-1280x800-dark.png",
-      "sha256": "0d1dd89e8ba3b2743aa38fd9fd080d1ec40251a381ba25ee2469ec2bd5cd15d3",
-      "bytes": 155585,
+      "sha256": "c05d6eae4eca9c22bd03ebe2547a085d7b6573a11c36d443ef9e85c0b7189d15",
+      "bytes": 155660,
       "stored_in": "libra-governor"
     },
     {
@@ -1604,8 +1604,8 @@
       "scheme": "dark",
       "view": "task-detail",
       "file": "local/task-detail-1280x800-dark.png",
-      "sha256": "78691ff3d6991b1bdbfe983b843e457dca7f213c3aa3d8bc01da0d3a59dfedcf",
-      "bytes": 198383,
+      "sha256": "f552e0eedb1651106426fa026ad2996fe3bebb4be062300507c70bc29625140f",
+      "bytes": 200623,
       "stored_in": "libra-governor"
     },
     {
@@ -1614,8 +1614,8 @@
       "scheme": "dark",
       "view": "budget",
       "file": "local/budget-820x1180-dark.png",
-      "sha256": "f38b5397050f04d266ea8a940686981aa7818c08279916bc4c51509487a6138f",
-      "bytes": 182233,
+      "sha256": "19bafca3ac54ee42637e24d4cd2c345fc0080ed1a729f3c456a5c1e5f2fea7a8",
+      "bytes": 183783,
       "stored_in": "libra-governor"
     },
     {
@@ -1624,8 +1624,8 @@
       "scheme": "dark",
       "view": "tasks",
       "file": "local/tasks-820x1180-dark.png",
-      "sha256": "ea5a155e45d0123748ca77ddc8219e655a682d61d3f3d6a4a9a11b554aa5035b",
-      "bytes": 471394,
+      "sha256": "b0cd5a7cff1ece9309a341578959ade5142adcd9c7b76cff8831630e7625a1bb",
+      "bytes": 353978,
       "stored_in": "libra-governor"
     },
     {
@@ -1634,8 +1634,8 @@
       "scheme": "dark",
       "view": "metrics",
       "file": "local/metrics-820x1180-dark.png",
-      "sha256": "2e9021f3c25a340dcc50ed0d56da70b29db8d23f1b475f8e5eb10adb1bc9c49f",
-      "bytes": 155977,
+      "sha256": "602dafe778a27e65303370310dc88e6f86f14fa1a0f7634a4ddbb569bfd67649",
+      "bytes": 168000,
       "stored_in": "libra-governor"
     },
     {
@@ -1644,8 +1644,8 @@
       "scheme": "dark",
       "view": "sync",
       "file": "local/sync-820x1180-dark.png",
-      "sha256": "4317f227e89c518c0b59b42e7422625a384448af1ef599991d9a1bca4dfcf2ad",
-      "bytes": 153742,
+      "sha256": "5201685c9586ca8a2b69658d5ae864ed14f8dff89dc7912e5b79db3da43b1f40",
+      "bytes": 153942,
       "stored_in": "libra-governor"
     },
     {
@@ -1654,8 +1654,8 @@
       "scheme": "dark",
       "view": "task-detail",
       "file": "local/task-detail-820x1180-dark.png",
-      "sha256": "b1ce9467f2158d8184ad6ff24c84c3c4f35bc9a8f2aeef178e650c1cd143612e",
-      "bytes": 196761,
+      "sha256": "619049678d3a0ed5c92dbafd3933b837cd98f0051dd358e2a98b70087add75ea",
+      "bytes": 198436,
       "stored_in": "libra-governor"
     },
     {
@@ -1664,8 +1664,8 @@
       "scheme": "dark",
       "view": "budget",
       "file": "local/budget-390x844-dark.png",
-      "sha256": "7a70167586c727aa9f4960e9433c40329dd2c8bd2f066d24a553fec9a2f2ef12",
-      "bytes": 185995,
+      "sha256": "6fc7bb6cad7cc88fbe1db1f461bc9900e526723389fa48fcc26fa7176b722513",
+      "bytes": 187739,
       "stored_in": "libra-governor"
     },
     {
@@ -1674,8 +1674,8 @@
       "scheme": "dark",
       "view": "tasks",
       "file": "local/tasks-390x844-dark.png",
-      "sha256": "653c96388d2db03e652fd69fc54c491115b9bccea2f99c3ed517e373a7c6d468",
-      "bytes": 582979,
+      "sha256": "1fe50bd8feca216f2e3fb27f1619850dd7b8dc5d47bf7990cbc2de247c58add7",
+      "bytes": 468316,
       "stored_in": "libra-governor"
     },
     {
@@ -1684,8 +1684,8 @@
       "scheme": "dark",
       "view": "metrics",
       "file": "local/metrics-390x844-dark.png",
-      "sha256": "cbb5d36190e4999143e58f2aece8a559f9993fe406f6de03c44758ecc7a5bc21",
-      "bytes": 148789,
+      "sha256": "5d1b44f94d000a8d65cbb277e7873004beb84cf7f1b47ee1674923dbab1c5309",
+      "bytes": 156972,
       "stored_in": "libra-governor"
     },
     {
@@ -1694,8 +1694,8 @@
       "scheme": "dark",
       "view": "sync",
       "file": "local/sync-390x844-dark.png",
-      "sha256": "44a0b32cebf11b3cf5ade0e7e59a9a009ab40f0e261a75df96eac61c9160d1d3",
-      "bytes": 162246,
+      "sha256": "b537b1dc8a20625d2b9995ec426f96f422eb233cc650f5de25778f74a4ef207b",
+      "bytes": 162445,
       "stored_in": "libra-governor"
     },
     {
@@ -1704,8 +1704,8 @@
       "scheme": "dark",
       "view": "task-detail",
       "file": "local/task-detail-390x844-dark.png",
-      "sha256": "d18e8889e4685942b50a23662170f5bd8776a859c00df83a20763b8e1145d52a",
-      "bytes": 196643,
+      "sha256": "6f6cddc36e8b4e2fd35aa33962dfcce93df369c01fb8f0405706057832783979",
+      "bytes": 198225,
       "stored_in": "libra-governor"
     }
   ],
@@ -1716,8 +1716,8 @@
       "checks": [
         {
           "check": "A lists its own tasks",
-          "expected": "20 tasks",
-          "observed": "20 tasks",
+          "expected": "16 tasks",
+          "observed": "16 tasks",
           "pass": true
         },
         {
@@ -1740,8 +1740,8 @@
         },
         {
           "check": "A lists exactly the task ids its Governor ledger holds",
-          "expected": "20 known ids",
-          "observed": "20 listed, 0 differ",
+          "expected": "16 known ids",
+          "observed": "16 listed, 0 differ",
           "pass": true
         },
         {
@@ -1824,8 +1824,8 @@
         },
         {
           "check": "overview counts only A's tasks",
-          "expected": "20",
-          "observed": "20",
+          "expected": "16",
+          "observed": "16",
           "pass": true
         },
         {
@@ -1896,8 +1896,8 @@
       "checks": [
         {
           "check": "A lists its own tasks",
-          "expected": "17 tasks",
-          "observed": "17 tasks",
+          "expected": "16 tasks",
+          "observed": "16 tasks",
           "pass": true
         },
         {
@@ -1920,8 +1920,8 @@
         },
         {
           "check": "A lists exactly the task ids its Governor ledger holds",
-          "expected": "17 known ids",
-          "observed": "17 listed, 0 differ",
+          "expected": "16 known ids",
+          "observed": "16 listed, 0 differ",
           "pass": true
         },
         {
@@ -2004,8 +2004,8 @@
         },
         {
           "check": "overview counts only A's tasks",
-          "expected": "17",
-          "observed": "17",
+          "expected": "16",
+          "observed": "16",
           "pass": true
         },
         {
@@ -2097,8 +2097,8 @@
       ]
     },
     "preflight_ran_before_and_during": true,
-    "hook_seconds_before": 0.04,
-    "hook_seconds_during_max": 0.02,
+    "hook_seconds_before": 0.01,
+    "hook_seconds_during_max": 0.01,
     "hook_within_budget_during": true,
     "not_exercised": "A blocking or deny decision under outage: no shared budget or denying policy is configured in this deployment, so only an allow-with-preflight path is compared.",
     "compared": "preflight headline and draft completion contract text; the estimate line varies with local history and is not compared",
@@ -2109,8 +2109,8 @@
       "sync_gap_count": 0,
       "sync_state": "active"
     },
-    "control_plane_tasks_before": 20,
-    "control_plane_tasks_after_recovery": 24,
+    "control_plane_tasks_before": 16,
+    "control_plane_tasks_after_recovery": 20,
     "backlog_delivered_after_recovery": true,
     "pass": true
   },
@@ -2120,14 +2120,14 @@
       "exit": 0,
       "decision": "block",
       "reason": "Libra shared monthly budget exhausted: $0.10 remaining is less than the $0.40 a turn reserves; the period ends 2027-01-01T00:00:00+00:00 (UTC). To continue, raise monthly_cap_usd_cents in <state dir>/shared-budget.json (applies to the next prompt) or finish or stop other active sessions whose in-flight turns hold part of the budget (Libra-accounted USD, admission-bounded (cooperative), not provider quota).",
-      "seconds": 0.03
+      "seconds": 0.01
     },
     "during_outage": [
       {
         "exit": 0,
         "decision": "block",
         "reason": "Libra shared monthly budget exhausted: $0.10 remaining is less than the $0.40 a turn reserves; the period ends 2027-01-01T00:00:00+00:00 (UTC). To continue, raise monthly_cap_usd_cents in <state dir>/shared-budget.json (applies to the next prompt) or finish or stop other active sessions whose in-flight turns hold part of the budget (Libra-accounted USD, admission-bounded (cooperative), not provider quota).",
-        "seconds": 0.08
+        "seconds": 0.01
       },
       {
         "exit": 0,
@@ -2159,7 +2159,7 @@
         "exit": 0,
         "decision": "block",
         "reason": "Libra shared monthly budget exhausted: $0.10 remaining is less than the $0.40 a turn reserves; the period ends 2027-01-01T00:00:00+00:00 (UTC). To continue, raise monthly_cap_usd_cents in <state dir>/shared-budget.json (applies to the next prompt) or finish or stop other active sessions whose in-flight turns hold part of the budget (Libra-accounted USD, admission-bounded (cooperative), not provider quota).",
-        "seconds": 0.02
+        "seconds": 0.01
       }
     ],
     "decision_is_block": true,
@@ -2173,9 +2173,9 @@
       "sync_gap_count": 0,
       "sync_state": "active"
     },
-    "control_plane_tasks_before": 24,
+    "control_plane_tasks_before": 20,
     "backlog_tasks_created_while_down": 2,
-    "control_plane_tasks_after_recovery": 26,
+    "control_plane_tasks_after_recovery": 22,
     "backlog_drained": true,
     "compared": "hook exit code, decision and the reason text (state-dir path masked); a blocked prompt is advisory-free cooperative admission, not a hard cap",
     "pass": true
@@ -2230,7 +2230,7 @@
     ],
     "tenant_d_after_floor": 1,
     "tenant_d_old_removed_by_floor_recent_kept": true,
-    "restore_ack_output": "restore e2e-restore-13136b acknowledged tenants 4\n Container libra-e2e-selfhost-db-1  Running\n Container libra-e2e-selfhost-db-1  Waiting\n Container libra-e2e-selfhost-db-1  Healthy\n Container libra-e2e-selfhost-migrate-1  Starting\n Container libra-e2e-selfhost-migrate-1  Started",
+    "restore_ack_output": "restore e2e-restore-395e63 acknowledged tenants 4\n Container libra-e2e-selfhost-db-1  Running\n Container libra-e2e-selfhost-db-1  Waiting\n Container libra-e2e-selfhost-db-1  Healthy\n Container libra-e2e-selfhost-migrate-1  Starting\n Container libra-e2e-selfhost-migrate-1  Started",
     "restore_ack_ok": true,
     "not_exercised": "the 503 restore_unacknowledged readiness gate on a service started with LIBRA_CP_RESTORE_ID; audit rows were not read back (no product read route)",
     "pass": true
@@ -2238,23 +2238,49 @@
   "rich_workload": {
     "selfhost": {
       "errors": [],
-      "note": "sessions already ran; snapshot of the task ids only",
-      "tasks_local_ledger": 20,
-      "tasks_in_control_plane": 20
+      "phases": [
+        {
+          "kind": "known",
+          "session": "known0"
+        },
+        {
+          "kind": "known",
+          "session": "known1"
+        },
+        {
+          "kind": "known",
+          "session": "known2"
+        }
+      ],
+      "tasks_local_ledger": 16,
+      "tasks_in_control_plane": 16
     },
     "managed": {
       "errors": [],
-      "note": "sessions already ran; snapshot of the task ids only",
-      "tasks_local_ledger": 17,
-      "tasks_in_control_plane": 17
+      "phases": [
+        {
+          "kind": "known",
+          "session": "known0"
+        },
+        {
+          "kind": "known",
+          "session": "known1"
+        },
+        {
+          "kind": "known",
+          "session": "known2"
+        }
+      ],
+      "tasks_local_ledger": 16,
+      "tasks_in_control_plane": 16
     }
   },
   "videos": [
     {
       "target": "selfhost",
       "file": "selfhost-walkthrough.webm",
-      "sha256": "28754d16872b119f24697ce6f694abb6d41567cce4a8a738f909d3e9b30d1603",
-      "bytes": 1771384,
+      "sha256": "6c80ed874464f3d4075ceb2b49f6309afa27809d73dc1763ea63d5a4d6ce3396",
+      "bytes": 1739317,
       "viewport": "1280x800",
       "scheme": "light",
       "steps": [
@@ -2265,14 +2291,14 @@
         "budget",
         "policies"
       ],
-      "stored_as": "videos/28754d16872b119f24697ce6f694abb6d41567cce4a8a738f909d3e9b30d1603.webm",
+      "stored_as": "videos/6c80ed874464f3d4075ceb2b49f6309afa27809d73dc1763ea63d5a4d6ce3396.webm",
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "managed",
       "file": "managed-walkthrough.webm",
-      "sha256": "e45b0ef2a252c2420a8500cfff0eeef3e4cb231da26b4e45643a2f1d1d8cbd43",
-      "bytes": 1749621,
+      "sha256": "807c35766afab4ada84b60106926af70d429a01dd74db5e65d2ed47ae8783132",
+      "bytes": 1775312,
       "viewport": "1280x800",
       "scheme": "light",
       "steps": [
@@ -2283,14 +2309,14 @@
         "budget",
         "policies"
       ],
-      "stored_as": "videos/e45b0ef2a252c2420a8500cfff0eeef3e4cb231da26b4e45643a2f1d1d8cbd43.webm",
+      "stored_as": "videos/807c35766afab4ada84b60106926af70d429a01dd74db5e65d2ed47ae8783132.webm",
       "stored_in": "libra-control-plane (private)"
     },
     {
       "target": "local",
       "file": "local-walkthrough.webm",
-      "sha256": "6568dcc1f84b4cd35ed4e397194b69e6c762013edda52cef0220caa18e9e90e9",
-      "bytes": 1422175,
+      "sha256": "3ae044b3a3999b8a0b8b219612fe676f743340fd0bb23f1f672ace2c36e3ee3e",
+      "bytes": 1396279,
       "viewport": "1280x800",
       "scheme": "light",
       "steps": [
@@ -2301,17 +2327,17 @@
         "metrics",
         "sync"
       ],
-      "stored_as": "videos/6568dcc1f84b4cd35ed4e397194b69e6c762013edda52cef0220caa18e9e90e9.webm",
+      "stored_as": "videos/3ae044b3a3999b8a0b8b219612fe676f743340fd0bb23f1f672ace2c36e3ee3e.webm",
       "stored_in": "libra-control-plane (private)"
     }
   ],
   "local_dashboard_states": {
-    "governor_binary_sha256": "f0e61efb5a7e5529c7cd29b6649c1dd07ee381534a5a47f374cade876e566b59",
+    "governor_binary_sha256": "0c4e330da400dd74e2486056e8d01b16ca59e433d6b72db153678c4923698174",
     "fixture_ledger_sha256": {
-      "empty": "90765c9a021ec835b54b43a66bf0ce50d0eeaf8b268fab1ddd4013a7283f92d9",
-      "full": "e18f5ccf13e1aa2ff379aecd9b39fca162d528737a5a086beb4e5e3293bd7cca",
-      "stale": "16b96c26b58469120bd258174cc595cfd4f5d11874667502e4b6ff65019293cd",
-      "corrupt": "25ecf83199fe278ebe3a176672de5af8dfc1fb5da28e461fbf19e8c702e7297b"
+      "empty": "47c1a342a4a5981372e2792a16a340d5f0b0fee73dace391ad17b5495e74e699",
+      "full": "0ba0763f1f3eaba01ce568bae2215a1fd43ab3efff5c30a5e3baf6210921e550",
+      "stale": "939088b08f024161b5e387cc39af48873a9a18c71b9fd231a8d38c5185d97919",
+      "corrupt": "6f6abeb001b3d5ef314e62a1d20eb8d05fc34801fc4c5b6460e3a5f56fc4a9c2"
     },
     "limitations": [
       "Admission verdicts, replan events/counters and outcome attestations are written into the ledger by the fixture generator: these screenshots prove rendering, not that a daemon produced them.",
@@ -2336,7 +2362,7 @@
         "scheme": "light",
         "view": "tasks",
         "file": "full/tasks-1280x800.png",
-        "sha256": "6918ae48d1125352ef8e45136c79e0abfe5f14c33a9fc182266efedf2eba746c"
+        "sha256": "4fb608ac6ba5e8988c4eed50668ef68bfc7f09422564e2fe3fdfe9f3838dc79e"
       },
       {
         "set": "full",
@@ -2344,7 +2370,7 @@
         "scheme": "light",
         "view": "metrics",
         "file": "full/metrics-1280x800.png",
-        "sha256": "f872168bc255a1164eef7cc0ecb9ccd520a99d6db5d9ed729664c65ca3daa330"
+        "sha256": "e5a4651fa76107e4d2f249ce171c82bf145fa0ef03b8ad645052d6c8d15c8671"
       },
       {
         "set": "full",
@@ -2360,7 +2386,7 @@
         "scheme": "light",
         "view": "task-01",
         "file": "full/task-01-1280x800.png",
-        "sha256": "38b569ce0ebd89c16a1e2bc00b7eafd366da38da5666dda81e9cdcbafb92495e"
+        "sha256": "eb5a0b23ae6bd59c5622825bb1ba01c6c01b7295fbb6e08f74a55498770a9b4f"
       },
       {
         "set": "full",
@@ -2368,7 +2394,7 @@
         "scheme": "light",
         "view": "task-02",
         "file": "full/task-02-1280x800.png",
-        "sha256": "ac56c6f172ef8be67c7332e3fea9024258cab57e04623e94075623e4758e8137"
+        "sha256": "f2ae682d83216b177d123f440fb40511013085dbdb9465e9d485fbe148172a30"
       },
       {
         "set": "full",
@@ -2376,7 +2402,7 @@
         "scheme": "light",
         "view": "task-03",
         "file": "full/task-03-1280x800.png",
-        "sha256": "fd76e38132e0389a9242238aa644d8baa079b5f63f3c5df4f7ad6604ea568a71"
+        "sha256": "b398ebd35e5c260fe910fc499a4c569135ed00219473e27f08dde31044ac7b9d"
       },
       {
         "set": "full",
@@ -2384,7 +2410,7 @@
         "scheme": "light",
         "view": "task-04",
         "file": "full/task-04-1280x800.png",
-        "sha256": "482464638d6fd9de8fe677543947855fa40cfaaa4d7d26aae58db83176b51acc"
+        "sha256": "48554d5b6c520e268c1c6e226a3115acb5fa070d65b24d44a96ea31ccf300cb0"
       },
       {
         "set": "full",
@@ -2392,7 +2418,7 @@
         "scheme": "light",
         "view": "task-05",
         "file": "full/task-05-1280x800.png",
-        "sha256": "82f72d65e0b0531df2a39d01c84e1f61995f512a22a4b77681f9e6562c33b0b3"
+        "sha256": "cf2d0c030853dfc930402d17382f52d2448cc080aa159ceeb440f3b6aaa4dc37"
       },
       {
         "set": "full",
@@ -2400,7 +2426,7 @@
         "scheme": "light",
         "view": "task-06",
         "file": "full/task-06-1280x800.png",
-        "sha256": "1fc50f365980f71228729e2820bc065154df0af8ea92298e30ee304ed4b2e6a0"
+        "sha256": "8b0aca36b26e3b72e3762b126f31d2885e6b5cb7c9808c70b00706829206325d"
       },
       {
         "set": "full",
@@ -2408,7 +2434,7 @@
         "scheme": "light",
         "view": "task-07",
         "file": "full/task-07-1280x800.png",
-        "sha256": "4cbe9b8fb66309b738abf4ea15a626aeccfac394f3494df0b842c75d7e298d4e"
+        "sha256": "09a090dd46c0de16fd0727f5930de0bfa1f4d35ab5f5f5616b5312bf25fbcd19"
       },
       {
         "set": "full",
@@ -2416,7 +2442,7 @@
         "scheme": "light",
         "view": "task-08",
         "file": "full/task-08-1280x800.png",
-        "sha256": "2c18481db217c63c78a9f33bd89072a1645305b56a074e23187a2859e234cfbb"
+        "sha256": "2ca374baa8fe608d279ed90077263ada9191941b2fe20e22ff8ca47ea8382258"
       },
       {
         "set": "full",
@@ -2424,7 +2450,7 @@
         "scheme": "light",
         "view": "task-09",
         "file": "full/task-09-1280x800.png",
-        "sha256": "0a07587b050ca48267e498332998ee08c82c9f90efa855ea2a16140a2d7931b5"
+        "sha256": "08d88eefa29998b4495741b7957947678a9b7cdf8efc472bc5d0936f000a17df"
       },
       {
         "set": "full",
@@ -2432,7 +2458,7 @@
         "scheme": "light",
         "view": "task-10",
         "file": "full/task-10-1280x800.png",
-        "sha256": "688d5366e6459da925019e8d5bb03cbaba15e196d69191d7fd360233dd4885d4"
+        "sha256": "5f42305769f12af321f77ba5015b819dddd985c25b751a158bb7cdef064ff86f"
       },
       {
         "set": "full",
@@ -2448,7 +2474,7 @@
         "scheme": "light",
         "view": "tasks",
         "file": "full/tasks-820x1180.png",
-        "sha256": "57ca55b5eed8f1b2613274780525d5cb371ecad0f9b097c846c45af6c627afe1"
+        "sha256": "019f1293374803da67356ae54cebd5c90aa227c070f2d9329d44349288dbe313"
       },
       {
         "set": "full",
@@ -2456,7 +2482,7 @@
         "scheme": "light",
         "view": "metrics",
         "file": "full/metrics-820x1180.png",
-        "sha256": "2cd017f029a7e38a425a62c9ce3a2748d83fa7864f388d1eae79b812722b3a79"
+        "sha256": "2beafee66c96f336a5d12c2edccd85f31fb7cd20339ed844cfb67243f787dcd6"
       },
       {
         "set": "full",
@@ -2472,7 +2498,7 @@
         "scheme": "light",
         "view": "task-01",
         "file": "full/task-01-820x1180.png",
-        "sha256": "0f23194e4ba6d16e96fc93deb5b3ca97f1d18b1c4c2cea243383d9e01bca4c7d"
+        "sha256": "f1c81d04951e49e27ae0e1ab679276c629fb2cbd12ca42791d7384de7b2c8de6"
       },
       {
         "set": "full",
@@ -2480,7 +2506,7 @@
         "scheme": "light",
         "view": "task-02",
         "file": "full/task-02-820x1180.png",
-        "sha256": "72b4e353e89022cb72cdda610786d43436c3de2d5c3dcf3a054b660f430dd0c6"
+        "sha256": "07b31454173c97d46204c03756a158d1058d562ed1dc97cdcc21e311d396d226"
       },
       {
         "set": "full",
@@ -2488,7 +2514,7 @@
         "scheme": "light",
         "view": "task-03",
         "file": "full/task-03-820x1180.png",
-        "sha256": "d3d3be9b3d8282fd55cec8020b61a247192faa96162c87591f0375ad271bb11c"
+        "sha256": "b9c90eea15fd650f461c3faa6b13bfc9d08631e7a66366bbc577c5fc815e6d3e"
       },
       {
         "set": "full",
@@ -2496,7 +2522,7 @@
         "scheme": "light",
         "view": "task-04",
         "file": "full/task-04-820x1180.png",
-        "sha256": "5fc9668bcb273b5c6f37a82b6d9b5b3bf00ad07f789210c8c49c622ac6ee50a2"
+        "sha256": "182dd48438836f27edf3371f8c88042513c25b04ac7d352d19df3f508916fcbd"
       },
       {
         "set": "full",
@@ -2504,7 +2530,7 @@
         "scheme": "light",
         "view": "task-05",
         "file": "full/task-05-820x1180.png",
-        "sha256": "2f6c42ad7574ba2e0b3653e7cb19d5cd1dc5ffa9af8629ba24c30f7763ad9f6a"
+        "sha256": "43ae63a541b710f113f601ba244030202f1330411fea3f37ebd81d852821b0b4"
       },
       {
         "set": "full",
@@ -2512,7 +2538,7 @@
         "scheme": "light",
         "view": "task-06",
         "file": "full/task-06-820x1180.png",
-        "sha256": "4c65732579ad20b7b2dc329895c8fbb9b7e61a123480f6d71d1260246ed3afcb"
+        "sha256": "8f30a2f267621890951994f6c7c5088d54f4061bfb0504efa7bf725cd7b5e384"
       },
       {
         "set": "full",
@@ -2520,7 +2546,7 @@
         "scheme": "light",
         "view": "task-07",
         "file": "full/task-07-820x1180.png",
-        "sha256": "ca4b932a480aec543c5dcfb604b939f542bde985d54e39dd4801481f6f344afb"
+        "sha256": "9285eb7815d83cbcf2968e576fd8e063ca471e18b4567ac7e04a6a07fbf4f50a"
       },
       {
         "set": "full",
@@ -2528,7 +2554,7 @@
         "scheme": "light",
         "view": "task-08",
         "file": "full/task-08-820x1180.png",
-        "sha256": "37a57aaddb9b5ccbfa38dd138b809e21fbc6391e67a2a44b505474042dcdc199"
+        "sha256": "cd509d76cf5930a8ac380e4c882cd054371f199186a24e723fbe37fbba5c71dc"
       },
       {
         "set": "full",
@@ -2536,7 +2562,7 @@
         "scheme": "light",
         "view": "task-09",
         "file": "full/task-09-820x1180.png",
-        "sha256": "ff28c5cc8c8a1a517bbcd4f882f3014eb21b039aa939b75c61388875058c15b1"
+        "sha256": "ab8f12dc8cda904d816c91d66b017215868f2117936d0ec03a80191801f560e5"
       },
       {
         "set": "full",
@@ -2544,7 +2570,7 @@
         "scheme": "light",
         "view": "task-10",
         "file": "full/task-10-820x1180.png",
-        "sha256": "e1046a4e3a8694386b0dd5e53618998da15d21a411ec191ae3907c6332884c6f"
+        "sha256": "996f931a10f57dc1bc3deffa872fe386f71cf7b4a51cf04fd25c2e2bafcf5192"
       },
       {
         "set": "full",
@@ -2560,7 +2586,7 @@
         "scheme": "light",
         "view": "tasks",
         "file": "full/tasks-390x844.png",
-        "sha256": "41d603a859b2b5390793f3797c15eb4b2fc4966814512ed3e764ad5d709f5fc5"
+        "sha256": "df3b2d5961d58d95a1bfe7b5bd1498d88fdd3f839cda7138f428103189e85e4d"
       },
       {
         "set": "full",
@@ -2568,7 +2594,7 @@
         "scheme": "light",
         "view": "metrics",
         "file": "full/metrics-390x844.png",
-        "sha256": "e88eb2d09d7d4656a6fbafe87caef6c0ae3c63323179d488a40cd6ae558102a5"
+        "sha256": "d7a1cf6ae155ce646f8badca6f1985766a380061e6e8764d84fed83fa4e873cf"
       },
       {
         "set": "full",
@@ -2584,7 +2610,7 @@
         "scheme": "light",
         "view": "task-01",
         "file": "full/task-01-390x844.png",
-        "sha256": "081b205be0a08971d8704c5b4b388d43b8d730ef61186e56d4a6093ecca074b4"
+        "sha256": "1ef0054130146197c17bb72a357f71ba142dfa5051653bab273aaf4d0d3aeb5b"
       },
       {
         "set": "full",
@@ -2592,7 +2618,7 @@
         "scheme": "light",
         "view": "task-02",
         "file": "full/task-02-390x844.png",
-        "sha256": "c86b02ee5d09dfa1c7873e9bf28e7838381300ffc94de9dfd2ff8f4ed77cf68e"
+        "sha256": "3503fc3eb8a80fb8b4d1594b46e7b602437346c885da20f2a7a8f5277908bd28"
       },
       {
         "set": "full",
@@ -2600,7 +2626,7 @@
         "scheme": "light",
         "view": "task-03",
         "file": "full/task-03-390x844.png",
-        "sha256": "9913e2c74f101c18e896237de2a70e02718a3f1d4acbec1646a0ff7c6563c388"
+        "sha256": "d1407b537d9139acbe43cd3258c8d99f158c547d82e3eebc27169bd76a8f4848"
       },
       {
         "set": "full",
@@ -2608,7 +2634,7 @@
         "scheme": "light",
         "view": "task-04",
         "file": "full/task-04-390x844.png",
-        "sha256": "d1d7d6612117f1bf7044f360bb8ca164bbe3b55e835ba0033979e68a933b01f6"
+        "sha256": "70d1a32210fb63c898ae185ec950bffc21d644fb41c17a1013a7e1a8e846a956"
       },
       {
         "set": "full",
@@ -2616,7 +2642,7 @@
         "scheme": "light",
         "view": "task-05",
         "file": "full/task-05-390x844.png",
-        "sha256": "9d1c1b42d26378a1ac2301fddad5542356fc8113998dd5d203bb7cf854e3ba15"
+        "sha256": "f3dcc7854a1da55a5833ddbc0451d257350cd57f3491b2910f5ddcea3c98bf30"
       },
       {
         "set": "full",
@@ -2624,7 +2650,7 @@
         "scheme": "light",
         "view": "task-06",
         "file": "full/task-06-390x844.png",
-        "sha256": "32042c6bb54c7340bc51b6e443f3116d6360e510bf6b17abf22fe2933e69492e"
+        "sha256": "59086b0fca726d41d5de7f7ea27b8300bd1f1248c62d13cbea7e3183273b64a0"
       },
       {
         "set": "full",
@@ -2632,7 +2658,7 @@
         "scheme": "light",
         "view": "task-07",
         "file": "full/task-07-390x844.png",
-        "sha256": "9208b2360c0d90846c843f0360387676694f0c376d53333221812269b11c5fb5"
+        "sha256": "6c432a9a6ddd7894ca202da11331c0eb848fd7a3c357acf7eace35a6a58109e3"
       },
       {
         "set": "full",
@@ -2640,7 +2666,7 @@
         "scheme": "light",
         "view": "task-08",
         "file": "full/task-08-390x844.png",
-        "sha256": "96bfc5e01b009f1f08b10d49d4c6ad13b69e9ead9d2a029f8c371074b8867d5d"
+        "sha256": "97061c54fc452b4326f55bf0d95c8860c044f8a86fdf384b401fc5dcee41e2ec"
       },
       {
         "set": "full",
@@ -2648,7 +2674,7 @@
         "scheme": "light",
         "view": "task-09",
         "file": "full/task-09-390x844.png",
-        "sha256": "ec8a59ef41677439f81222dbac12cea768fb4375e540c666a841c525d4b921c3"
+        "sha256": "eb236592168e4abfa1226397b5104d5edfe8ae065dae5c18b6117a83d5dac3d6"
       },
       {
         "set": "full",
@@ -2656,7 +2682,7 @@
         "scheme": "light",
         "view": "task-10",
         "file": "full/task-10-390x844.png",
-        "sha256": "bdc2579c1c0121a3d99fb0b22902b9164f9398583059b5ead2e37da83a5d7750"
+        "sha256": "585487c390831930286d7a19d5c631c8e6bacede3d2cbcf5added581e2b2e3f4"
       },
       {
         "set": "full",
@@ -2672,7 +2698,7 @@
         "scheme": "dark",
         "view": "tasks",
         "file": "full/tasks-1280x800-dark.png",
-        "sha256": "3f49d543e1c53a29d2d822d796ab11d75376405442ed53e222782164b9c0202a"
+        "sha256": "4d4034253b867402f9957fb8acdd16c3aa5b32cc88d6e3a0ab292b7abf4d8038"
       },
       {
         "set": "full",
@@ -2680,7 +2706,7 @@
         "scheme": "dark",
         "view": "metrics",
         "file": "full/metrics-1280x800-dark.png",
-        "sha256": "2a65fce959e73c8ef516151f6fc0f9b29183e351a8339af8af924eb78e938764"
+        "sha256": "a0ca9c480474051b2887da84f801c6951e3c72f40e8a9d40506011b847dad4e8"
       },
       {
         "set": "full",
@@ -2696,7 +2722,7 @@
         "scheme": "dark",
         "view": "task-01",
         "file": "full/task-01-1280x800-dark.png",
-        "sha256": "480bacd960d59d397795b90e20f4c0be1e599c2793c8da236d1bfbb08bd27a06"
+        "sha256": "79f69657c9e940b097f8fd02d7294cba66526d43bed623d3e2fa6ac0fa45845a"
       },
       {
         "set": "full",
@@ -2712,7 +2738,7 @@
         "scheme": "dark",
         "view": "tasks",
         "file": "full/tasks-820x1180-dark.png",
-        "sha256": "c1e300e676fb8484a9e369238cec112fdf54a6172f6163de681d820879d234aa"
+        "sha256": "3356dcf7154eb63968796e207f4805a43925c097d58675d284ad51447b411837"
       },
       {
         "set": "full",
@@ -2720,7 +2746,7 @@
         "scheme": "dark",
         "view": "metrics",
         "file": "full/metrics-820x1180-dark.png",
-        "sha256": "f2447974744f34d59044f312420706854989a287a5a718b6d1923e47dbec64df"
+        "sha256": "90bab1b3d702949e89d52131c9f0fc01c5a96149170f1af0f28e9e55d955e8cb"
       },
       {
         "set": "full",
@@ -2736,7 +2762,7 @@
         "scheme": "dark",
         "view": "task-01",
         "file": "full/task-01-820x1180-dark.png",
-        "sha256": "ae130fc2a2409183fab437dcf79fab536d4398a25416b7e6a8779ab63df2a4dd"
+        "sha256": "bf3520ce622e1c068139af515c7edbbc0c84592e740feb7a74368fd646f4e289"
       },
       {
         "set": "full",
@@ -2752,7 +2778,7 @@
         "scheme": "dark",
         "view": "tasks",
         "file": "full/tasks-390x844-dark.png",
-        "sha256": "dccdb9ff64bd6dc7bad586ec65dd76a159024360227c41574a99dddc98d6a997"
+        "sha256": "5b465a2dae9c90277b3b4504cb850fd5794c8e66c3c084c6c10139f1915f17f7"
       },
       {
         "set": "full",
@@ -2760,7 +2786,7 @@
         "scheme": "dark",
         "view": "metrics",
         "file": "full/metrics-390x844-dark.png",
-        "sha256": "2ce7a567e4b0e9bee1362a96f4666837c36f169a7d2fd8ab34c9fe43fa6a5fcd"
+        "sha256": "6fcef995cfc22c1790c7fb7677abbe93870a2b18e0dd9ad8b0d3c519458fb125"
       },
       {
         "set": "full",
@@ -2776,7 +2802,7 @@
         "scheme": "dark",
         "view": "task-01",
         "file": "full/task-01-390x844-dark.png",
-        "sha256": "ca1307ebd57e3d683dcee1df799fbadf92595084aa66c4609bb71b2ec600e53c"
+        "sha256": "824fcdcdd069b1356f33c69780aad3825990f1a24e774638fe1d871ab89579c3"
       },
       {
         "set": "stale",
@@ -2792,7 +2818,7 @@
         "scheme": "light",
         "view": "tasks",
         "file": "stale/tasks-1280x800.png",
-        "sha256": "1b6b70c655a9e432ca1c29daad0e7cbf8da7cc0a45a96da72f7aefa798a0dd11"
+        "sha256": "bd968d61ada624a56db55ed4461312272e11f9fd84410013908fabc92270f321"
       },
       {
         "set": "stale",
@@ -2800,7 +2826,7 @@
         "scheme": "light",
         "view": "metrics",
         "file": "stale/metrics-1280x800.png",
-        "sha256": "47cb136c333a4de2b1e9393778fcffb05f13e97061b2b1a0e9bfbaf7faa33a1c"
+        "sha256": "c3d8237b197a27c2005b53d24cf047c8c5672e795c3e78399ebd2a76cf387555"
       },
       {
         "set": "stale",
@@ -2816,7 +2842,7 @@
         "scheme": "light",
         "view": "task-01",
         "file": "stale/task-01-1280x800.png",
-        "sha256": "34f49925ee3ee1400158751b95fc0d49a31daa7a72d6425f9a00044322fb9513"
+        "sha256": "6bf1837cf0c5c606ec5dfcec7d9e121bb4c12e960962e2b504a41241bcd9e6f8"
       },
       {
         "set": "stale",
@@ -2824,7 +2850,7 @@
         "scheme": "light",
         "view": "task-02",
         "file": "stale/task-02-1280x800.png",
-        "sha256": "f54a9e0f7551aa8f505cc2fcbb07237c3eb4139a42e9b1de90984f2daa459bcc"
+        "sha256": "f326b1aa252a04faf950304b8464e6239eafa1f98dc8349a7adf211580e98b24"
       },
       {
         "set": "stale",
@@ -2840,7 +2866,7 @@
         "scheme": "light",
         "view": "tasks",
         "file": "stale/tasks-820x1180.png",
-        "sha256": "8c038e34ffb130e85c0a27d4359eb581a3a181c5826c265d2c41e09f6c2d7831"
+        "sha256": "811bf45c28b5aa45d200d4733f0d6ea35a9901ea61cc8c300c4d2a9c20d92444"
       },
       {
         "set": "stale",
@@ -2848,7 +2874,7 @@
         "scheme": "light",
         "view": "metrics",
         "file": "stale/metrics-820x1180.png",
-        "sha256": "eb502170d763a975bb1c000f5b871df2519866025a0f2ac9202d1b7745902760"
+        "sha256": "58dd92a0c8486632207b4074c8d5f73cc52993c858bea22f7c9958d8ef4db626"
       },
       {
         "set": "stale",
@@ -2864,7 +2890,7 @@
         "scheme": "light",
         "view": "task-01",
         "file": "stale/task-01-820x1180.png",
-        "sha256": "aa5eaa28672e3faff7f4cccd17ad896519e95ebd156fcfc16b4c86baa2a32643"
+        "sha256": "3e17622c1a93915e63cfb60435dfb6b6bd00d662637518f5aca8e5426bd1866b"
       },
       {
         "set": "stale",
@@ -2872,7 +2898,7 @@
         "scheme": "light",
         "view": "task-02",
         "file": "stale/task-02-820x1180.png",
-        "sha256": "322867e98c27cc654aa98fddf61d3eff13e8b6c20a02064dd450c013cd298320"
+        "sha256": "c777f0276735d444727d9bee725ee540a546906c66faa90cf48d6d4d4fd27542"
       },
       {
         "set": "stale",
@@ -2888,7 +2914,7 @@
         "scheme": "light",
         "view": "tasks",
         "file": "stale/tasks-390x844.png",
-        "sha256": "f88a97dbea7b24fc58826bb42c685b5c99ba907f8c2f944bdc11d92a8a7cdda5"
+        "sha256": "24bb35468639a72af43fe63fe66c349af4bb772f7c689fd5748be800e64ed076"
       },
       {
         "set": "stale",
@@ -2896,7 +2922,7 @@
         "scheme": "light",
         "view": "metrics",
         "file": "stale/metrics-390x844.png",
-        "sha256": "d0e49c0e42d7ee4f5981ac21cac7a8c9e3fdd4c2bcf4e4ba79bdaba8c56d657d"
+        "sha256": "f60f9fc44f9e2a21957217e1da143ec31a81f55afecd18e9b6b05081c36f3d6f"
       },
       {
         "set": "stale",
@@ -2912,7 +2938,7 @@
         "scheme": "light",
         "view": "task-01",
         "file": "stale/task-01-390x844.png",
-        "sha256": "208779e0d6212fbea6d809054b12ae96bab7d901a891c5d45ccc3a60b2f89195"
+        "sha256": "2500cd4357c92a984ddcef94af17a416da7e24fbece767cc124dc831c848b8e9"
       },
       {
         "set": "stale",
@@ -2920,7 +2946,7 @@
         "scheme": "light",
         "view": "task-02",
         "file": "stale/task-02-390x844.png",
-        "sha256": "7c2a0dfba869a361bf6bf70688d1e8b0e6e1254f6afa31c67c9f8d02ee30aac3"
+        "sha256": "17f0a7d231b2244501962918669df3144002fb540c20ad2d22c089247eb4826c"
       },
       {
         "set": "stale",
@@ -2936,7 +2962,7 @@
         "scheme": "dark",
         "view": "tasks",
         "file": "stale/tasks-1280x800-dark.png",
-        "sha256": "07d388f380afc006534261d47d503a3143d42a881c5f5df8a27bff832057fc5a"
+        "sha256": "9b29d2b5d944e1a4dfd00fd841a224c2720161e37d4511ec278d0d55263f1ff7"
       },
       {
         "set": "stale",
@@ -2944,7 +2970,7 @@
         "scheme": "dark",
         "view": "metrics",
         "file": "stale/metrics-1280x800-dark.png",
-        "sha256": "4d72044bef09132cf7932ba0aabc2d7063b02677988376f747e38090d33fe5b7"
+        "sha256": "21bfa59e7b02b3158a1efd36b4a0d914c0b7f1938a870b5cee5a17d4f6ff4ae6"
       },
       {
         "set": "stale",
@@ -2960,7 +2986,7 @@
         "scheme": "dark",
         "view": "task-01",
         "file": "stale/task-01-1280x800-dark.png",
-        "sha256": "5c32122e5d0bbde840a41e3434d6dfc2127fb37384cba69736138083a5ed61fa"
+        "sha256": "59d9bfec2782f6323c75118d6ea24113de690e55546aca78d048431f92a6f3a6"
       },
       {
         "set": "stale",
@@ -2976,7 +3002,7 @@
         "scheme": "dark",
         "view": "tasks",
         "file": "stale/tasks-820x1180-dark.png",
-        "sha256": "f0a0cceda6df20631fba4e7a7acdf04ef53b7344c7c85d1429fa7bbc90810d6f"
+        "sha256": "bb71afc318f8c90a664b4bc2eb5f2aeec5b1185782f9c67e9e7979e1e38cfaa3"
       },
       {
         "set": "stale",
@@ -2984,7 +3010,7 @@
         "scheme": "dark",
         "view": "metrics",
         "file": "stale/metrics-820x1180-dark.png",
-        "sha256": "d99d14b9fe3ad376591f729cbfffd643df0b63dcbdcb5c8e00388c935a83ff6b"
+        "sha256": "33e7a0b228dc1c0f8821f0f29f2339ccff53a930884f49dda2d714fda213c60b"
       },
       {
         "set": "stale",
@@ -3000,7 +3026,7 @@
         "scheme": "dark",
         "view": "task-01",
         "file": "stale/task-01-820x1180-dark.png",
-        "sha256": "ab330eac3091732294156ff0e7420cde9f48238bb63db6b30bc728047a744a65"
+        "sha256": "32349d0b5a2fd4e03ae300d129229063cbe99c41c5cdb12ac29fe5eb398d4625"
       },
       {
         "set": "stale",
@@ -3016,7 +3042,7 @@
         "scheme": "dark",
         "view": "tasks",
         "file": "stale/tasks-390x844-dark.png",
-        "sha256": "fe984c79e0328aa7cb7d4fd6cb4191c04c05561a688ec205e6d95407e6d0411d"
+        "sha256": "ea5b2170f42712744eeeca6567d0025b0702365c2d8a16deae4811d0167d4131"
       },
       {
         "set": "stale",
@@ -3024,7 +3050,7 @@
         "scheme": "dark",
         "view": "metrics",
         "file": "stale/metrics-390x844-dark.png",
-        "sha256": "dd5e1d396b9aafcab1d5cadc513f4fbd3ef7458b2847db14acf765fc7532a4db"
+        "sha256": "14c683531e04c4428ff6240d9bc289d09e0fec48715884ce9c19925976d7090a"
       },
       {
         "set": "stale",
@@ -3040,7 +3066,7 @@
         "scheme": "dark",
         "view": "task-01",
         "file": "stale/task-01-390x844-dark.png",
-        "sha256": "13cdaf4e87325378768b901a1920b94080759a795119333f28553c03b6a6377e"
+        "sha256": "e33c188a374eeb3cbd1d0d4f95459c9e08c45fa83335d948e254b113dc7f6310"
       },
       {
         "set": "empty",
@@ -3440,7 +3466,7 @@
         "scheme": "light",
         "view": "tasks",
         "file": "corrupt/tasks-1280x800.png",
-        "sha256": "2102165060d99d5eaf5dab9bb3b797578d28269f307797b199037e69bd2fb97f"
+        "sha256": "83ec3c64aedb1c2f1b8070a4e5d15f6c30b26ac83f07be3b42de8522059d12b9"
       },
       {
         "set": "corrupt",
@@ -3448,7 +3474,7 @@
         "scheme": "light",
         "view": "metrics",
         "file": "corrupt/metrics-1280x800.png",
-        "sha256": "b7b157f08cd321c4260862838f73e11a6e7b6bd764a4c73b6cb541a200136706"
+        "sha256": "f4aad406601da7c49ff9082edaf987d81458697a7de77be474a879bef70cf03c"
       },
       {
         "set": "corrupt",
@@ -3456,7 +3482,7 @@
         "scheme": "light",
         "view": "sync",
         "file": "corrupt/sync-1280x800.png",
-        "sha256": "b703f809d6866046d327d00a1c6d4f4fec778f088cd3376cceffbd60dad18de1"
+        "sha256": "819d89ef1be898e925774f5f6e81d290778420f689303b5a4aa320c85e2fa554"
       },
       {
         "set": "corrupt",
@@ -3472,7 +3498,7 @@
         "scheme": "light",
         "view": "tasks",
         "file": "corrupt/tasks-820x1180.png",
-        "sha256": "1650c04e84c6a2241c1f2214718483bfd6673252704218486735c3dd7920aaff"
+        "sha256": "82d412e07d5ecb85f6f15db6a0ea7cdda2b42c68d7efc3091ce26b2fd7bb4723"
       },
       {
         "set": "corrupt",
@@ -3480,7 +3506,7 @@
         "scheme": "light",
         "view": "metrics",
         "file": "corrupt/metrics-820x1180.png",
-        "sha256": "d56fc4a3fd0b9804915858e5b77c5d1622de56d8b443527acfe1df0879e08f36"
+        "sha256": "af57ccc80e4199aec89bf6a9a37adf7346136514af449740cef6ea4b5ee97c1e"
       },
       {
         "set": "corrupt",
@@ -3488,7 +3514,7 @@
         "scheme": "light",
         "view": "sync",
         "file": "corrupt/sync-820x1180.png",
-        "sha256": "ef04aff5f21bfd48622798905bb626b72005814f6f1be08b827596e580a7a5f3"
+        "sha256": "581e1d51b8624a28eefe137eee82fea696fb723de777bb598d262276822e0980"
       },
       {
         "set": "corrupt",
@@ -3504,7 +3530,7 @@
         "scheme": "light",
         "view": "tasks",
         "file": "corrupt/tasks-390x844.png",
-        "sha256": "381ca5765e996f004a1a848699f957491e498cf2ed6be4d5795f63c2b09e9f26"
+        "sha256": "5650de43167eb93343d6b6d15d9e5000b37034080e75e4145e3fdff3b90cb578"
       },
       {
         "set": "corrupt",
@@ -3512,7 +3538,7 @@
         "scheme": "light",
         "view": "metrics",
         "file": "corrupt/metrics-390x844.png",
-        "sha256": "8f9eb10ad865ca17d09c6667842bee3c6b454ba4d256b69abb76964158ca6451"
+        "sha256": "d060a8153b1fbca811d10b2d8d2fd647d319b585125a71bf3e860536cc8e466a"
       },
       {
         "set": "corrupt",
@@ -3520,7 +3546,7 @@
         "scheme": "light",
         "view": "sync",
         "file": "corrupt/sync-390x844.png",
-        "sha256": "9a7e2a5e048921e2611f67f3f23c570c52defa819ebb4e96e4fd111a4c260d27"
+        "sha256": "a4969f70121794675f9c693c6236273eecf3f1bcf2d0d0e1365d88d85c2dae52"
       },
       {
         "set": "corrupt",
@@ -3536,7 +3562,7 @@
         "scheme": "dark",
         "view": "tasks",
         "file": "corrupt/tasks-1280x800-dark.png",
-        "sha256": "d46aa0e7fdfb2d06455875da9f8fc85cceb3b1d6d198211a0749c6ab0ce3cc22"
+        "sha256": "9e1f75cb45ea1ce340c3fa3d7b0d497f4f4a604aaa3e53aaf42a81e0d46f3005"
       },
       {
         "set": "corrupt",
@@ -3544,7 +3570,7 @@
         "scheme": "dark",
         "view": "metrics",
         "file": "corrupt/metrics-1280x800-dark.png",
-        "sha256": "de34a94b0d12960c93d8b65f9d498468badcf576e5b62817f543ac0db4d41fdb"
+        "sha256": "a0e03f87e9223fdf329b5937035d5bff41875a77304a747fb9d6ca0df91f2ae7"
       },
       {
         "set": "corrupt",
@@ -3552,7 +3578,7 @@
         "scheme": "dark",
         "view": "sync",
         "file": "corrupt/sync-1280x800-dark.png",
-        "sha256": "f7ae5b81c4795daeeb53f7c74c4ad554f4daca5d6e835f03899d510f5733e1d0"
+        "sha256": "543db1dfd4609991f9f029ee6c2d26d2293c55977ccb9bbcbff2b631b30242e8"
       },
       {
         "set": "corrupt",
@@ -3568,7 +3594,7 @@
         "scheme": "dark",
         "view": "tasks",
         "file": "corrupt/tasks-820x1180-dark.png",
-        "sha256": "3a74ae8beca18bd6a003d62868dc19e4c074ebb5be102d2f87b0b89375c595bd"
+        "sha256": "d8ad47e11b220d4bf1f1c9725a064b36632afaa7019bb9098884e7c1312403d7"
       },
       {
         "set": "corrupt",
@@ -3576,7 +3602,7 @@
         "scheme": "dark",
         "view": "metrics",
         "file": "corrupt/metrics-820x1180-dark.png",
-        "sha256": "d34d6a554a349ae29b0c353c153b0668fe37f80fd839790b617532cf20b85190"
+        "sha256": "7c12faf123879aa5cf3aa8b3108f8c6703b623bfc42067692ea91050217a1c3d"
       },
       {
         "set": "corrupt",
@@ -3584,7 +3610,7 @@
         "scheme": "dark",
         "view": "sync",
         "file": "corrupt/sync-820x1180-dark.png",
-        "sha256": "431ed930e9b3982d5b3448b68f61f58e9746b9101cab2241c1963cabdc94a55c"
+        "sha256": "b6860ed141bbf2fb50dbf719c90dc211245fb4a0f3308823c1de23beb6a8de02"
       },
       {
         "set": "corrupt",
@@ -3600,7 +3626,7 @@
         "scheme": "dark",
         "view": "tasks",
         "file": "corrupt/tasks-390x844-dark.png",
-        "sha256": "75da32f919bf6521ca130d25eb4e74b5d8e1d4c695fef2f7242fdc7ae0c460ff"
+        "sha256": "463108967ce16ee1b8aa5591548db9212a3fa7e2328abe431effd3a59149c7de"
       },
       {
         "set": "corrupt",
@@ -3608,7 +3634,7 @@
         "scheme": "dark",
         "view": "metrics",
         "file": "corrupt/metrics-390x844-dark.png",
-        "sha256": "bdbb63be7b1956ac03bd01ef0ac86594c3ad24d0a5fe5dbd5d63f98541ecad65"
+        "sha256": "78d3db9b82de7ff78d8ca93da7847c61e15df31b357f0c6986b81e79260c7d00"
       },
       {
         "set": "corrupt",
@@ -3616,7 +3642,7 @@
         "scheme": "dark",
         "view": "sync",
         "file": "corrupt/sync-390x844-dark.png",
-        "sha256": "0404e265557d7dfe8bcd6d0fd416a4c632808c69269ab5e3e5d55000d140f65d"
+        "sha256": "622c0c979173bea498d41c131de268aaac3be2c30756c95674766393d4d3d3a8"
       },
       {
         "set": "offline",
@@ -3748,7 +3774,7 @@
       },
       "full/6": {
         "ran_despite_cooperative_deny": false,
-        "approval_decision_not_recorded": false,
+        "approval_decision_not_recorded": true,
         "verdict": "admit",
         "overrun_class": "No overrun",
         "cooperative_limit_wording": true,
@@ -3888,16 +3914,145 @@
   },
   "not_verified": [
     "Real-provider behaviour: every workload is synthetic hook sessions plus synthetic transcripts (no provider calls, no spend).",
-    "USD amounts in the console: the Governor syncs settled amounts in tokens only for these sessions, so cost per successful task, the USD forecast bands and the USD budget view stay unknown. The Governor's own shared monthly budget (known USD cents, a real block) is local and is not part of the synced record.",
-    "Admission verdict approval_required in the managed-equivalent console: produced only in the self-host deployment (1 task); the managed run's attempt resolved to deny/admit.",
-    "Overrun classes avoidable and rational, outcome classes succeeded and failed: outcome authority needs a separate principal (ADR 0017), so every task is unattested and overruns are unclassified or not evaluable.",
-    "Replan count 2: counts 0, 1 and 3 (with escalated_awaiting_approval) were produced by the real daemon; 2 was not exercised.",
-    "The outcome source 'this Governor' (governor_local) and the 'stale' view state: no hook or sync path produces them in v0.0.6; they remain fixture-only (local_dashboard_states), which proves rendering, not that a daemon produced them.",
-    "loop_detected: Governor 0.0.6 does not set the flag; the possible-tool-loop replan trigger is the recorded loop signal.",
-    "Restore: the 503 restore_unacknowledged readiness gate on a service started with LIBRA_CP_RESTORE_ID, and audit-row read-back for expire/restore (no product read route); the floored expire also deleted the 3 older records of the disposable isolation tenant B, as designed.",
-    "A policy deny verdict is advisory in hooks mode (the hook replies 'advisory only'); the blocking decision comes from the shared budget, which is what the outage scenario compares.",
-    "Reproducible build: the Governor binary sha256 is identical to the previous run's (494def0) although origin/main moved to 437c1e5; no independent proof ties the binary to the commit beyond the build log.",
-    "macOS peer-UID semantics of the two-principal harness (ran in a Linux container), hosted CI for the control plane, other browsers, any cloud or production deployment, real-operator digest re-approval.",
-    "Videos are Chromium webm captures of one scripted walk-through per configuration (light, 1280x800); their content was not reviewed frame by frame beyond the step list in the manifest."
-  ]
+    "USD amounts in the console: the Governor syncs settled amounts in tokens for these sessions, so cost per successful task, USD forecast bands and the USD budget view stay unknown. The shared monthly budget (known USD cents, a real block) is local and not part of the synced record.",
+    "Admission verdict approval_required in the consoles: 0 tasks in both deployments in this run (the approval-phase session resolved to a deny; 13 admit, 3 deny per deployment). approval_required is rendered only by the synthetic local-dashboard fixture (local_dashboard_states), not produced by a daemon here; the previous run produced 1 in the self-host deployment, so this verdict is not reproducible on demand.",
+    "Overrun classes avoidable and rational, outcome classes succeeded and failed: outcome authority needs a separate principal (ADR 0017), so every task is unattested; overruns are unclassified or not evaluable. Attested outcomes are NOT_VERIFIED.",
+    "Replan count 2: counts 0, 1 and 3 were produced by the real daemon; 2 was not exercised live.",
+    "The outcome source 'this Governor' (governor_local) and the 'stale' view state: no hook or sync path produces them; fixture-only (local_dashboard_states), which proves rendering, not that a daemon produced them.",
+    "loop_detected: Governor 942b900 does not set the flag (the console says 'none reported (this version does not set this flag)'); the possible-tool-loop replan trigger is the recorded loop signal. Whether loop, regret and overrun are rendered as distinct signals per ADR-0028 D8a was checked by eye on the Exceptions page only (separate rows); no automated assertion covers it.",
+    "Freshness: the local dashboard shows 'Freshness not reported' for the live ledger; the producer of a freshness value is not exercised (tracked in libra-governor #383), so a live stale/fresh transition is NOT_VERIFIED.",
+    "Restore: the 503 restore_unacknowledged readiness gate on a service started with LIBRA_CP_RESTORE_ID, and audit-row read-back for expire/restore (no product read route). The floored expire also deleted older records of the other tenants in the stack (disclosed, not asserted).",
+    "A policy deny verdict is advisory in hooks mode; the blocking decision in live_block_outage comes from the shared budget.",
+    "Reproducible build: the Governor binary sha256 is recorded, but no independent proof ties the binary to the commit beyond the build log.",
+    "macOS peer-UID semantics of the two-principal harness (ran in a Linux container), hosted CI for the control plane and Governor (unavailable for the horonomy organization), other browsers, any cloud or production deployment, real-operator digest re-approval.",
+    "Videos: three Chromium webm captures (light, 1280x800, 8 to 10 s each) were reviewed frame by frame (1 fps frames, scene-change frames, contact sheets, black/freeze detection); findings are in the README. The review is by one reviewer and covers only the scripted walk-through, which does not scroll below the first viewport."
+  ],
+  "video_review": {
+    "method": "ffmpeg: 1 fps frames, scene-change frames (score>0.08, with timestamps), contact sheets (viewed), signalstats luma, freezedetect (d>=2 s, noise 0.001), blackdetect; full-resolution frames viewed for the console Tasks page. Reviewer: the agent that ran the harness (one reviewer, no second reviewer). Frames and sheets are in the run scratch dir; contact sheets are stored in videos/review/.",
+    "scope_limit": "Only the scripted walk-through was reviewed. It does not scroll, so everything below the first 800 px of each page (most of Overview, Exceptions, Budget, Policies and the local Sync/Metrics pages) never appears in the videos; the screenshots cover those pages.",
+    "videos": {
+      "selfhost-walkthrough.webm": {
+        "sha256": "6c80ed874464f3d4075ceb2b49f6309afa27809d73dc1763ea63d5a4d6ce3396",
+        "duration_s": 10.32,
+        "format": "vp9 1280x800 25 fps, light",
+        "page_sequence": "Overview, Tasks, Task detail, Tasks, Exceptions, Budget, Policies (about 1.44 s each)",
+        "scene_changes_s": [
+          1.64,
+          3.08,
+          4.52,
+          5.96,
+          7.4
+        ],
+        "note_on_scene_changes": "the Budget-to-Policies change (about 8.8 s) scored below 0.08 and was identified visually in the 1 fps frame, not by the detector",
+        "freeze_ge_2s": 0,
+        "luma_min_max": [
+          225.2,
+          228.9
+        ],
+        "findings": [
+          "no black frames (blackdetect) and no error or overlay frames; light scheme and 1280x800",
+          "5 single-frame (0.04 s) page-background frames at route changes (app shell not yet painted); transient, not an error page",
+          "recording starts after login: no login frames (earlier README text said login to overview)",
+          "Tasks list: the last character of every 8-character task id wraps onto a second line (for example 'b243fba' over '6'); cosmetic defect in the console Tasks table at 1280x800, present in every row, selfhost and managed"
+        ],
+        "black_frames_blackdetect": 0,
+        "uniform_background_frames": {
+          "method": "native 25 fps (one frame is 0.04 s); per-frame luma range YMAX-YMIN below 16 (a frame range of 2 to 15 against 200 or more on normal pages); a 10 fps sampling finds fewer of them because a single frame can fall between samples; with the stricter range below 12 the list is the 'strict' one",
+          "timestamps_s": [
+            0.0,
+            3.08,
+            4.52,
+            5.96,
+            7.4
+          ],
+          "strict_range_lt_12_s": [
+            0.0,
+            4.52
+          ],
+          "count": 5,
+          "duration_each_s": 0.04,
+          "description": "each is a single near-uniform frame in the page background colour (cream); the frame was viewed at 3.04 s (managed) and the frames either side of it are fully painted (range 210 to 216); the others were identified by the luma range only. They sit at route changes, plus the very first frame of the recording: the app shell is not yet painted. A transient unpainted frame, an observation, not an error page or a blank page."
+        }
+      },
+      "managed-walkthrough.webm": {
+        "sha256": "807c35766afab4ada84b60106926af70d429a01dd74db5e65d2ed47ae8783132",
+        "duration_s": 10.28,
+        "format": "vp9 1280x800 25 fps, light",
+        "page_sequence": "same as self-host",
+        "scene_changes_s": [
+          1.6,
+          3.04,
+          4.48,
+          5.92,
+          7.4,
+          8.84
+        ],
+        "freeze_ge_2s": 0,
+        "luma_min_max": [
+          225.1,
+          228.9
+        ],
+        "findings": [
+          "no black frames (blackdetect) and no error or overlay frames; light scheme and 1280x800",
+          "5 single-frame (0.04 s) page-background frames at route changes (app shell not yet painted); transient, not an error page",
+          "same as self-host (identity shown is e2e-managed@hybrid-e2e.test)",
+          "same task-id wrap defect in the Tasks list"
+        ],
+        "black_frames_blackdetect": 0,
+        "uniform_background_frames": {
+          "method": "native 25 fps (one frame is 0.04 s); per-frame luma range YMAX-YMIN below 16 (a frame range of 2 to 15 against 200 or more on normal pages); a 10 fps sampling finds fewer of them because a single frame can fall between samples; with the stricter range below 12 the list is the 'strict' one",
+          "timestamps_s": [
+            0.0,
+            3.04,
+            4.48,
+            5.92,
+            8.84
+          ],
+          "strict_range_lt_12_s": [
+            0.0,
+            5.92
+          ],
+          "count": 5,
+          "duration_each_s": 0.04,
+          "description": "each is a single near-uniform frame in the page background colour (cream); the frame was viewed at 3.04 s (managed) and the frames either side of it are fully painted (range 210 to 216); the others were identified by the luma range only. They sit at route changes, plus the very first frame of the recording: the app shell is not yet painted. A transient unpainted frame, an observation, not an error page or a blank page."
+        }
+      },
+      "local-walkthrough.webm": {
+        "sha256": "3ae044b3a3999b8a0b8b219612fe676f743340fd0bb23f1f672ace2c36e3ee3e",
+        "duration_s": 8.04,
+        "format": "vp9 1280x800 25 fps, light",
+        "page_sequence": "Budget, Tasks, Task detail, Tasks, Metrics, Sync",
+        "scene_changes_s": [
+          0.04,
+          2.4,
+          3.28,
+          4.24,
+          5.16,
+          6.08
+        ],
+        "freeze_ge_2s": 1,
+        "freeze_detail": "0.04 to 2.4 s: the Budget page is held static (2.36 s), then about 2 s on Sync at the end",
+        "luma_min_max": [
+          223.7,
+          227.5
+        ],
+        "findings": [
+          "no black frames (blackdetect) and no error or overlay frames; light scheme and 1280x800; no uniform background frames either",
+          "Budget card 'Ledger freshness' reads 'Freshness not reported' (the freshness producer is not exercised, see not_verified)",
+          "Metrics shows 3 overruns, all 'unclassified' (0 rational, 0 avoidable), consistent with the console",
+          "task ids are shown in full on the local Tasks page (no wrap)"
+        ],
+        "black_frames_blackdetect": 0,
+        "uniform_background_frames": {
+          "method": "native 25 fps (one frame is 0.04 s); per-frame luma range YMAX-YMIN below 16 (a frame range of 2 to 15 against 200 or more on normal pages); a 10 fps sampling finds fewer of them because a single frame can fall between samples; with the stricter range below 12 the list is the 'strict' one",
+          "timestamps_s": [],
+          "strict_range_lt_12_s": [],
+          "count": 0,
+          "duration_each_s": 0.04,
+          "description": "none found: the smallest per-frame luma range in the video is 207."
+        }
+      }
+    },
+    "correction": "Corrected after a spot-check: the first version of this review recorded blank_or_black_frames=0 and 'no blank frames'. That was wrong for page-background-coloured frames: they exist in the two console videos (see uniform_background_frames) and were invisible to blackdetect and to the luma min/max."
+  }
 }
