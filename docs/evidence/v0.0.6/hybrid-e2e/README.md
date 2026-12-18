@@ -128,15 +128,26 @@ including the offline set; the states run reported axe 0 serious/critical and 0 
 ## Video review (frame by frame, one reviewer)
 Method: ffmpeg 1 fps frames, scene-change frames (score above 0.08, with timestamps), contact
 sheets (viewed, stored in the private repository under `videos/review/`), luma statistics,
-freeze (2 s) and black detection, and full-resolution frames for the console Tasks page. Scope
+freeze (2 s) and black detection, a per-frame luma-range scan at 25 fps for uniform frames, and
+full-resolution frames for the console Tasks page. Scope
 limit: the scripted walk-through does not scroll, so only the first 800 px of each page is on
 video; the screenshots cover the rest. Details per video are in `video_review` in the manifest.
 
-| Video (sha256 prefix) | Length | Sequence | Blank/black frames | Freeze of 2 s or more | Findings |
-|---|---|---|---|---|---|
-| self-host console (`6c80ed87`) | 10.32 s | Overview, Tasks, Task detail, Tasks, Exceptions, Budget, Policies | 0 | 0 | no error or overlay frames; light, 1280x800; starts after login; **task-id wrap defect** (below) |
-| managed-equivalent console (`807c3576`) | 10.28 s | same | 0 | 0 | same as self-host; same defect |
-| local dashboard (`3ae044b3`) | 8.04 s | Budget, Tasks, Task detail, Tasks, Metrics, Sync | 0 | 1 (Budget held 0.04 to 2.4 s) | no error or overlay frames; "Freshness not reported" on Budget; 3 unclassified overruns on Metrics |
+| Video (sha256 prefix) | Length | Sequence | Black frames | Near-uniform background frames (25 fps scan) | Freeze of 2 s or more | Findings |
+|---|---|---|---|---|---|---|
+| self-host console (`6c80ed87`) | 10.32 s | Overview, Tasks, Task detail, Tasks, Exceptions, Budget, Policies | 0 | 5, one frame (0.04 s) each, at 0.00, 3.08, 4.52, 5.96, 7.40 s | 0 | no error or overlay frames; light, 1280x800; starts after login; **task-id wrap defect** (below) |
+| managed-equivalent console (`807c3576`) | 10.28 s | same | 0 | 5, one frame each, at 0.00, 3.04, 4.48, 5.92, 8.84 s | 0 | same as self-host; same defect |
+| local dashboard (`3ae044b3`) | 8.04 s | Budget, Tasks, Task detail, Tasks, Metrics, Sync | 0 | 0 | 1 (Budget held 0.04 to 2.4 s) | no error or overlay frames; "Freshness not reported" on Budget; 3 unclassified overruns on Metrics |
+
+Correction: the first version of this review said there were no blank frames. A spot-check found
+page-background-coloured (cream) frames that black detection and the luma mean cannot see. A
+per-frame luma-range scan at the native 25 fps (range below 16; the stricter range below 12
+finds only 0.00 and 5.92 s for managed, and 0.00 and 4.52 s for self-host, and a 10 fps
+sampling finds fewer still) lists them above: each is a single frame at a route change, and
+the first frame of the two console recordings, where the app shell is not yet painted. The frame
+at 3.04 s (managed) was viewed and the frames either side of it are fully painted; the others
+were identified by luma range only. This is a transient unpainted frame, an observation and not
+an error page.
 
 Defect found: in the console Tasks list at 1280x800 the last character of every 8-character task
 id wraps onto a second line (for example `b243fba` over `6`), in both deployments, light and

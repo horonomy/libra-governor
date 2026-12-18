@@ -3944,17 +3944,35 @@
           7.4
         ],
         "note_on_scene_changes": "the Budget-to-Policies change (about 8.8 s) scored below 0.08 and was identified visually in the 1 fps frame, not by the detector",
-        "blank_or_black_frames": 0,
         "freeze_ge_2s": 0,
         "luma_min_max": [
           225.2,
           228.9
         ],
         "findings": [
-          "no blank, error, spinner or overlay frames; light scheme and 1280x800 throughout",
+          "no black frames (blackdetect) and no error or overlay frames; light scheme and 1280x800",
+          "5 single-frame (0.04 s) page-background frames at route changes (app shell not yet painted); transient, not an error page",
           "recording starts after login: no login frames (earlier README text said login to overview)",
           "Tasks list: the last character of every 8-character task id wraps onto a second line (for example 'b243fba' over '6'); cosmetic defect in the console Tasks table at 1280x800, present in every row, selfhost and managed"
-        ]
+        ],
+        "black_frames_blackdetect": 0,
+        "uniform_background_frames": {
+          "method": "native 25 fps (one frame is 0.04 s); per-frame luma range YMAX-YMIN below 16 (a frame range of 2 to 15 against 200 or more on normal pages); a 10 fps sampling finds fewer of them because a single frame can fall between samples; with the stricter range below 12 the list is the 'strict' one",
+          "timestamps_s": [
+            0.0,
+            3.08,
+            4.52,
+            5.96,
+            7.4
+          ],
+          "strict_range_lt_12_s": [
+            0.0,
+            4.52
+          ],
+          "count": 5,
+          "duration_each_s": 0.04,
+          "description": "each is a single near-uniform frame in the page background colour (cream); the frame was viewed at 3.04 s (managed) and the frames either side of it are fully painted (range 210 to 216); the others were identified by the luma range only. They sit at route changes, plus the very first frame of the recording: the app shell is not yet painted. A transient unpainted frame, an observation, not an error page or a blank page."
+        }
       },
       "managed-walkthrough.webm": {
         "sha256": "807c35766afab4ada84b60106926af70d429a01dd74db5e65d2ed47ae8783132",
@@ -3969,16 +3987,35 @@
           7.4,
           8.84
         ],
-        "blank_or_black_frames": 0,
         "freeze_ge_2s": 0,
         "luma_min_max": [
           225.1,
           228.9
         ],
         "findings": [
+          "no black frames (blackdetect) and no error or overlay frames; light scheme and 1280x800",
+          "5 single-frame (0.04 s) page-background frames at route changes (app shell not yet painted); transient, not an error page",
           "same as self-host (identity shown is e2e-managed@hybrid-e2e.test)",
           "same task-id wrap defect in the Tasks list"
-        ]
+        ],
+        "black_frames_blackdetect": 0,
+        "uniform_background_frames": {
+          "method": "native 25 fps (one frame is 0.04 s); per-frame luma range YMAX-YMIN below 16 (a frame range of 2 to 15 against 200 or more on normal pages); a 10 fps sampling finds fewer of them because a single frame can fall between samples; with the stricter range below 12 the list is the 'strict' one",
+          "timestamps_s": [
+            0.0,
+            3.04,
+            4.48,
+            5.92,
+            8.84
+          ],
+          "strict_range_lt_12_s": [
+            0.0,
+            5.92
+          ],
+          "count": 5,
+          "duration_each_s": 0.04,
+          "description": "each is a single near-uniform frame in the page background colour (cream); the frame was viewed at 3.04 s (managed) and the frames either side of it are fully painted (range 210 to 216); the others were identified by the luma range only. They sit at route changes, plus the very first frame of the recording: the app shell is not yet painted. A transient unpainted frame, an observation, not an error page or a blank page."
+        }
       },
       "local-walkthrough.webm": {
         "sha256": "3ae044b3a3999b8a0b8b219612fe676f743340fd0bb23f1f672ace2c36e3ee3e",
@@ -3993,7 +4030,6 @@
           5.16,
           6.08
         ],
-        "blank_or_black_frames": 0,
         "freeze_ge_2s": 1,
         "freeze_detail": "0.04 to 2.4 s: the Budget page is held static (2.36 s), then about 2 s on Sync at the end",
         "luma_min_max": [
@@ -4001,12 +4037,22 @@
           227.5
         ],
         "findings": [
-          "no blank, error or overlay frames; light scheme, 1280x800",
+          "no black frames (blackdetect) and no error or overlay frames; light scheme and 1280x800; no uniform background frames either",
           "Budget card 'Ledger freshness' reads 'Freshness not reported' (the freshness producer is not exercised, see not_verified)",
           "Metrics shows 3 overruns, all 'unclassified' (0 rational, 0 avoidable), consistent with the console",
           "task ids are shown in full on the local Tasks page (no wrap)"
-        ]
+        ],
+        "black_frames_blackdetect": 0,
+        "uniform_background_frames": {
+          "method": "native 25 fps (one frame is 0.04 s); per-frame luma range YMAX-YMIN below 16 (a frame range of 2 to 15 against 200 or more on normal pages); a 10 fps sampling finds fewer of them because a single frame can fall between samples; with the stricter range below 12 the list is the 'strict' one",
+          "timestamps_s": [],
+          "strict_range_lt_12_s": [],
+          "count": 0,
+          "duration_each_s": 0.04,
+          "description": "none found: the smallest per-frame luma range in the video is 207."
+        }
       }
-    }
+    },
+    "correction": "Corrected after a spot-check: the first version of this review recorded blank_or_black_frames=0 and 'no blank frames'. That was wrong for page-background-coloured frames: they exist in the two console videos (see uniform_background_frames) and were invisible to blackdetect and to the luma min/max."
   }
 }
