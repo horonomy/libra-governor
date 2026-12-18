@@ -748,8 +748,9 @@ fn is_claude_for_guarantee(provider: Option<&str>) -> bool {
 /// - hooks enforcement, Claude task: the cooperative label only while the
 ///   ledger holds an active or settled hooks admission hold for the lane's
 ///   main executor (a hook admitted it; subagent-only, released and expired
-///   holds do not count), else `unknown`; never a hard-cap label. The evidence is lane-level, in
-///   any period; it does not prove the final turn was admitted;
+///   holds do not count), else `unknown`; never a hard-cap label. The
+///   evidence is lane-level, in any period; it does not prove the final turn
+///   was admitted;
 /// - gateway enforcement, Claude task: the gateway label only while a
 ///   `governor_held` gateway runs AND this session has a gateway row in some
 ///   pool (it was routed through the gateway; any period, so a budget-period
