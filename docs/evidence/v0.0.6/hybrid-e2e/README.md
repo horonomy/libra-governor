@@ -33,14 +33,18 @@ directly. Task records (schema `libra.sync.task-record/0.2`) present in the cons
 screenshots were taken: 16 per deployment (6 plain sessions and 10 rich ones), equal to each
 Governor's own count of tasks revised for sync. The outage steps run afterwards and add more.
 
-Governor under test: `942b900decc9986c9f82c83aac138f84aaf63465` (origin/main), binary sha256
-`0c4e330da400dd74e2486056e8d01b16ca59e433d6b72db153678c4923698174`. Control plane: image
-`libra-control-plane:e2e7` (`sha256:b0ef3f3a3c06795b0c6d137018038683add941db4b96581795a433df27a8b533`)
-built from `70c14bb234fa610421292fb849aeecf4807ab1a5`, the head of control-plane PR #41
-(`v0.0.6/HORO-2936/fix/vendor_ui_refresh`), not from main (`9bb2260`). All outputs here come from ONE
-clean run (one stack instance, started 2026-12-18 14:45:31Z, last step 15:10:06Z UTC); an earlier
-rehearsal run of the same scripts (its `shots` step failed because Node dependencies were missing)
-is not used as evidence.
+Governor under test: `b74f53461774910299301567972677a836e4ab9c` (origin/main), binary sha256
+`ec8a9b03050e508a22c2eb6f03ed38b9f491aacb2142b45f432fb62576a77ef1` (it reports version 0.0.5: the
+workspace version is not bumped on main, so the SHA and the sha256 identify it). Control plane: image
+`libra-control-plane:e2e8` (`sha256:7147a980b60838604c4b1a7d059a2c5e8a9b817d7f1b6744251b6723ce671eeb`)
+built from control-plane main `ea3ebaba7a52621f38c07b0e1c8dc64ee906cd05` (the same commit as the
+harness checkout, so no product source differs). Both SHAs are the merged final integrated
+candidate. All outputs here come from ONE clean run (`seq6`: one stack instance, started
+2026-12-19 12:49:09Z, last step 13:13:44Z UTC); every step exited 0. The v5 evidence (Governor
+`942b900`, image `e2e7`) is superseded and removed. The regression suites for both SHAs (Governor:
+fmt, clippy, nextest 3894 passed / 48 skipped, public-product checks, web typecheck/lint/test/build/
+openapi; control plane: ruff, mypy, pytest 537 passed, vendored-UI check, web typecheck/lint/test
+156 passed/build/openapi) passed before the run.
 
 ## Result
 - 150 screenshots (console: overview, forecast, exceptions, budget, policies, tasks, task
@@ -55,10 +59,10 @@ is not used as evidence.
   (the approval-phase session resolved to a deny); it is rendered only from the synthetic fixture
   set below. Loop detected, avoidable overrun and unclassified overrun are separate rows on the
   Exceptions page (checked by eye, not asserted).
-- 3 walkthrough videos (webm, vp9, light, 1280x800, 8 to 10 s each). Console: overview, tasks, task
+- 3 walkthrough videos (webm, vp9, light, 1280x800, 8 to 12 s each). Console: overview, tasks, task
   detail, tasks, exceptions, budget, policies (the recording starts after login). Local: budget,
   tasks, task detail, tasks, metrics, sync. sha256 and size in `videos` in the manifest; stored by
-  sha256 in the private control-plane repository only (1.3 to 1.8 MB each). See Video review.
+  sha256 in the private control-plane repository only (1.2 to 1.8 MB each). See Video review.
 - Parity, as text-presence checks on the rendered task detail at 1280x800 (not a full visual
   comparison), every configuration: replan section, admission section, "The admission limit is
   cooperative" wording, unknown rendered as unknown, never the word "bill", no hard-cap claim. The
@@ -135,37 +139,35 @@ video; the screenshots cover the rest. Details per video are in `video_review` i
 
 | Video (sha256 prefix) | Length | Sequence | Black frames | Near-uniform background frames (25 fps scan) | Freeze of 2 s or more | Findings |
 |---|---|---|---|---|---|---|
-| self-host console (`6c80ed87`) | 10.32 s | Overview, Tasks, Task detail, Tasks, Exceptions, Budget, Policies | 0 | 5, one frame (0.04 s) each, at 0.00, 3.08, 4.52, 5.96, 7.40 s | 0 | no error or overlay frames; light, 1280x800; starts after login; **task-id wrap defect** (below) |
-| managed-equivalent console (`807c3576`) | 10.28 s | same | 0 | 5, one frame each, at 0.00, 3.04, 4.48, 5.92, 8.84 s | 0 | same as self-host; same defect |
-| local dashboard (`3ae044b3`) | 8.04 s | Budget, Tasks, Task detail, Tasks, Metrics, Sync | 0 | 0 | 1 (Budget held 0.04 to 2.4 s) | no error or overlay frames; "Freshness not reported" on Budget; 3 unclassified overruns on Metrics |
+| self-host console (`37e27642`) | 11.60 s | Overview, Tasks, Task detail, Tasks, Exceptions, Budget, Policies | 0 | 4, one frame (0.04 s) each, at 0.00, 1.60, 3.08, 7.40 s | 1 (Policies held 8.88 s to the end, about 2.7 s) | no error or overlay frames; light, 1280x800; starts after login; task ids on one line (v5 wrap defect gone) |
+| managed-equivalent console (`151e66a5`) | 10.24 s | same | 0 | 4, one frame each, at 0.00, 4.48, 5.92, 7.36 s | 0 | same as self-host; task ids on one line |
+| local dashboard (`a5607e6c`) | 7.96 s | Budget, Tasks, Task detail, Tasks, Metrics, Sync | 0 | 0 | 1 (Budget held 0.04 to 2.4 s) | no error or overlay frames; "Freshness not reported" on Budget; 3 unclassified overruns on Metrics |
 
-Correction: the first version of this review said there were no blank frames. A spot-check found
-page-background-coloured (cream) frames that black detection and the luma mean cannot see. A
-per-frame luma-range scan at the native 25 fps (range below 16; the stricter range below 12
-finds only 0.00 and 5.92 s for managed, and 0.00 and 4.52 s for self-host, and a 10 fps
-sampling finds fewer still) lists them above: each is a single frame at a route change, and
-the first frame of the two console recordings, where the app shell is not yet painted. The frame
-at 3.04 s (managed) was viewed and the frames either side of it are fully painted; the others
-were identified by luma range only. This is a transient unpainted frame, an observation and not
-an error page.
+Uniform frames: a per-frame luma-range scan at the native 25 fps (range below 16; the stricter
+range below 12 finds 0.00 and 1.60 s for self-host and 0.00, 4.48 and 5.92 s for managed) lists
+them above: each is a single frame at a route change, and the first frame of the two console
+recordings, where the app shell is not yet painted. The managed frame at 4.48 s was viewed (all
+background) and the frame 0.04 s earlier is fully painted; the others were identified by luma
+range only. A transient unpainted frame, an observation and not an error page. The review was
+redone for the v6 videos.
 
-Defect found: in the console Tasks list at 1280x800 the last character of every 8-character task
-id wraps onto a second line (for example `b243fba` over `6`), in both deployments, light and
-dark. Cosmetic; not fixed here, to be filed. Not defects: the pages are cut at the 800 px fold
-(no scrolling in the script); the Budget-to-Policies transition scored below the detector
-threshold and was identified visually.
+Task-id wrap (found in v5, fixed in control-plane #43): in the console Tasks list at 1280x800
+every 8-character task id is on one line in both deployments (viewed at full resolution in the
+5.0 s self-host video frame and in `tasks-1280x800.png` of both). The local dashboard shows
+full 36-character UUIDs, which wrap at a hyphen onto two lines; they are not truncated. Not
+defects: the pages are cut at the 800 px fold (no scrolling in the script).
 
 ## Not verified (see `not_verified` in the manifest)
 - Real-provider behaviour (all workloads are synthetic).
 - USD amounts in the console (settled amounts sync as tokens here); the Governor's USD shared
   budget is local.
 - Admission verdict approval required in the consoles: 0 tasks in this run in both deployments;
-  rendered only from the synthetic fixture set (the previous run produced 1 in self-host, so it
+  rendered only from the synthetic fixture set (an earlier run produced 1 in self-host, so it
   is not reproducible on demand).
 - Overrun classes avoidable/rational and outcome classes succeeded/failed; **attested outcomes**
   (outcome authority needs a separate principal, so every task is unattested).
 - Replan count 2 live; the outcome source "this Governor" and the `stale` view state (fixture-only).
-- `loop_detected`: Governor `942b900` does not set the flag; that loop, regret and overrun are
+- `loop_detected`: Governor `b74f5346` does not set the flag; that loop, regret and overrun are
   distinct signals (ADR-0028 D8a) was checked by eye on the Exceptions page, with no automated
   assertion.
 - Freshness: the local dashboard shows "Freshness not reported" for a live ledger; the producer
@@ -182,7 +184,7 @@ control-plane outage (`live_block_outage`) and live retention with `libra-cp exp
 (`live_retention`).
 
 ## Field-set digest for operator re-approval
-`c2a27d8e3086a006e7f4c91cc61ff13ced20750a0ceeb350e81a024280af314d` (schema 0.2, Governor `942b900`; identical to the digest approved on both test installations in this run). Operators must run `libra-governor sync preview --json` and
+`c2a27d8e3086a006e7f4c91cc61ff13ced20750a0ceeb350e81a024280af314d` (schema 0.2, Governor `b74f5346`; identical to the digest approved on both test installations in this run). Operators must run `libra-governor sync preview --json` and
 `sync approve --expect <digest>` themselves. This run's approvals were on test installations only.
 
 Console screenshots are stored by sha256 in the private `libra-control-plane` repository
