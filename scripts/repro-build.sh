@@ -2,7 +2,7 @@
 # Build the libra-governor CLI so the binary does not depend on where it was
 # built (HORO-2824).
 #
-# Usage: repro-build.sh [--print-flags] [target-dir]
+# Usage: repro-build.sh [--print-flags] [target-dir]   (--print-flags must come first)
 #
 # Measured on macOS arm64 (rustc 1.99.1, ld-1267): the Mach-O LC_UUID, and with
 # it the ad-hoc signature hash, changes with the *length* of the cargo target
@@ -24,7 +24,14 @@ target="${1:-${CARGO_TARGET_DIR:-$root/target}}"
 mkdir -p "$target"
 target=$(cd "$target" && pwd -P)
 
-flags="--remap-path-prefix=$root=/src --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+cargo_home="${CARGO_HOME:-${HOME:?set HOME or CARGO_HOME}/.cargo}"
+
+# Cargo splits RUSTFLAGS on whitespace, so a path with spaces would corrupt the flags.
+case "$root$target$cargo_home" in
+  *[[:space:]]*) echo "repro-build: paths must not contain whitespace" >&2; exit 2 ;;
+esac
+
+flags="--remap-path-prefix=$root=/src --remap-path-prefix=$cargo_home=/cargo"
 if [ "$(uname -s)" = "Darwin" ]; then
   flags="$flags -C link-arg=-Wl,-oso_prefix,$target"
 fi

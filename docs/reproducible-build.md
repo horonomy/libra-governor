@@ -5,12 +5,12 @@ binary does not depend on where it was built. HORO-2824.
 
 ## What was measured
 
-Same source (`1c81204b`), rustc 1.99.1, Apple `ld` ld-1267, macOS arm64, a fresh
+Source revision `1c81204b` (the recipe commit only adds the script and this page, so its tree builds the same code), rustc 1.99.1, Apple `ld` ld-1267, macOS arm64, a fresh
 target directory for every build.
 
 | Varied | Result |
 |---|---|
-| Wall clock (150 s apart), object-file mtimes, source-tree mtimes, `-Wl,-reproducible` | No change: 14 builds identical |
+| Wall clock (two builds 2 to 4 minutes apart), object-file mtimes, source-tree mtimes, `-Wl,-reproducible` | No change: 14 builds identical |
 | Source path (main checkout, worktree, fresh clone) | No change |
 | Cargo target directory path **length** | Changes the Mach-O `LC_UUID` and the ad-hoc signature hash. Equal-length paths match; other lengths give other hashes |
 | `-Wl,-no_uuid` | Not usable: dyld refuses build scripts without `LC_UUID` |
@@ -30,6 +30,15 @@ short path in the main checkout and repeats. In the last batch the committed
 and runs `--version`.
 
 ## What this does not show
+
+- This is a single-host, single-user, same-toolchain result. Independent byte-for-byte
+  reproduction on another machine is **not** claimed and not shown.
+- One `env -i` arm in the first confirmation batch failed to start because of a defect in
+  the test harness (not the build). It was re-run and is not counted in the 11 builds.
+- The 48-byte difference, the `-no_uuid` failure and the `-reproducible` arms were observed
+  in the build logs and comparisons of the same session; the logs are kept in the HORO-2824
+  evidence directory, not in this repository.
+- Paths containing whitespace are refused, because cargo splits `RUSTFLAGS` on whitespace.
 
 - Only macOS arm64 with the toolchain above. Other hosts, Linux and other rustc or `ld`
   versions are untested.
