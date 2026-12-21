@@ -21,11 +21,13 @@ Only 48 of about 27.4 million bytes differed without the prefix: the 16-byte UUI
 
 ## Verified with the recipe
 
-`repro-build.sh` at two target paths of different length, a fresh clone at another source
-path, a minimal `env -i` environment, a short path in the main checkout and repeats, in
-five separate batches: 10 builds, one sha256 `af3bc3b979446d68ff913012ed7df7b0cd3b8ff4630faaa96f64041088f1f255`,
-UUID `61F13038-546B-379F-974E-4182E0110837`. Every build passes
-`codesign --verify --strict` and runs `--version`.
+Builds with the same flags as the recipe, in four separate batches: target paths of very
+different length, a fresh clone at another source path, a minimal `env -i` environment, a
+short path in the main checkout and repeats. In the last batch the committed
+`repro-build.sh` itself was run at two target paths. All 11 builds give one sha256,
+`af3bc3b979446d68ff913012ed7df7b0cd3b8ff4630faaa96f64041088f1f255`, UUID
+`61F13038-546B-379F-974E-4182E0110837`. Every build passes `codesign --verify --strict`
+and runs `--version`.
 
 ## What this does not show
 
