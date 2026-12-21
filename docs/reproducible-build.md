@@ -50,5 +50,7 @@ and runs `--version`.
   0.0.6, needs the check again.
 - The recipe replaces `RUSTFLAGS`. A release build using different flags is a different
   binary.
-- The hosted release workflow does not use this recipe yet. Changing it is a CI-definition
-  change and needs its own review.
+- Hosted release builds are not covered by the measurements above. Whether and when the
+  release workflow uses this recipe is a separate CI-definition change with its own review.
+  Hosted `macos-latest` runners use a floating stable rustc and their own `ld`, so a hosted
+  binary is not claimed to equal the local one until two hosted builds are compared.
