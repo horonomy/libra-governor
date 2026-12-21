@@ -22,6 +22,7 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/release.yml"
+      - "scripts/repro-build.sh"
       - "Cargo.toml"
       - "Cargo.lock"
       # Every crate libra-governor-cli transitively depends on (verified via
