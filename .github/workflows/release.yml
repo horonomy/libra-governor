@@ -22,6 +22,7 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/release.yml"
+      - "scripts/repro-build.sh"
       - "Cargo.toml"
       - "Cargo.lock"
       # Every crate libra-governor-cli transitively depends on (verified via
@@ -116,12 +117,25 @@ jobs:
         with:
           key: release-${{ matrix.target }}
 
-      - name: build release binary
-        run: cargo build --release --locked --package libra-governor-cli --bin ${{ env.RELEASE_BIN }} --target ${{ matrix.target }}
+      # HORO-2824: build through the reproducible-build recipe so the binary does
+      # not depend on the runner's checkout or target path (docs/reproducible-build.md).
+      # The recipe builds for the runner's host triple without `--target`, so every
+      # matrix leg must be native; a cross-compiled leg fails here instead of silently
+      # shipping a binary the recipe never covered.
+      - name: build release binary (reproducible recipe)
+        shell: bash
+        run: |
+          set -euo pipefail
+          host="$(rustc -vV | sed -n 's/^host: //p')"
+          if [ "$host" != "${{ matrix.target }}" ]; then
+            echo "recipe builds the host triple only: host=$host target=${{ matrix.target }}" >&2
+            exit 1
+          fi
+          scripts/repro-build.sh "$PWD/target"
 
       - name: smoke-test the binary (native targets only)
         if: matrix.runnable
-        run: ./target/${{ matrix.target }}/release/${{ env.RELEASE_BIN }} --version
+        run: ./target/release/${{ env.RELEASE_BIN }} --version
 
       - name: assemble artifact
         shell: bash
@@ -129,7 +143,7 @@ jobs:
           set -euo pipefail
           stage="dist/${{ env.RELEASE_BIN }}-${{ matrix.target }}"
           mkdir -p "$stage"
-          cp "target/${{ matrix.target }}/release/${{ env.RELEASE_BIN }}" "$stage/"
+          cp "target/release/${{ env.RELEASE_BIN }}" "$stage/"
           chmod +x "$stage/${{ env.RELEASE_BIN }}"
 
           resolved_sha="${{ github.event.pull_request.head.sha || github.sha }}"
