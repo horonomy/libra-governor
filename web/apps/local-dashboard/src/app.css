@@ -40,5 +40,7 @@ td[data-label="Duration"] { white-space: nowrap; }
   .tasks-table tr { margin-bottom: var(--lb-space-3); border: 1px solid var(--lb-border-subtle); border-radius: var(--lb-radius); }
   .tasks-table td { border-bottom: 0; display: flex; justify-content: space-between; gap: var(--lb-space-3); }
   .tasks-table td a { min-width: 0; overflow-wrap: anywhere; }
+  /* A UUID task id wraps onto two lines here; without this the flex row stretches the open badge to that height. */
+  .tasks-table td .lb-pill { align-self: flex-start; }
   .tasks-table td::before { content: attr(data-label); color: var(--lb-text-muted); font-size: 0.8125rem; }
 }
