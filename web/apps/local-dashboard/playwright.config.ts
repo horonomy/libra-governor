@@ -21,12 +21,12 @@ export default defineConfig({
     { name: "desktop", use: { ...devices["Desktop Chrome"], viewport: { width: 1280, height: 900 } } },
     {
       name: "phone-dark",
-      testMatch: /screens\.spec\.ts/,
+      testMatch: /(screens|overflow)\.spec\.ts/,
       use: { ...devices["Desktop Chrome"], viewport: { width: 390, height: 844 }, colorScheme: "dark" },
     },
     {
       name: "desktop-dark",
-      testMatch: /screens\.spec\.ts/,
+      testMatch: /(screens|overflow)\.spec\.ts/,
       use: { ...devices["Desktop Chrome"], viewport: { width: 1280, height: 900 }, colorScheme: "dark" },
     },
   ],

@@ -8,8 +8,10 @@ import {
   ErrorState,
   GUARANTEE_TABLE,
   GuaranteeLabel,
+  LONG_PILL_CHARS,
   LoadingState,
   Meter,
+  Pill,
   Money,
   RangeBar,
   StackedBar,
@@ -154,5 +156,26 @@ describe("accessibility (axe)", () => {
       </main>,
     );
     expect((await axe(container)).violations).toEqual([]);
+  });
+});
+
+describe("Pill", () => {
+  it("keeps a short label on the single-line pill", () => {
+    render(<Pill tone="ok">stable</Pill>);
+    expect(screen.getByText("stable")).not.toHaveAttribute("data-wrap");
+  });
+
+  it("marks a long text label as wrappable and keeps its full text", () => {
+    const text = "escalated at the replan budget (inferred from the budget; approval is not recorded)";
+    render(<Pill tone="warn">{text}</Pill>);
+    const pill = screen.getByText(text);
+    expect(text.length).toBeGreaterThan(LONG_PILL_CHARS);
+    expect(pill).toHaveAttribute("data-wrap", "long");
+    expect(pill.textContent).toBe(text);
+  });
+
+  it("treats a label of exactly the threshold length as short", () => {
+    render(<Pill tone="neutral">{"y".repeat(LONG_PILL_CHARS)}</Pill>);
+    expect(screen.getByText("y".repeat(LONG_PILL_CHARS))).not.toHaveAttribute("data-wrap");
   });
 });
