@@ -31,8 +31,12 @@ and runs `--version`.
 
 ## What this does not show
 
-- This is a single-host, single-user, same-toolchain result. Independent byte-for-byte
-  reproduction on another machine is **not** claimed and not shown.
+- A second, independent session reproduced the hash on the same machine: a fresh worktree
+  of `main` at `f324d839`, its own target directory at a different path, same user, same
+  macOS arm64 host, rustc 1.99.1 and Apple `ld-1267`. It reported the same sha256 and UUID
+  as above (reported by that session; this document's author did not observe the run). This
+  is an independent same-machine match, not cross-machine reproducibility. Reproduction on
+  another machine, another OS or another toolchain is **not** claimed and not shown.
 - One `env -i` arm in the first confirmation batch failed to start because of a defect in
   the test harness (not the build). It was re-run and is not counted in the 11 builds.
 - The 48-byte difference, the `-no_uuid` failure and the `-reproducible` arms were observed
@@ -46,5 +50,7 @@ and runs `--version`.
   0.0.6, needs the check again.
 - The recipe replaces `RUSTFLAGS`. A release build using different flags is a different
   binary.
-- The hosted release workflow does not use this recipe yet. Changing it is a CI-definition
-  change and needs its own review.
+- Hosted release builds are not covered by the measurements above. Whether and when the
+  release workflow uses this recipe is a separate CI-definition change with its own review.
+  Hosted `macos-latest` runners use a floating stable rustc and their own `ld`, so a hosted
+  binary is not claimed to equal the local one until two hosted builds are compared.
