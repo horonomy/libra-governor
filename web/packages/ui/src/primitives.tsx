@@ -26,7 +26,17 @@ export function FactList({ children }: { children: ReactNode }): ReactNode {
   return <dl className="lb-facts">{children}</dl>;
 }
 
-/** Status pill; meaning is always in the text, colour only reinforces it. */
+/**
+ * Labels longer than this may not fit one line on a phone-width card, so the pill is allowed to wrap.
+ * Shorter labels keep the single-line pill. 32 characters is about 210px at the pill font size, which
+ * fits the narrowest supported card (390px viewport) with room to spare.
+ */
+export const LONG_PILL_CHARS = 32;
+
+/**
+ * Status pill; meaning is always in the text, colour only reinforces it. A long text label wraps inside
+ * the pill (full text kept, never truncated) instead of widening the page.
+ */
 export function Pill({
   tone,
   children,
@@ -34,8 +44,9 @@ export function Pill({
   tone: "ok" | "warn" | "danger" | "info" | "neutral";
   children: ReactNode;
 }): ReactNode {
+  const long = typeof children === "string" && children.length > LONG_PILL_CHARS;
   return (
-    <span className="lb-pill" data-tone={tone}>
+    <span className="lb-pill" data-tone={tone} data-wrap={long ? "long" : undefined}>
       {children}
     </span>
   );

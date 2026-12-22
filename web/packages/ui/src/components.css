@@ -41,6 +41,9 @@
 .lb-fact dt { color: var(--lb-text-muted); font-size: 0.8125rem; }
 .lb-fact dd { margin: 0; }
 .lb-pill { display: inline-block; flex-shrink: 0; white-space: nowrap; padding: 0.0625rem 0.625rem; border-radius: 999px; font-size: 0.8125rem; border: 1px solid currentColor; }
+/* Long labels wrap inside the pill: the default single-line pill (nowrap, flex-shrink: 0) is wider than a
+   390px card for them. Scoped to data-wrap so every short pill keeps its current rendering. */
+.lb-pill[data-wrap="long"] { white-space: normal; max-width: 100%; overflow-wrap: anywhere; text-align: start; border-radius: var(--lb-radius); }
 .lb-pill[data-tone="ok"] { color: var(--lb-ok); background: var(--lb-ok-bg); }
 .lb-pill[data-tone="warn"] { color: var(--lb-warn); background: var(--lb-warn-bg); }
 .lb-pill[data-tone="danger"] { color: var(--lb-danger); background: var(--lb-danger-bg); }
