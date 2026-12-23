@@ -61,6 +61,12 @@ case "${STUB_OTOOL:-ok}" in
   badformat) uuidblock NOT-A-UUID ;;
   short)     uuidblock B61F1E5A-DA13-35F7-B007 ;;
   twice)     uuidblock B61F1E5A-DA13-35F7-B007-D1B27B9B528F; uuidblock 11111111-2222-3333-4444-555555555555 ;;
+  dup_same)  hdr 8 LC_UUID 24; printf '     uuid B61F1E5A-DA13-35F7-B007-D1B27B9B528F\n     uuid B61F1E5A-DA13-35F7-B007-D1B27B9B528F\n' ;;
+  dup_diff)  hdr 8 LC_UUID 24; printf '     uuid B61F1E5A-DA13-35F7-B007-D1B27B9B528F\n     uuid 11111111-2222-3333-4444-555555555555\n' ;;
+  trailing)  hdr 8 LC_UUID 24; printf '     uuid B61F1E5A-DA13-35F7-B007-D1B27B9B528F extra\n' ;;
+  trailing_dash) hdr 8 LC_UUID 24; printf '     uuid B61F1E5A-DA13-35F7-B007-D1B27B9B528F-9\n' ;;
+  ws_ok)     hdr 8 LC_UUID 24; printf '\t uuid\tB61F1E5A-DA13-35F7-B007-D1B27B9B528F  \t\n' ;;
+  fail_7)    hdr 8 LC_UUID 24; printf '     uuid B61F1E5A-DA13-35F7-B007-D1B27B9B528F\n'; exit 7 ;;
   later_uuid_first) hdr 8 LC_UUID 24; printf '     uuid %s\n' ""; uuidblock 11111111-2222-3333-4444-555555555555 ;;
 esac
 S
@@ -119,6 +125,25 @@ rejected; check "two LC_UUID commands (ambiguous): rejected" $?
 run later_uuid_first STUB_OTOOL=later_uuid_first
 obs "empty uuid in the first LC_UUID, a second one follows"
 rejected; check "empty uuid then a later LC_UUID: rejected, later one not substituted" $?
+
+run dup_same STUB_OTOOL=dup_same
+obs "two identical uuid lines in one LC_UUID block"
+rejected; check "second uuid line in one LC_UUID block (identical value): rejected" $?
+run dup_diff STUB_OTOOL=dup_diff
+rejected; check "second uuid line in one LC_UUID block (different value): rejected" $?
+run trailing STUB_OTOOL=trailing
+obs "trailing field on the uuid line"
+rejected; check "trailing field after the uuid value: rejected" $?
+run trailing_dash STUB_OTOOL=trailing_dash
+rejected; check "extra characters glued to the uuid value: rejected" $?
+run ws_ok STUB_OTOOL=ws_ok
+[ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -qx "uuid B61F1E5A-DA13-35F7-B007-D1B27B9B528F"; check "tabs and trailing blanks around a valid uuid line are accepted" $?
+run fail_7 STUB_OTOOL=fail_7
+[ "$rc" -eq 7 ] && ! has "$out" "stub-sha:"; check "otool exit status 7 is propagated unchanged (not replaced by 3), nothing printed" $?
+run fail_1 STUB_OTOOL=fail_empty
+[ "$rc" -eq 1 ]; check "otool exit status 1 is propagated unchanged" $?
+run empty_exit3 STUB_OTOOL=missing
+[ "$rc" -eq 3 ]; check "missing LC_UUID exits 3" $?
 
 run linux STUB_UNAME=Linux STUB_OTOOL=fail_empty
 [ "$rc" -eq 0 ] && has "$out" "stub-sha:fresh" && ! printf '%s' "$out" | grep -q '^uuid ' && ! has "$log" "otool-invoked"; check "non-Darwin: no otool call, hash only, exit 0 (behaviour unchanged)" $?
