@@ -76,7 +76,7 @@ echo "${STUB_UNAME:-Linux}"
 S
 cat > "$work/bin/otool" <<'S'
 #!/bin/sh
-printf 'LC_UUID\n  uuid STUB-UUID\n'
+printf 'Load command 8\n      cmd LC_UUID\n  cmdsize 24\n     uuid B61F1E5A-DA13-35F7-B007-D1B27B9B528F\n'
 S
 chmod +x "$work/bin/"*
 
@@ -153,7 +153,7 @@ has "$log" "effective" || true
 run envguard CARGO_BUILD_TARGET=aarch64-apple-darwin --
 [ "$rc" -ne 0 ] && ! has "$log" "cargo-invoked"; check "earlier env guard still refuses before building" $?
 run darwin STUB_UNAME=Darwin --
-[ "$rc" -eq 0 ] && has "$out" "uuid STUB-UUID"; check "macOS branch still prints the uuid line" $?
+[ "$rc" -eq 0 ] && has "$out" "uuid B61F1E5A-DA13-35F7-B007-D1B27B9B528F"; check "macOS branch still prints the uuid line" $?
 
 echo "summary: pass=$pass fail=$fail (stubbed tools, synthetic tree $work)"
 [ "$fail" -eq 0 ]

@@ -55,7 +55,7 @@ echo "${STUB_UNAME:-Linux}"
 S
 cat > "$work/bin/otool" <<'S'
 #!/bin/sh
-printf 'LC_UUID\n  uuid STUB-UUID\n'
+printf 'Load command 8\n      cmd LC_UUID\n  cmdsize 24\n     uuid B61F1E5A-DA13-35F7-B007-D1B27B9B528F\n'
 S
 chmod +x "$work/bin/"*
 
@@ -117,7 +117,7 @@ run other CARGO_INCREMENTAL=0 CARGO_TERM_COLOR=never --
 [ "$rc" -eq 0 ] && has "$out" "stub-sha:fresh"; check "unrelated cargo variables do not trigger the guard" $?
 
 run darwin STUB_UNAME=Darwin --
-[ "$rc" -eq 0 ] && has "$out" "uuid STUB-UUID" && has "$log" "cargo-invoked"; check "macOS branch (stub uname/otool) still builds and prints the uuid line" $?
+[ "$rc" -eq 0 ] && has "$out" "uuid B61F1E5A-DA13-35F7-B007-D1B27B9B528F" && has "$log" "cargo-invoked"; check "macOS branch (stub uname/otool) still builds and prints the uuid line" $?
 
 echo "summary: pass=$pass fail=$fail (stubbed tools, synthetic tree $work)"
 [ "$fail" -eq 0 ]
