@@ -458,7 +458,7 @@ async fn security_headers_on_every_response_and_no_cors() {
         );
         assert_eq!(
             CSP,
-            "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+            "default-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
         );
         assert_eq!(r.header("x-content-type-options"), Some("nosniff"));
         assert_eq!(r.header("referrer-policy"), Some("no-referrer"));

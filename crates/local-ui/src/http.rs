@@ -28,7 +28,7 @@ use crate::query;
 use crate::token::RunToken;
 
 pub(crate) const CSP: &str =
-    "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+    "default-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const MAX_MESSAGE_CHARS: usize = 300;
 const MAX_FILE_NAME: usize = 128;
 const MAX_TASK_ID: usize = 128;
