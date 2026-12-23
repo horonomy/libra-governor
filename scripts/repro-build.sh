@@ -91,16 +91,18 @@ if [ "$reported_dir/$(basename "$reported")" != "$bin" ] || [ ! -f "$bin" ]; the
 fi
 
 # On macOS the LC_UUID is part of the measured result, so it is read before anything is
-# printed and must be exactly one well-formed value taken from the LC_UUID load command
-# itself: a failing otool (even after partial output), no LC_UUID, an LC_UUID without a
-# uuid line, a second LC_UUID or a malformed value exits 3 instead of printing a hash with a
+# printed. A failing otool (even after partial output) ends the script with otool's own exit
+# status. Otherwise the output must contain exactly one LC_UUID command with exactly one
+# `uuid <value>` line (no second uuid line, no extra field) whose value has the 8-4-4-4-12 hex
+# form; a missing, empty, repeated or malformed one exits 3 instead of printing a hash with a
 # missing or unrelated uuid. Output order and format are unchanged.
 if [ "$(uname -s)" = "Darwin" ]; then
   load_commands=$(otool -l "$bin")
   uuids=$(printf '%s\n' "$load_commands" | awk '
-    $1 == "cmd" { if (in_uuid && !got) print "-"; in_uuid = ($2 == "LC_UUID"); got = 0; next }
-    in_uuid && !got && $1 == "uuid" { print ($2 == "" ? "-" : $2); got = 1 }
-    END { if (in_uuid && !got) print "-" }')
+    function flush() { if (in_uuid) print (lines == 1 && !malformed ? value : "-") }
+    $1 == "cmd" { flush(); in_uuid = ($2 == "LC_UUID"); lines = 0; malformed = 0; value = ""; next }
+    in_uuid && $1 == "uuid" { lines++; value = $2; if (NF != 2) malformed = 1 }
+    END { flush() }')
   if [ "$(printf '%s\n' "$uuids" | grep -c .)" != 1 ] ||
     ! printf '%s\n' "$uuids" | grep -Eq '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$'; then
     echo "repro-build: expected exactly one well-formed LC_UUID in 'otool -l $bin'" >&2
