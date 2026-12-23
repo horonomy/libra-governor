@@ -33,10 +33,24 @@ for var in CARGO_BUILD_TARGET CARGO_ENCODED_RUSTFLAGS; do
   fi
 done
 
-root=$(cd "$(dirname "$0")/.." && pwd -P)
+# physical <dir>: set $phys to the exact physical path of <dir>. `$(cd DIR && pwd -P)` would
+# strip trailing newlines, so a real directory whose name ends in a newline would silently
+# become a different sibling directory; the sentinel keeps the name intact so the whitespace
+# check below sees it. A failing cd ends the script as before.
+nl='
+'
+physical() {
+  phys=$(cd "$1" && pwd -P && echo x) || return
+  phys=${phys%x}
+  phys=${phys%"$nl"}
+}
+
+physical "$(dirname "$0")/.."
+root=$phys
 target="${1:-${CARGO_TARGET_DIR:-$root/target}}"
 mkdir -p "$target"
-target=$(cd "$target" && pwd -P)
+physical "$target"
+target=$phys
 
 cargo_home="${CARGO_HOME:-${HOME:?set HOME or CARGO_HOME}/.cargo}"
 
