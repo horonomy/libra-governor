@@ -19,6 +19,20 @@ if [ "${1:-}" = "--print-flags" ]; then
   shift
 fi
 
+# Inherited cargo environment that would make this recipe report something it did not
+# build (HORO-2824). Refuse instead of guessing; a variable that is set but empty counts,
+# because cargo reads an empty CARGO_ENCODED_RUSTFLAGS as "no flags" and it still wins.
+# - CARGO_BUILD_TARGET: cargo writes to <target-dir>/<triple>/release, but the hash below
+#   always reads <target-dir>/release, so an older host binary there could be reported.
+# - CARGO_ENCODED_RUSTFLAGS: cargo prefers it to RUSTFLAGS, which silently replaces the
+#   recipe flags (and with them the measured binary).
+for var in CARGO_BUILD_TARGET CARGO_ENCODED_RUSTFLAGS; do
+  if eval "[ \"\${$var+set}\" = set ]"; then
+    echo "repro-build: $var is set in the environment; unset it and rerun (the recipe pins the host triple and its own RUSTFLAGS)" >&2
+    exit 2
+  fi
+done
+
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 target="${1:-${CARGO_TARGET_DIR:-$root/target}}"
 mkdir -p "$target"
