@@ -10,7 +10,7 @@
 //!
 //! Wording is fixed on purpose and must not be strengthened: the limit is
 //! *admission-bounded (cooperative)*, and the unit is Libra-accounted
-//! list-price-equivalent USD, never a provider bill or quota.
+//! list-price-equivalent USD, never provider billing or a quota.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -40,7 +40,7 @@ pub const GUARANTEE_LABEL: &str = "admission-bounded (cooperative)";
 /// The limit's kind under `enforcement = "gateway"` (S11). Never shortened to
 /// "hard cap": both qualifiers belong with it.
 pub const GUARANTEE_LABEL_GATEWAY: &str = "gateway-reserved-modelled-worst-case (Libra-accounted; \
-    gateway-routed spend only; not a provider-bill guarantee; not tamper-proof against the \
+    gateway-routed spend only; not a provider-billing guarantee; not tamper-proof against the \
     same OS user)";
 
 /// How to turn the budget on; shown wherever "not configured" is reported.
@@ -49,7 +49,7 @@ pub const ENABLE_HINT: &str = "To enable it: libra-governor shared-budget init -
 
 /// What a dollar figure means.
 pub const USD_MEANING: &str = "Libra-accounted list-price-equivalent USD at the pinned \
-     PRICING_VERSION; never a provider bill or quota";
+     PRICING_VERSION; never provider billing or a quota";
 
 /// What the budget does not cover. Stated by `status` and `doctor` alike.
 pub const NOT_COVERED: [&str; 4] = [
@@ -108,10 +108,10 @@ const NOT_COVERED_GATEWAY: [&str; 4] = [
      session that stopped without any gateway request is reported as unrouted (detection \
      only), and the Claude Code hooks book nothing",
     NOT_COVERED[1],
-    "modelled worst case, not a provider bill: a request whose actual cost exceeds its modelled \
+    "modelled worst case, not provider billing: a request whose actual cost exceeds its modelled \
      worst case (output past max_tokens, input past the pre-flight bound) is detected and \
      reported but can overrun the cap; server tools and content the gateway cannot bound are \
-     refused; the 1-hour cache tier, fast mode and similar premiums are bill drift; any \
+     refused; the 1-hour cache tier, fast mode and similar premiums are billing drift; any \
      process running as the same OS user can edit shared-budget.json or the ledger",
     "a request in flight when the daemon stops is booked at its full reservation by the next \
      start (an over-count); a forward clock or time-zone change opens the next month's budget \
@@ -1204,6 +1204,32 @@ mod tests {
         SoftLimitWarning, SHARED_BUDGET_ENFORCEMENT_GATEWAY, SHARED_BUDGET_GUARANTEE_GATEWAY,
     };
 
+    /// ADR 0004 honesty rule: the whole word `bill` must never reach the
+    /// dashboard, which renders this text verbatim.
+    fn has_whole_word_bill(text: &str) -> bool {
+        text.split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|w| w.eq_ignore_ascii_case("bill"))
+    }
+
+    #[test]
+    fn rendered_budget_text_never_contains_the_whole_word_bill() {
+        let mut texts: Vec<String> = vec![
+            GUARANTEE_LABEL.into(),
+            GUARANTEE_LABEL_GATEWAY.into(),
+            USD_MEANING.into(),
+            render_human(&Posture::Reported(Box::new(status())), None),
+        ];
+        for codex in [false, true] {
+            texts.extend(not_covered_for(codex).into_iter().map(String::from));
+        }
+        texts.extend(NOT_COVERED_GATEWAY.iter().map(|s| (*s).to_string()));
+        for t in &texts {
+            assert!(!has_whole_word_bill(t), "{t}");
+        }
+        assert!(has_whole_word_bill("not a provider bill"));
+        assert!(!has_whole_word_bill("provider billing, billed"));
+    }
+
     #[test]
     fn usd_renders_negative_remaining_honestly() {
         assert_eq!(usd(-1_250), "-$12.50");
@@ -1450,7 +1476,7 @@ mod tests {
     fn human_status_labels_the_guarantee_units_and_what_is_not_covered() {
         let text = render_human(&Posture::Reported(Box::new(status())), None);
         assert!(text.contains("admission-bounded (cooperative)"), "{text}");
-        assert!(text.contains("never a provider bill or quota"), "{text}");
+        assert!(text.contains("never provider billing or a quota"), "{text}");
         assert!(text.contains("pricing-"), "{text}");
         assert!(text.contains("Reconciliation: OK"), "{text}");
         assert!(text.contains("unattributed"), "{text}");

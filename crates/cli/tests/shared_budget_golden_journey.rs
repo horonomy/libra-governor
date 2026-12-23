@@ -1088,7 +1088,7 @@ fn doctor_reports_the_live_budget_and_never_prints_the_host_traffic_value() {
         "/compact",
         "partly flushed",
         "opens the next month",
-        "never a provider bill or quota",
+        "never provider billing or a quota",
     ] {
         assert!(limits.contains(needle), "{needle}: {limits}");
     }
