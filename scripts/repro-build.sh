@@ -59,10 +59,37 @@ fi
 # RUSTFLAGS is replaced, not appended: a caller's own flags would change the
 # binary and defeat the purpose of a pinned recipe.
 cd "$root"
-CARGO_TARGET_DIR="$target" RUSTFLAGS="$flags" \
-  cargo build --release --locked --package libra-governor-cli --bin libra-governor
+# Cargo's JSON stream goes to stdout (captured here) and its rendered diagnostics stay on
+# stderr; a failing build exits this script with cargo's own status before anything is hashed.
+messages=$(CARGO_TARGET_DIR="$target" RUSTFLAGS="$flags" \
+  cargo build --release --locked --package libra-governor-cli --bin libra-governor \
+    --message-format=json-render-diagnostics)
 
+# Report only the executable cargo says it produced for this bin. A triple chosen by a cargo
+# config file (build.target) puts it under <target>/<triple>/release, where the fixed path
+# below would instead hold an older host binary. Anything but exactly one matching artifact
+# at the expected path fails closed. `fresh` is not consulted: a cached artifact is the same
+# file. Cargo emits compact one-line JSON; an escaped path cannot be parsed here, so it is
+# rejected rather than guessed.
 bin="$target/release/libra-governor"
+finished=$(printf '%s\n' "$messages" | grep -cF '"reason":"build-finished","success":true' || true)
+artifacts=$(printf '%s\n' "$messages" | grep -F '"reason":"compiler-artifact"' |
+  grep -F '"kind":["bin"]' | grep -F '"name":"libra-governor"' | grep -F '/crates/cli/Cargo.toml"' || true)
+count=$(printf '%s\n' "$artifacts" | grep -c . || true)
+if [ "$finished" != 1 ] || [ "$count" != 1 ]; then
+  echo "repro-build: expected one successful build and one compiler-artifact for the libra-governor bin, saw finished=$finished artifacts=$count" >&2
+  exit 3
+fi
+reported=$(printf '%s\n' "$artifacts" | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p')
+case "$reported" in
+  "" | *\\*) echo "repro-build: no usable executable path in the compiler-artifact message" >&2; exit 3 ;;
+esac
+reported_dir=$(cd "$(dirname "$reported")" 2>/dev/null && pwd -P) || reported_dir=
+if [ "$reported_dir/$(basename "$reported")" != "$bin" ] || [ ! -f "$bin" ]; then
+  echo "repro-build: cargo reports the executable at $reported, not $bin; refusing to hash a different file (a config-selected build.target?)" >&2
+  exit 3
+fi
+
 shasum -a 256 "$bin"
 if [ "$(uname -s)" = "Darwin" ]; then
   otool -l "$bin" | awk '/LC_UUID/{f=1} f&&/uuid/{print "uuid " $2; exit}'

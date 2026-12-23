@@ -37,6 +37,12 @@ fi
 out="$CARGO_TARGET_DIR/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}release"
 mkdir -p "$out"
 echo fresh > "$out/libra-governor"
+for a in "$@"; do
+  if [ "$a" = "--message-format=json-render-diagnostics" ]; then
+    echo "{\"reason\":\"compiler-artifact\",\"manifest_path\":\"/x/crates/cli/Cargo.toml\",\"target\":{\"kind\":[\"bin\"],\"crate_types\":[\"bin\"],\"name\":\"libra-governor\"},\"executable\":\"$out/libra-governor\",\"fresh\":false}"
+    echo '{"reason":"build-finished","success":true}'
+  fi
+done
 S
 cat > "$work/bin/shasum" <<'S'
 #!/bin/sh
