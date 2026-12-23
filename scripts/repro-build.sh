@@ -45,6 +45,17 @@ case "$root$target$cargo_home" in
   *[[:space:]]*) echo "repro-build: paths must not contain whitespace" >&2; exit 2 ;;
 esac
 
+# The macOS linker prefix below is passed as `-Wl,-oso_prefix,<target-dir>`, and the compiler
+# driver splits a -Wl argument at every comma, so a comma in the (physical) target directory
+# would reach the linker as a different, shorter prefix. Refuse it where the prefix is used;
+# `--print-flags` is covered too because it comes after this check. $root and $cargo_home only
+# appear in --remap-path-prefix, not in a -Wl argument, so they are not restricted here.
+if [ "$(uname -s)" = "Darwin" ]; then
+  case "$target" in
+    *,*) echo "repro-build: the target directory must not contain a comma (the macOS linker prefix is passed as -Wl,... and split at commas): $target" >&2; exit 2 ;;
+  esac
+fi
+
 flags="--remap-path-prefix=$root=/src --remap-path-prefix=$cargo_home=/cargo"
 if [ "$(uname -s)" = "Darwin" ]; then
   flags="$flags -C link-arg=-Wl,-oso_prefix,$target"
