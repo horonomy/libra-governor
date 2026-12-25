@@ -335,8 +335,30 @@ fn has_whole_word_bill(text: &str) -> bool {
 
 #[test]
 fn init_and_help_text_never_contain_the_whole_word_bill() {
-    let env = Env::new();
-    let init = env.run(&init_args("200", "Asia/Taipei"));
+    // A fresh, unique, retained fixture: `keep()` disarms the TempDir cleanup,
+    // so this test never deletes its output. `Env` owns self-deleting
+    // TempDirs and is left untouched for its existing callers.
+    let root = tempfile::Builder::new()
+        .prefix("libra-bill-wording-")
+        .tempdir()
+        .unwrap()
+        .keep();
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(PARENT_MODE)).unwrap();
+    let state_dir = root.join("state");
+    let home = root.join("home");
+    std::fs::create_dir(&home).unwrap();
+    let run = |args: &[&str]| -> Output {
+        Command::new(bin())
+            .args(args)
+            .env("LIBRA_GOVERNOR_STATE_DIR", &state_dir)
+            .env("LIBRA_GOVERNOR_CLAUDE_DIR", home.join("dot-claude"))
+            .env("HOME", &home)
+            .env("LIBRA_GOVERNOR_NO_AUTOSPAWN", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+    let init = run(&init_args("200", "Asia/Taipei"));
     assert!(init.status.success(), "{init:?}");
     let init_text = text(&init.stdout);
     assert!(!has_whole_word_bill(&init_text), "{init_text}");
@@ -345,7 +367,7 @@ fn init_and_help_text_never_contain_the_whole_word_bill() {
         "the caveat is kept, reworded: {init_text}"
     );
     for form in ["--help", "-h", "help"] {
-        let out = env.run(&["shared-budget", form]);
+        let out = run(&["shared-budget", form]);
         assert_eq!(out.status.code(), Some(0), "{form}: {out:?}");
         let stdout = text(&out.stdout);
         assert!(!has_whole_word_bill(&stdout), "{form}: {stdout}");
