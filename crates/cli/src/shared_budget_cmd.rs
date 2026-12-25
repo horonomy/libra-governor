@@ -74,7 +74,7 @@ const HELP: &str = "Usage:\n  \
     reconciled against the pool total, soft-limit warnings (warn-only), flagged settlements and \
     clock anomaly. With no shared-budget.json it prints \"not configured\" and does nothing else. \
     Exits 0 even for a discrepancy, clock anomaly or invalid config (doctor is the failing check). \
-    Amounts are Libra-accounted list-price-equivalent USD, never a provider bill or quota.\n  \
+    Amounts are Libra-accounted list-price-equivalent USD, never provider billing or a quota.\n  \
     prune   Dry run by default (deletes nothing); deletes only with --apply. Removes closed rows of \
     ended monthly periods older than the last <n> closed months (n >= 1). Export before prune: \
     pruned periods can no longer be exported, and charges for events in or before the newest \
@@ -663,7 +663,7 @@ fn render_init(report: &InitReport) -> String {
          {kept}\x20 Monthly cap:  {} (calendar month in {})\n\
          \x20 Turn hold:    {} reserved per prompt\n\
          {soft}\x20 Guarantee:    admission-bounded (cooperative); Libra-accounted list-price-equivalent \
-         USD, not a provider bill or quota\n\
+         USD, never provider billing or a quota\n\
          Next: run `libra-governor shared-budget status`. Edit or delete the file to change or \
          remove the budget; a running daemon applies it on the next prompt.\n",
         if report.replaced { "Replaced" } else { "Wrote" },

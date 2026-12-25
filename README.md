@@ -212,7 +212,7 @@ verified, isolated state dir, no daemon running):
 $ libra-governor shared-budget init --monthly-usd 200 --time-zone America/New_York
   Monthly cap:  $200.00 (calendar month in America/New_York)
   Turn hold:    $10.00 reserved per prompt
-  Guarantee:    admission-bounded (cooperative); Libra-accounted list-price-equivalent USD, not a provider bill or quota
+  Guarantee:    admission-bounded (cooperative); Libra-accounted list-price-equivalent USD, never provider billing or a quota
 $ libra-governor shared-budget status
 Config: valid; monthly cap $200.00 in America/New_York
 Daemon: not reachable ... it was not started. Spend, holds and per-executor figures are unavailable until it runs.
