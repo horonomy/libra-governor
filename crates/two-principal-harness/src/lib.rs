@@ -283,7 +283,7 @@ impl DaemonProcess {
     ) -> Self {
         assert_disposable();
         let mut cmd = command_as(principal, PROVIDER_BINARY, &["daemon", "run"], envs);
-        let child = cmd
+        let mut child = cmd
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -298,6 +298,8 @@ impl DaemonProcess {
                 break;
             }
             if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
                 panic!(
                     "daemon (pid {pid}, principal {}) never accepted a \
                      connection at {socket_path:?} within {timeout:?}",
@@ -315,6 +317,8 @@ impl DaemonProcess {
         let ledger_deadline = deadline.max(Instant::now() + Duration::from_secs(2));
         while !ledger.exists() {
             if Instant::now() >= ledger_deadline {
+                let _ = child.kill();
+                let _ = child.wait();
                 panic!(
                     "daemon (pid {pid}, principal {}) accepted connections but never \
                      created {ledger:?}",
@@ -519,7 +523,11 @@ fn tempfile_dir() -> PathBuf {
 
 #[cfg(test)]
 fn sqlite3_exec(db: &Path, sql: &str) {
+    // A concurrent read-only poll (query_live) can hold the shared lock at the
+    // moment of this write; wait for it instead of failing with "database is locked".
     let out = Command::new("sqlite3")
+        .arg("-cmd")
+        .arg(".timeout 5000")
         .arg(db)
         .arg(sql)
         .output()
