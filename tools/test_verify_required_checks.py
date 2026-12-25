@@ -24,6 +24,7 @@ CI_SUITE, CODEQL_SUITE, OTHER_SUITE = 7001, 7002, 7003
 CI = ".github/workflows/ci.yml"
 CODEQL = ".github/workflows/codeql.yml"
 OTHER = ".github/workflows/phase0-ci.yml"
+EVENT, BRANCH, REPO = "push", "main", "example-owner/example-repo"  # synthetic expectations for the fixtures
 CI_NAMES = {n for n in v.REQUIRED if not n.startswith("Analyze")}
 
 
@@ -49,20 +50,29 @@ def all_green():
     return [run(name, run_id=100 + i) for i, name in enumerate(v.REQUIRED)]
 
 
+def wf_run(run_id, path, suite, sha=SHA, event=EVENT, branch=BRANCH, repo=REPO):
+    record = {"id": run_id, "path": path, "head_sha": sha, "check_suite_id": suite}
+    if event is not None:
+        record["event"] = event
+    if branch is not None:
+        record["head_branch"] = branch
+    if repo is not None:
+        record["head_repository"] = {"full_name": repo}
+    return record
+
+
 def workflow_runs(extra=()):
-    return [
-        {"id": 1, "path": CI, "head_sha": SHA, "check_suite_id": CI_SUITE},
-        {"id": 2, "path": CODEQL, "head_sha": SHA, "check_suite_id": CODEQL_SUITE},
-        *extra,
-    ]
+    return [wf_run(1, CI, CI_SUITE), wf_run(2, CODEQL, CODEQL_SUITE), *extra]
 
 
 def sources():
-    return v.required_sources(WORKFLOWS)
+    return v.REQUIRED_SOURCES
 
 
-def prov(wf=None, app_id=APP_ID, slug=APP_SLUG, src=None):
-    return v.Provenance.build(app_id, slug, workflow_runs() if wf is None else wf, sources() if src is None else src)
+def prov(wf=None, app_id=APP_ID, slug=APP_SLUG, src=None, event=EVENT, branch=BRANCH, repo=REPO):
+    return v.Provenance.build(
+        app_id, slug, workflow_runs() if wf is None else wf, sources() if src is None else src, event, branch, repo
+    )
 
 
 def evaluate(document, sha=SHA, provenance=None):
@@ -75,9 +85,10 @@ class Decision(unittest.TestCase):
         self.assertTrue(ok, report)
         self.assertEqual(report, [f"PASS {name}" for name in v.REQUIRED])
 
-    def test_the_trusted_positive_uses_the_real_workflow_contract(self):
-        src = sources()
-        self.assertEqual({n: set(p) for n, p in src.items()}, {n: {CI if n in CI_NAMES else CODEQL} for n in v.REQUIRED})
+    def test_the_pinned_sources_match_the_real_workflow_files(self):
+        self.assertEqual({n: set(p) for n, p in sources().items()}, {n: {CI if n in CI_NAMES else CODEQL} for n in v.REQUIRED})
+        v.check_workflow_contract(WORKFLOWS)
+        self.assertEqual(v.required_sources(WORKFLOWS), dict(v.REQUIRED_SOURCES))
 
     def test_accepts_the_api_object_shape_with_a_matching_total_count(self):
         self.assertTrue(evaluate({"total_count": 7, "check_runs": all_green()})[0])
@@ -233,7 +244,7 @@ class SourceProvenance(unittest.TestCase):
     def test_same_name_from_the_wrong_workflow_is_rejected(self):
         runs = all_green()
         runs[0] = run("cargo fmt", "success", run_id=100, suite=OTHER_SUITE)
-        wf = workflow_runs([{"id": 3, "path": OTHER, "head_sha": SHA, "check_suite_id": OTHER_SUITE}])
+        wf = workflow_runs([wf_run(3, OTHER, OTHER_SUITE)])
         ok, report = evaluate(runs, provenance=prov(wf))
         self.assertFalse(ok)
         self.assertTrue(any(line.startswith("FAIL cargo fmt: source rejected: run 100 belongs to workflow") and OTHER in line for line in report), report)
@@ -242,7 +253,7 @@ class SourceProvenance(unittest.TestCase):
         wf = [dict(w, head_sha=OTHER_SHA) if w["path"] == CI else w for w in workflow_runs()]
         ok, report = evaluate(all_green(), provenance=prov(wf))
         self.assertFalse(ok)
-        self.assertTrue(any("NOT_VERIFIED provenance" in line and "no workflow run recorded" in line for line in report))
+        self.assertTrue(any("NOT_VERIFIED provenance" in line and "no workflow run for check suite" in line for line in report))
 
     def test_missing_provenance_fields_are_not_verified_and_fail(self):
         cases = {
@@ -268,12 +279,41 @@ class SourceProvenance(unittest.TestCase):
         self.assertEqual(sum("NOT_VERIFIED provenance" in line for line in report), 3)
 
     def test_a_required_check_no_workflow_file_defines_is_not_verified(self):
-        src = {n: p for n, p in sources().items() if n != "cargo clippy"}
+        src = {n: p for n, p in sources().items() if n != "cargo clippy"}  # the tool pins no source for this name
         ok, report = evaluate(all_green(), provenance=prov(src=src))
         self.assertFalse(ok)
         self.assertTrue(any(line.startswith("FAIL cargo clippy: NOT_VERIFIED provenance") and "no expected workflow pinned" in line for line in report))
 
+    def test_the_workflow_event_branch_and_repository_must_match(self):
+        cases = {
+            "pull_request event": wf_run(1, CI, CI_SUITE, event="pull_request"),
+            "other branch": wf_run(1, CI, CI_SUITE, branch="feature/x"),
+            "fork repository": wf_run(1, CI, CI_SUITE, repo="someone-else/example-repo"),
+            "no event field": wf_run(1, CI, CI_SUITE, event=None),
+            "no head_branch field": wf_run(1, CI, CI_SUITE, branch=None),
+            "no head_repository field": wf_run(1, CI, CI_SUITE, repo=None),
+        }
+        for label, bad in cases.items():
+            with self.subTest(label=label):
+                ok, report = evaluate(all_green(), provenance=prov([bad, wf_run(2, CODEQL, CODEQL_SUITE)]))
+                self.assertFalse(ok)
+                failing = [line for line in report if line.startswith("FAIL")]
+                self.assertEqual(len(failing), 4, report)  # the four ci.yml checks
+                self.assertTrue(all("NOT_VERIFIED provenance" in line and "no workflow run for check suite" in line for line in failing))
+
+    def test_a_trusted_event_run_in_the_same_suite_still_counts_next_to_an_untrusted_one(self):
+        wf = workflow_runs([wf_run(9, CI, CI_SUITE, event="pull_request", branch="feature/x", repo="someone-else/example-repo")])
+        self.assertTrue(evaluate(all_green(), provenance=prov(wf))[0])
+
     def test_the_provenance_expectation_is_required_and_validated(self):
+        for bad in (None, "", "  ", 3):
+            with self.subTest(event=bad), self.assertRaises(v.InputError):
+                prov(event=bad)
+            with self.subTest(branch=bad), self.assertRaises(v.InputError):
+                prov(branch=bad)
+        for bad in (None, "", "no-slash", "a/b/c", "a b/c", 5):
+            with self.subTest(repo=bad), self.assertRaises(v.InputError):
+                prov(repo=bad)
         for bad_id in (None, "424242", True, 0, -1, 1.5):
             with self.subTest(app_id=bad_id), self.assertRaises(v.InputError):
                 prov(app_id=bad_id)
@@ -331,7 +371,8 @@ class MalformedInput(unittest.TestCase):
 class DirectExits(unittest.TestCase):
     """Real process exits. Files go in one fresh, kept directory per case; nothing is deleted."""
 
-    def invoke(self, checks, workflow_runs_doc=None, sha=SHA, app_id=str(APP_ID), slug=APP_SLUG, workflows=WORKFLOWS, drop=None):
+    def invoke(self, checks, workflow_runs_doc=None, sha=SHA, app_id=str(APP_ID), slug=APP_SLUG, workflows=WORKFLOWS, drop=None,
+               event=EVENT, branch=BRANCH, repo=REPO):
         work = Path(tempfile.mkdtemp(prefix="libra-required-checks-"))
         paths = {}
         for key, doc in (("checks", checks), ("wf", workflow_runs() if workflow_runs_doc is None else workflow_runs_doc)):
@@ -340,6 +381,7 @@ class DirectExits(unittest.TestCase):
         argv = {
             "--checks-json": str(paths["checks"]), "--workflow-runs-json": str(paths["wf"]), "--workflows-dir": str(workflows),
             "--expected-sha": sha, "--expected-app-id": app_id, "--expected-app-slug": slug,
+            "--expected-event": event, "--expected-branch": branch, "--expected-repo": repo,
         }
         if drop:
             argv.pop(drop)
@@ -375,12 +417,14 @@ class DirectExits(unittest.TestCase):
         self.assertEqual(done.stdout.count("is for head_sha"), 7)
 
     def test_exit_two_when_an_expectation_is_missing_or_invalid(self):
-        for flag in ("--expected-sha", "--expected-app-id", "--expected-app-slug", "--workflows-dir", "--workflow-runs-json"):
+        for flag in ("--expected-sha", "--expected-app-id", "--expected-app-slug", "--workflows-dir", "--workflow-runs-json",
+                     "--expected-event", "--expected-branch", "--expected-repo"):
             with self.subTest(missing=flag):
                 done = self.invoke(all_green(), drop=flag)
                 self.assertEqual(done.returncode, 2)
                 self.assertIn("usage", done.stderr)
-        for kwargs in (dict(sha="abc"), dict(app_id="abc"), dict(app_id="-1"), dict(app_id="0"), dict(slug=" "), dict(workflows=Path("/nonexistent/wf"))):
+        for kwargs in (dict(sha="abc"), dict(app_id="abc"), dict(app_id="-1"), dict(app_id="0"), dict(slug=" "), dict(workflows=Path("/nonexistent/wf")),
+                       dict(event=" "), dict(branch=" "), dict(repo="no-slash"), dict(repo="a/b/c")):
             with self.subTest(kwargs=kwargs):
                 done = self.invoke(all_green(), **kwargs)
                 self.assertEqual(done.returncode, 2, done.stdout)
@@ -400,7 +444,8 @@ class DirectExits(unittest.TestCase):
     def test_exit_two_when_both_inputs_would_read_stdin(self):
         done = subprocess.run(
             [sys.executable, "-I", str(SCRIPT), "--checks-json", "-", "--workflow-runs-json", "-", "--workflows-dir", str(WORKFLOWS),
-             "--expected-sha", SHA, "--expected-app-id", str(APP_ID), "--expected-app-slug", APP_SLUG],
+             "--expected-sha", SHA, "--expected-app-id", str(APP_ID), "--expected-app-slug", APP_SLUG,
+             "--expected-event", EVENT, "--expected-branch", BRANCH, "--expected-repo", REPO],
             input="[]", capture_output=True, text=True, check=False,
         )
         self.assertEqual(done.returncode, 2)
@@ -410,7 +455,8 @@ class DirectExits(unittest.TestCase):
         work.write_text(json.dumps(workflow_runs()), encoding="utf-8")
         done = subprocess.run(
             [sys.executable, "-I", str(SCRIPT), "--checks-json", "-", "--workflow-runs-json", str(work), "--workflows-dir", str(WORKFLOWS),
-             "--expected-sha", SHA, "--expected-app-id", str(APP_ID), "--expected-app-slug", APP_SLUG],
+             "--expected-sha", SHA, "--expected-app-id", str(APP_ID), "--expected-app-slug", APP_SLUG,
+             "--expected-event", EVENT, "--expected-branch", BRANCH, "--expected-repo", REPO],
             input=json.dumps(all_green()), capture_output=True, text=True, check=False,
         )
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -418,6 +464,96 @@ class DirectExits(unittest.TestCase):
     def test_list_required_prints_the_seven_names(self):
         done = subprocess.run([sys.executable, "-I", str(SCRIPT), "--list-required"], capture_output=True, text=True, check=False)
         self.assertEqual(done.stdout.splitlines(), list(v.REQUIRED))
+
+
+class CrossSuite(unittest.TestCase):
+    """The highest-id rule is per check suite: a newer success in another suite never masks an older failure."""
+
+    LATER_SUITE = 7010
+
+    def two_suites(self, old_conclusion, new_conclusion, later_path=CI):
+        runs = [r for r in all_green() if r["name"] != "cargo fmt"]
+        runs.append(run("cargo fmt", old_conclusion, run_id=100, suite=CI_SUITE))
+        runs.append(run("cargo fmt", new_conclusion, run_id=900, suite=self.LATER_SUITE))
+        wf = workflow_runs([wf_run(5, later_path, self.LATER_SUITE)])
+        return evaluate(runs, provenance=prov(wf))
+
+    def test_an_older_failed_suite_is_not_masked_by_a_newer_successful_suite(self):
+        ok, report = self.two_suites("failure", "success")
+        self.assertFalse(ok)
+        self.assertIn(f"FAIL cargo fmt: conclusion=failure [check suite {CI_SUITE} of 2 accepted suites]", report)
+
+    def test_a_newer_failed_suite_fails_even_after_an_older_successful_suite(self):
+        ok, report = self.two_suites("success", "failure")
+        self.assertFalse(ok)
+        self.assertIn(f"FAIL cargo fmt: conclusion=failure [check suite {self.LATER_SUITE} of 2 accepted suites]", report)
+
+    def test_both_accepted_suites_succeeding_passes(self):
+        self.assertTrue(self.two_suites("success", "success")[0])
+
+    def test_a_queued_run_in_another_accepted_suite_fails(self):
+        runs = all_green() + [run("cargo fmt", None, status="queued", run_id=900, suite=self.LATER_SUITE, started_at=None, completed_at=None)]
+        ok, report = evaluate(runs, provenance=prov(workflow_runs([wf_run(5, CI, self.LATER_SUITE)])))
+        self.assertFalse(ok)
+        self.assertTrue(any("not finished (status=queued)" in line and "accepted suites" in line for line in report), report)
+
+    def test_a_same_suite_rerun_still_passes_after_an_older_failure(self):
+        runs = [r for r in all_green() if r["name"] != "cargo fmt"] + [
+            run("cargo fmt", "failure", run_id=100), run("cargo fmt", "success", run_id=200)]
+        self.assertTrue(evaluate(runs)[0])
+
+    def test_a_second_suite_owned_by_another_workflow_is_rejected_not_averaged_in(self):
+        ok, report = self.two_suites("success", "success", later_path=OTHER)
+        self.assertFalse(ok)
+        self.assertTrue(any(line.startswith("FAIL cargo fmt: source rejected") for line in report))
+
+
+class PinnedContract(unittest.TestCase):
+    """A commit under test cannot widen the allowlist by adding a workflow that defines a required name."""
+
+    def tree(self, extra=None, drop=None):
+        work = Path(tempfile.mkdtemp(prefix="libra-contract-tree-"))
+        for path in WORKFLOWS.glob("*.yml"):
+            if drop and path.name == drop:
+                continue
+            (work / path.name).write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+        for name, text in (extra or {}).items():
+            (work / name).write_text(text, encoding="utf-8")
+        return work
+
+    EVIL = "jobs:\n  fmt:\n    name: cargo fmt\n    runs-on: ubuntu-latest\n"
+
+    def test_the_real_workflows_match_the_pinned_contract(self):
+        v.check_workflow_contract(WORKFLOWS)
+
+    def test_a_second_workflow_defining_a_required_name_is_an_input_error(self):
+        with self.assertRaises(v.InputError) as caught:
+            v.check_workflow_contract(self.tree(extra={"evil.yml": self.EVIL}))
+        self.assertIn("cargo fmt", str(caught.exception))
+        self.assertIn("evil.yml", str(caught.exception))
+
+    def test_a_removed_or_renamed_definition_is_an_input_error(self):
+        with self.assertRaises(v.InputError):
+            v.check_workflow_contract(self.tree(drop="codeql.yml"))
+
+    def test_the_pinned_mapping_does_not_follow_the_directory(self):
+        wide = v.required_sources(self.tree(extra={"evil.yml": self.EVIL}))
+        self.assertEqual(wide["cargo fmt"], frozenset({CI, ".github/workflows/evil.yml"}))
+        self.assertEqual(v.REQUIRED_SOURCES["cargo fmt"], frozenset({CI}), "the pin is code, not derived from the tree under test")
+        runs = [r for r in all_green() if r["name"] != "cargo fmt"] + [run("cargo fmt", "success", run_id=100, suite=OTHER_SUITE)]
+        wf = workflow_runs([wf_run(3, ".github/workflows/evil.yml", OTHER_SUITE)])
+        ok, report = evaluate(runs, provenance=prov(wf))
+        self.assertFalse(ok)
+        self.assertTrue(any(line.startswith("FAIL cargo fmt: source rejected") for line in report), report)
+
+    def test_the_cli_exits_two_on_a_widened_contract_and_one_for_nothing_else(self):
+        done = DirectExits().invoke(all_green(), workflows=self.tree(extra={"evil.yml": self.EVIL}))
+        self.assertEqual(done.returncode, 2, done.stdout)
+        self.assertIn("workflow contract differs from the pinned one", done.stderr)
+        self.assertNotIn("Traceback", done.stderr)
+
+    def test_the_pin_covers_exactly_the_seven_required_names(self):
+        self.assertEqual(set(v.REQUIRED_SOURCES), set(v.REQUIRED))
 
 
 class WorkflowDrift(unittest.TestCase):
@@ -430,7 +566,7 @@ class WorkflowDrift(unittest.TestCase):
         self.assertEqual(missing, [], f"required check names no workflow defines: {missing}; defined: {sorted(defined)}")
 
     def test_each_required_name_is_defined_by_exactly_one_workflow_file(self):
-        for name, paths in sources().items():
+        for name, paths in v.required_sources(WORKFLOWS).items():
             self.assertEqual(len(paths), 1, f"{name} is defined by {sorted(paths)}; a same-name job in a second workflow would blur the source pin")
 
     def test_the_parser_expands_inline_matrices_and_keeps_literals(self):
