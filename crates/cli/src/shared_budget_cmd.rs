@@ -1587,6 +1587,25 @@ mod tests {
         assert!(text.starts_with("Wrote"), "{text}");
     }
 
+    /// Pure constant check, no fixture and so nothing a test could delete: the
+    /// export's human-readable guarantee says "provider billing", never the
+    /// whole word "bill", and keeps both caveats (estimate, not a hard cap).
+    #[test]
+    fn the_export_guarantee_text_says_provider_billing_and_keeps_both_caveats() {
+        assert_eq!(
+            GUARANTEE,
+            "cooperative local accounting estimate; not provider billing and not a hard spending cap"
+        );
+        assert!(
+            !GUARANTEE
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .any(|w| w.eq_ignore_ascii_case("bill")),
+            "{GUARANTEE}"
+        );
+        assert!(GUARANTEE.contains("estimate"));
+        assert!(GUARANTEE.contains("not a hard spending cap"));
+    }
+
     #[test]
     fn init_refuses_a_symlink_even_with_force() {
         let dir = tempfile::tempdir().unwrap();
