@@ -583,8 +583,32 @@ const SNAPSHOT_TABLES: [&str; 2] = ["outcome_attestations", "task_budget_renewal
 /// `no such table`. The probe here never panics on a half-written copy: it
 /// retries a bounded number of times and only then fails, naming the cause.
 fn copy_ledger_when_schema_complete(state_dir: &Path) -> PathBuf {
-    for attempt in 1..=SCHEMA_WAIT_ATTEMPTS {
-        let scratch = tempfile_dir();
+    copy_ledger_with(
+        state_dir,
+        SCHEMA_WAIT_ATTEMPTS,
+        tempfile_dir,
+        |scratch| {
+            let _ = std::fs::remove_dir_all(scratch);
+        },
+        |_| std::thread::sleep(SCHEMA_WAIT_INTERVAL),
+    )
+}
+
+/// [`copy_ledger_when_schema_complete`] with its three side effects injected:
+/// where each attempt's scratch directory comes from, what happens to the
+/// scratch of a failed attempt, and what happens between attempts. Production
+/// creates a directory, deletes the failed one and sleeps; a test supplies a
+/// retained directory, a no-op discard and a pause that applies the late
+/// migration, so the retry path is deterministic and deletes nothing.
+fn copy_ledger_with(
+    state_dir: &Path,
+    attempts: u32,
+    mut new_scratch: impl FnMut() -> PathBuf,
+    mut discard: impl FnMut(&Path),
+    mut pause: impl FnMut(u32),
+) -> PathBuf {
+    for attempt in 1..=attempts {
+        let scratch = new_scratch();
         let scratch_db = scratch.join("ledger.sqlite3");
         for ext in ["", "-wal", "-shm"] {
             let src = state_dir.join(format!("ledger.sqlite3{ext}"));
@@ -628,14 +652,14 @@ fn copy_ledger_when_schema_complete(state_dir: &Path) -> PathBuf {
         if tables_present {
             return scratch;
         }
-        let _ = std::fs::remove_dir_all(&scratch);
-        if attempt < SCHEMA_WAIT_ATTEMPTS {
-            std::thread::sleep(SCHEMA_WAIT_INTERVAL);
+        discard(&scratch);
+        if attempt < attempts {
+            pause(attempt);
         }
     }
     panic!(
         "the ledger at {state_dir:?} never reached a complete schema (missing one of \
-         {SNAPSHOT_TABLES:?}) after {SCHEMA_WAIT_ATTEMPTS} attempts of {SCHEMA_WAIT_INTERVAL:?}"
+         {SNAPSHOT_TABLES:?}) after {attempts} attempts"
     );
 }
 
@@ -1241,45 +1265,90 @@ mod snapshot_tests {
 
     /// The daemon creates the ledger file before its migrations finish. A
     /// snapshot taken in that window must wait for the schema instead of
-    /// failing with `no such table`.
+    /// failing with `no such table`. Deterministic and deletion-free: scratch
+    /// directories are retained fixtures, a failed attempt's scratch is only
+    /// recorded, and the "late migration" runs inside the pause between
+    /// attempts rather than on a timer thread.
     #[test]
-    #[ignore = "removes its scratch directories (copy_ledger_when_schema_complete and the test itself), which the no-deletion hold forbids outside the disposable container"]
     fn a_snapshot_waits_for_the_schema_a_late_migration_creates() {
-        let dir = std::env::temp_dir().join(format!(
-            "tp-harness-schema-wait-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let db = dir.join("ledger.sqlite3");
+        let state = ScratchDir::new("schema-wait-state");
         // The file exists but holds only an unrelated table, as it does
         // before the migrations that create the counted tables have run.
-        sqlite3_exec(&db, "CREATE TABLE schema_migrations (version INTEGER);");
+        sqlite3_exec(
+            &state.db(),
+            "CREATE TABLE schema_migrations (version INTEGER);",
+        );
 
-        let late = db.clone();
-        let migrator = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(300));
-            sqlite3_exec(
-                &late,
-                "CREATE TABLE outcome_attestations (id INTEGER); \
-                 CREATE TABLE task_budget_renewals (id INTEGER);",
-            );
-        });
+        let discarded = std::cell::RefCell::new(Vec::<PathBuf>::new());
+        let pauses = std::cell::RefCell::new(Vec::<u32>::new());
+        let scratch = copy_ledger_with(
+            &state.0,
+            10,
+            || ScratchDir::new("schema-wait-attempt").0,
+            |failed| discarded.borrow_mut().push(failed.to_path_buf()),
+            |attempt| {
+                pauses.borrow_mut().push(attempt);
+                if attempt == 3 {
+                    sqlite3_exec(
+                        &state.db(),
+                        "CREATE TABLE outcome_attestations (id INTEGER); \
+                         CREATE TABLE task_budget_renewals (id INTEGER);",
+                    );
+                }
+            },
+        );
 
-        let scratch = copy_ledger_when_schema_complete(&dir);
-        migrator.join().unwrap();
-
+        assert_eq!(
+            *pauses.borrow(),
+            vec![1, 2, 3],
+            "waited exactly until the migration"
+        );
+        let discarded = discarded.borrow();
+        assert_eq!(discarded.len(), 3, "three incomplete copies were set aside");
+        assert!(
+            !discarded.contains(&scratch),
+            "the returned copy is not a discarded one"
+        );
+        assert!(discarded.iter().all(|d| d.exists()), "nothing was deleted");
         let tables = sqlite3_query(
             &scratch.join("ledger.sqlite3"),
             "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;",
         );
         assert!(tables.contains(&"outcome_attestations".to_string()));
         assert!(tables.contains(&"task_budget_renewals".to_string()));
-        let _ = std::fs::remove_dir_all(&scratch);
-        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A ledger whose migrations never finish fails after the bounded number of
+    /// attempts with a message naming the cause, not with `no such table`.
+    #[test]
+    fn a_snapshot_of_a_never_migrated_ledger_fails_after_the_bounded_attempts() {
+        let state = ScratchDir::new("schema-never-state");
+        sqlite3_exec(
+            &state.db(),
+            "CREATE TABLE schema_migrations (version INTEGER);",
+        );
+        let pauses = std::cell::RefCell::new(0u32);
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            copy_ledger_with(
+                &state.0,
+                4,
+                || ScratchDir::new("schema-never-attempt").0,
+                |_| {},
+                |_| *pauses.borrow_mut() += 1,
+            )
+        }));
+        let payload = outcome.expect_err("an incomplete schema must not yield a snapshot");
+        let message = payload
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
+            .unwrap_or_default();
+        assert!(
+            message.contains("never reached a complete schema"),
+            "{message}"
+        );
+        assert!(message.contains("after 4 attempts"), "{message}");
+        assert_eq!(*pauses.borrow(), 3, "no pause after the final attempt");
     }
 
     /// A unique directory that is kept after the test (retained fixtures: no
@@ -1289,15 +1358,23 @@ mod snapshot_tests {
 
     impl ScratchDir {
         fn new(tag: &str) -> Self {
+            // A process-wide counter keeps two calls in the same nanosecond
+            // apart, and `create_dir` (not `create_dir_all`) is exclusive: a
+            // path that already exists fails loudly instead of being reused,
+            // so a retained fixture is never silently shared or overwritten.
+            static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let dir = std::env::temp_dir().join(format!(
-                "tp-harness-{tag}-{}-{}",
+                "tp-harness-{tag}-{}-{}-{}",
                 std::process::id(),
+                SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap()
                     .as_nanos()
             ));
-            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::create_dir(&dir).unwrap_or_else(|e| {
+                panic!("retained fixture {dir:?} already exists or cannot be created: {e}")
+            });
             eprintln!("retained fixture directory: {}", dir.display());
             Self(dir)
         }
