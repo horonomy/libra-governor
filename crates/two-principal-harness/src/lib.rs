@@ -1050,8 +1050,14 @@ pub fn read_pidfile_as_root(state_dir: &str) -> Option<String> {
 /// deadline and then panics with the last sqlite3 error, so a persistent
 /// failure (bad SQL, unreadable file) is never silently turned into "no rows".
 pub fn query_live(state_dir: &str, sql: &str) -> Vec<String> {
+    query_live_within(state_dir, sql, Duration::from_secs(5))
+}
+
+/// [`query_live`] with an explicit retry window, so a test can exercise the
+/// deadline behaviour without waiting five seconds.
+fn query_live_within(state_dir: &str, sql: &str, window: Duration) -> Vec<String> {
     let db = Path::new(state_dir).join("ledger.sqlite3");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + window;
     let mut last_error: Option<String> = None;
     loop {
         if db.exists() {
@@ -1063,7 +1069,9 @@ pub fn query_live(state_dir: &str, sql: &str) -> Vec<String> {
         }
         if Instant::now() >= deadline {
             if let Some(stderr) = last_error {
-                panic!("sqlite3 query {sql:?} against {db:?} still failing after 5s: {stderr}");
+                panic!(
+                    "sqlite3 query {sql:?} against {db:?} still failing after {window:?}: {stderr}"
+                );
             }
             return Vec::new();
         }
@@ -1115,5 +1123,97 @@ mod snapshot_tests {
         assert!(tables.contains(&"task_budget_renewals".to_string()));
         let _ = std::fs::remove_dir_all(&scratch);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Removes the directory on drop, so a `should_panic` test still cleans up.
+    struct ScratchDir(PathBuf);
+
+    impl ScratchDir {
+        fn new(tag: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "tp-harness-{tag}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn state_dir(&self) -> &str {
+            self.0.to_str().unwrap()
+        }
+
+        fn db(&self) -> PathBuf {
+            self.0.join("ledger.sqlite3")
+        }
+    }
+
+    impl Drop for ScratchDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// t05b's first `task_count` can run while the daemon has created the
+    /// ledger file but not yet the `tasks` table. The query must wait for the
+    /// table instead of panicking with `no such table`.
+    #[test]
+    fn query_live_waits_for_a_table_a_late_migration_creates() {
+        let scratch = ScratchDir::new("query-live-late");
+        sqlite3_exec(
+            &scratch.db(),
+            "CREATE TABLE schema_migrations (version INTEGER);",
+        );
+        let late = scratch.db();
+        let migrator = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            sqlite3_exec(
+                &late,
+                "CREATE TABLE tasks (id INTEGER); INSERT INTO tasks VALUES (1);",
+            );
+        });
+
+        let rows = query_live_within(
+            scratch.state_dir(),
+            "SELECT COUNT(*) FROM tasks;",
+            Duration::from_secs(10),
+        );
+        migrator.join().unwrap();
+        assert_eq!(rows, vec!["1".to_string()]);
+    }
+
+    /// A query that can never succeed (the table is never created) must stay
+    /// loud: it panics with the sqlite error once the window closes, and is
+    /// not turned into an empty result.
+    #[test]
+    #[should_panic(expected = "still failing")]
+    fn query_live_panics_with_the_sqlite_error_when_the_failure_persists() {
+        let scratch = ScratchDir::new("query-live-persistent");
+        sqlite3_exec(
+            &scratch.db(),
+            "CREATE TABLE schema_migrations (version INTEGER);",
+        );
+        let _ = query_live_within(
+            scratch.state_dir(),
+            "SELECT COUNT(*) FROM tasks;",
+            Duration::from_millis(400),
+        );
+    }
+
+    /// A valid query over an empty table keeps its old meaning: no rows, no
+    /// panic, after the window.
+    #[test]
+    fn query_live_returns_no_rows_for_an_empty_table() {
+        let scratch = ScratchDir::new("query-live-empty");
+        sqlite3_exec(&scratch.db(), "CREATE TABLE tasks (id INTEGER);");
+        let rows = query_live_within(
+            scratch.state_dir(),
+            "SELECT id FROM tasks;",
+            Duration::from_millis(300),
+        );
+        assert!(rows.is_empty());
     }
 }
