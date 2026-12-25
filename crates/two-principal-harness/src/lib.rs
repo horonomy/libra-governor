@@ -1358,15 +1358,23 @@ mod snapshot_tests {
 
     impl ScratchDir {
         fn new(tag: &str) -> Self {
+            // A process-wide counter keeps two calls in the same nanosecond
+            // apart, and `create_dir` (not `create_dir_all`) is exclusive: a
+            // path that already exists fails loudly instead of being reused,
+            // so a retained fixture is never silently shared or overwritten.
+            static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let dir = std::env::temp_dir().join(format!(
-                "tp-harness-{tag}-{}-{}",
+                "tp-harness-{tag}-{}-{}-{}",
                 std::process::id(),
+                SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap()
                     .as_nanos()
             ));
-            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::create_dir(&dir).unwrap_or_else(|e| {
+                panic!("retained fixture {dir:?} already exists or cannot be created: {e}")
+            });
             eprintln!("retained fixture directory: {}", dir.display());
             Self(dir)
         }
