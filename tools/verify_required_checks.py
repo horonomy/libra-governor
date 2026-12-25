@@ -19,17 +19,22 @@ it is the trust root):
   ``.github/workflows`` directory of the checkout of that same sha.
 
 Source identity (a check named like a required one must also come from the right place):
-- The producing workflow is pinned by the repository contract: each required check name is
-  defined by exactly the workflow files under ``--workflows-dir`` (``required_sources``), and a
-  check run is accepted only if its check suite belongs to a workflow run of that file path at
-  the expected sha. Join: ``check_run.check_suite.id == workflow_run.check_suite_id``.
+- The producing workflow file of each required check is PINNED IN THIS CODE (``REQUIRED_SOURCES``),
+  not derived from the commit under test: a commit that adds a workflow defining a required name
+  must not be able to widen its own allowlist. ``--workflows-dir`` is only a drift check
+  (``check_workflow_contract``): if the checkout does not define each required name in exactly its
+  pinned file, or any other workflow file also defines it, the tool exits 2. Run this tool from
+  trusted code (a pinned or default-branch copy), not from the tag or branch under test.
+- A check run is accepted only if its check suite belongs to a workflow run that matches ALL of:
+  the pinned file ``path``, ``head_sha`` == the expected sha, ``event`` == ``--expected-event``,
+  ``head_branch`` == ``--expected-branch`` and ``head_repository.full_name`` == ``--expected-repo``
+  (join: ``check_run.check_suite.id == workflow_run.check_suite_id``). Workflow runs missing those
+  fields never match, so the check is ``NOT_VERIFIED provenance``.
 - The producing GitHub App is NOT pinned anywhere in the repository. It is therefore a required
   input (``--expected-app-id`` and ``--expected-app-slug``), never a built-in default. The
-  intended wiring takes both from the verifying job's own check run (the job already runs under
-  the app that owns the required checks), so no identity is invented here. Until a caller
-  supplies them the result is NOT_VERIFIED (exit 2), and a required check run that lacks
-  ``app.id``, ``app.slug``, ``check_suite.id`` or a matching workflow-run record is reported
-  ``NOT_VERIFIED provenance`` and fails.
+  intended wiring takes both from the verifying job's own check run, so no identity is invented
+  here. A required check run that lacks ``app.id``, ``app.slug``, ``check_suite.id`` or a matching
+  workflow-run record is reported ``NOT_VERIFIED provenance`` and fails.
 
 Rules (all fail closed):
 - every required check must be present, finished and ``success`` for the expected sha from the
@@ -40,8 +45,12 @@ Rules (all fail closed):
   if a correct run for the same name also exists;
 - a missing check, a check still running or queued, or any other conclusion fails and is named;
   an empty list (no CI record) fails every check;
-- when a check ran more than once (a rerun), the run with the highest check-run id decides (ids
-  exist on every run, queued included; timestamps are null until a run starts or finishes);
+- when a check ran more than once inside ONE check suite (a rerun), the run with the highest
+  check-run id decides (ids exist on every run, queued included; timestamps are null until a run
+  starts or finishes); the rule never crosses suites: when several accepted suites contain the
+  check, the latest run in EVERY accepted suite must succeed, so a newer success in one suite cannot
+  mask an older failure in another (fail closed; a success only in a later suite after a failed
+  earlier one therefore also fails until a human or a new commit resolves it);
 - every run needs a positive integer ``id`` (not a string, bool, float or missing), ids are
   unique, and a document whose ``total_count`` differs from the number of runs listed (a
   truncated page) is rejected: input errors, exit 2;
@@ -49,7 +58,8 @@ Rules (all fail closed):
 
 Exit status: 0 all required checks succeeded with verified provenance, 1 at least one did not
 (including NOT_VERIFIED provenance on a required run), 2 bad input or a missing or invalid
-expectation (sha, app id, app slug, workflows directory).
+expectation (sha, app id, app slug, event, branch, repository) or a workflow contract that
+differs from the pinned one.
 """
 
 from __future__ import annotations
@@ -71,6 +81,20 @@ REQUIRED: tuple[str, ...] = (
     "Analyze (python)",
     "Analyze (rust)",
 )
+
+
+CI_WORKFLOW = ".github/workflows/ci.yml"
+CODEQL_WORKFLOW = ".github/workflows/codeql.yml"
+#: Which workflow file may produce each required check. Pinned here on purpose (see the module docstring).
+REQUIRED_SOURCES: dict[str, frozenset[str]] = {
+    "cargo fmt": frozenset({CI_WORKFLOW}),
+    "cargo clippy": frozenset({CI_WORKFLOW}),
+    "cargo build & test (ubuntu-latest)": frozenset({CI_WORKFLOW}),
+    "cargo build & test (macos-latest)": frozenset({CI_WORKFLOW}),
+    "Analyze (actions)": frozenset({CODEQL_WORKFLOW}),
+    "Analyze (python)": frozenset({CODEQL_WORKFLOW}),
+    "Analyze (rust)": frozenset({CODEQL_WORKFLOW}),
+}
 
 
 class InputError(ValueError):
@@ -122,22 +146,36 @@ class Provenance:
     app_slug: str
     workflow_runs: tuple[dict, ...]
     sources: dict[str, frozenset[str]]
+    event: str
+    branch: str
+    repo: str
 
     @staticmethod
     def build(
-        app_id: object, app_slug: object, workflow_runs_document: object, sources: dict[str, frozenset[str]]
+        app_id: object,
+        app_slug: object,
+        workflow_runs_document: object,
+        sources: dict[str, frozenset[str]],
+        event: object,
+        branch: object,
+        repo: object,
     ) -> "Provenance":
         if not _positive_int(app_id):
             raise InputError(f"expected app id must be a positive integer, got {app_id!r}")
         if not isinstance(app_slug, str) or not app_slug.strip():
             raise InputError("expected app slug must be a non-empty string")
+        for label, value in (("event", event), ("branch", branch)):
+            if not isinstance(value, str) or not value.strip():
+                raise InputError(f"expected {label} must be a non-empty string")
+        if not isinstance(repo, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
+            raise InputError("expected repository must look like owner/name")
         runs = _list_of_dicts(workflow_runs_document, "workflow_runs", "workflow runs")
         for run in runs:
             if not isinstance(run.get("path"), str) or not isinstance(run.get("head_sha"), str):
                 raise InputError(f"workflow run {run['id']} lacks a string path or head_sha")
             if not _positive_int(run.get("check_suite_id")):
                 raise InputError(f"workflow run {run['id']} has a malformed check_suite_id: {run.get('check_suite_id')!r}")
-        return Provenance(app_id, app_slug.strip(), tuple(runs), dict(sources))
+        return Provenance(app_id, app_slug.strip(), tuple(runs), dict(sources), event.strip(), branch.strip(), repo)
 
 
 def _source_problem(run: dict, sha: str, name: str, prov: Provenance) -> tuple[str, str] | None:
@@ -157,22 +195,42 @@ def _source_problem(run: dict, sha: str, name: str, prov: Provenance) -> tuple[s
     allowed = prov.sources.get(name)
     if not allowed:
         return "NOT_VERIFIED", "has no expected workflow pinned (no workflow file defines this check)"
-    owners = [w for w in prov.workflow_runs if w["check_suite_id"] == suite["id"] and w["head_sha"] == sha]
+    owners = [
+        w
+        for w in prov.workflow_runs
+        if w["check_suite_id"] == suite["id"]
+        and w["head_sha"] == sha
+        and w.get("event") == prov.event
+        and w.get("head_branch") == prov.branch
+        and (w.get("head_repository") or {}).get("full_name") == prov.repo
+    ]
     if not owners:
-        return "NOT_VERIFIED", f"has no workflow run recorded for check suite {suite['id']} at this commit"
+        return "NOT_VERIFIED", f"has no workflow run for check suite {suite['id']} at this commit from event={prov.event} branch={prov.branch} repo={prov.repo}"
     if not any(w["path"] in allowed for w in owners):
         paths = sorted({w["path"] for w in owners})
         return "rejected", f"belongs to workflow {paths}, expected {sorted(allowed)}"
     return None
 
 
-def _latest_by_name(runs: Iterable[dict]) -> dict[str, dict]:
-    best: dict[str, dict] = {}
+def _latest_per_suite(runs: Iterable[dict]) -> dict[str, dict[int, dict]]:
+    """For each check name, the highest-id run inside each check suite (the rule never crosses suites)."""
+    best: dict[str, dict[int, dict]] = {}
     for run in runs:
         name = run.get("name")
-        if isinstance(name, str) and (name not in best or run["id"] > best[name]["id"]):
-            best[name] = run
+        suite_id = run["check_suite"]["id"]
+        group = best.setdefault(name, {})
+        if suite_id not in group or run["id"] > group[suite_id]["id"]:
+            group[suite_id] = run
     return best
+
+
+def _verdict(run: dict) -> str | None:
+    """None when the run counts as success, else the reason it does not."""
+    if run.get("status") != "completed":
+        return f"not finished (status={run.get('status')})"
+    if run.get("conclusion") != "success":
+        return f"conclusion={run.get('conclusion')}"
+    return None
 
 
 def evaluate(
@@ -199,25 +257,26 @@ def evaluate(
             problems.setdefault(name, f"source rejected: run {run['id']} {problem[1]}")
         else:
             problems.setdefault(name, f"NOT_VERIFIED provenance: run {run['id']} {problem[1]}")
-    latest = _latest_by_name(clean)
+    latest = _latest_per_suite(clean)
     report: list[str] = []
     ok = True
     for name in required:
-        run = latest.get(name)
+        groups = latest.get(name, {})
         if name in problems:
             report.append(f"FAIL {name}: {problems[name]}")
             ok = False
-        elif run is None:
+        elif not groups:
             report.append(f"FAIL {name}: missing (no check run recorded for this commit)")
             ok = False
-        elif run.get("status") != "completed":
-            report.append(f"FAIL {name}: not finished (status={run.get('status')})")
-            ok = False
-        elif run.get("conclusion") != "success":
-            report.append(f"FAIL {name}: conclusion={run.get('conclusion')}")
-            ok = False
         else:
-            report.append(f"PASS {name}")
+            failures = [(sid, _verdict(run)) for sid, run in sorted(groups.items()) if _verdict(run)]
+            if failures:
+                sid, reason = failures[0]
+                suffix = f" [check suite {sid} of {len(groups)} accepted suites]" if len(groups) > 1 else ""
+                report.append(f"FAIL {name}: {reason}{suffix}")
+                ok = False
+            else:
+                report.append(f"PASS {name}")
     return ok, report
 
 
@@ -278,15 +337,36 @@ def workflow_names_in(directory: Path) -> set[str]:
 
 
 def required_sources(directory: Path, required: Iterable[str] = REQUIRED) -> dict[str, frozenset[str]]:
-    """Map each required check name to the workflow file path(s) that define it (``.github/workflows/<file>``).
+    """Which workflow files under ``directory`` define each required name (``.github/workflows/<file>``).
 
-    A name no workflow defines is absent from the result, which makes its provenance NOT_VERIFIED.
+    Descriptive only. The allowlist used for acceptance is ``REQUIRED_SOURCES``; this is what
+    ``check_workflow_contract`` compares it against.
     """
     found: dict[str, set[str]] = {}
     for path in sorted(directory.glob("*.yml")):
         for name in workflow_job_names(path.read_text(encoding="utf-8")):
             found.setdefault(name, set()).add(f".github/workflows/{path.name}")
     return {name: frozenset(found[name]) for name in required if name in found}
+
+
+def check_workflow_contract(
+    directory: Path, pinned: dict[str, frozenset[str]] = REQUIRED_SOURCES, required: Iterable[str] = REQUIRED
+) -> None:
+    """Raise InputError unless every required name is defined by exactly its pinned workflow file(s).
+
+    Catches a renamed job, a required name defined by a second workflow file, and a missing definition.
+    """
+    actual = required_sources(directory, required)
+    problems = []
+    for name in required:
+        want = pinned.get(name)
+        got = actual.get(name, frozenset())
+        if want is None:
+            problems.append(f"{name!r}: no pinned workflow source in this tool")
+        elif got != want:
+            problems.append(f"{name!r}: defined by {sorted(got)}, pinned {sorted(want)}")
+    if problems:
+        raise InputError("workflow contract differs from the pinned one: " + "; ".join(problems))
 
 
 def _read(arg: str) -> object:
@@ -301,6 +381,9 @@ FLAGS = (
     "--expected-sha",
     "--expected-app-id",
     "--expected-app-slug",
+    "--expected-event",
+    "--expected-branch",
+    "--expected-repo",
 )
 
 
@@ -329,8 +412,15 @@ def main(argv: list[str]) -> int:
         workflows_dir = Path(pairs["--workflows-dir"])
         if not workflows_dir.is_dir():
             raise InputError(f"workflows directory not found: {workflows_dir}")
+        check_workflow_contract(workflows_dir)
         provenance = Provenance.build(
-            app_id, pairs["--expected-app-slug"], _read(pairs["--workflow-runs-json"]), required_sources(workflows_dir)
+            app_id,
+            pairs["--expected-app-slug"],
+            _read(pairs["--workflow-runs-json"]),
+            REQUIRED_SOURCES,
+            pairs["--expected-event"],
+            pairs["--expected-branch"],
+            pairs["--expected-repo"],
         )
         ok, report = evaluate(_read(pairs["--checks-json"]), pairs["--expected-sha"], provenance)
     except (OSError, json.JSONDecodeError, InputError) as error:
