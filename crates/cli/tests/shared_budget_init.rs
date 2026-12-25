@@ -325,6 +325,39 @@ fn help_forms_print_usage_to_stdout_and_exit_zero() {
     assert!(!env.state_path().join("shared-budget.json").exists());
 }
 
+/// The dashboard rule (ADR 0026, `honesty.spec.ts`) is that the whole word
+/// `bill` never reaches a user as a description of Libra's amounts. The CLI
+/// text says "provider billing", the same as the dashboard wording.
+fn has_whole_word_bill(text: &str) -> bool {
+    text.split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|w| w.eq_ignore_ascii_case("bill"))
+}
+
+#[test]
+fn init_and_help_text_never_contain_the_whole_word_bill() {
+    let env = Env::new();
+    let init = env.run(&init_args("200", "Asia/Taipei"));
+    assert!(init.status.success(), "{init:?}");
+    let init_text = text(&init.stdout);
+    assert!(!has_whole_word_bill(&init_text), "{init_text}");
+    assert!(
+        init_text.contains("never provider billing or a quota"),
+        "the caveat is kept, reworded: {init_text}"
+    );
+    for form in ["--help", "-h", "help"] {
+        let out = env.run(&["shared-budget", form]);
+        assert_eq!(out.status.code(), Some(0), "{form}: {out:?}");
+        let stdout = text(&out.stdout);
+        assert!(!has_whole_word_bill(&stdout), "{form}: {stdout}");
+        assert!(
+            stdout.contains("never provider billing or a quota"),
+            "{form}: {stdout}"
+        );
+    }
+    assert!(has_whole_word_bill("not a provider bill"));
+    assert!(!has_whole_word_bill("provider billing, billed"));
+}
+
 #[test]
 fn a_missing_or_unknown_subcommand_is_still_a_usage_error() {
     let env = Env::new();
