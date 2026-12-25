@@ -27,7 +27,7 @@ info:
     - At most 4 reads run at once; further API requests get `503` (`busy`).
     - Responses carry `Cache-Control: no-store` and
       `X-Content-Type-Options: nosniff`. HTML assets carry
-      `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`
+      `Content-Security-Policy: default-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`
       and `Referrer-Policy: no-referrer`.
     - The server never writes the ledger, never spawns the daemon, and holds
       no HTTP client.

@@ -2240,7 +2240,7 @@ mod tests {
         assert!(limits.contains("in-turn overshoot"));
         assert!(limits.contains("Codex route has no budget gate"));
         assert!(limits.contains("no gateway hard cap"));
-        assert!(limits.contains("never a provider bill or quota"));
+        assert!(limits.contains("never provider billing or a quota"));
     }
 
     #[test]

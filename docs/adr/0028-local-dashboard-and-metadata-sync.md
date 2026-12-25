@@ -95,7 +95,7 @@ Facts this ADR builds on (checked against the tree at `origin/main` 323e395):
 | Static assets | `index.html` and `/assets/*` are served **without** the token (`security: []` in the OpenAPI): the browser must load the page before script can read the fragment. They contain no data; every data route is under `/api/*` and requires the token |
 | DNS rebinding | `Host` header allowlist (`127.0.0.1:<port>`, `[::1]:<port>`, and `localhost:<port>` only if the listener also bound loopback); anything else, **including a missing `Host` header**, fails closed with `421` |
 | Cross-site requests | `GET` and `HEAD` only; every other method `405`; no CORS headers; a foreign `Origin` is rejected `403` |
-| Content injection | `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`; `X-Content-Type-Options: nosniff`; `Referrer-Policy: no-referrer`; API responses `Cache-Control: no-store` |
+| Content injection | `Content-Security-Policy: default-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`; `X-Content-Type-Options: nosniff`; `Referrer-Policy: no-referrer`; API responses `Cache-Control: no-store` |
 | Resource exhaustion | caps on header size, header count, request-line length, concurrent connections, and read/idle timeouts |
 
 The token is a per-run capability, not a credential: it is generated in
