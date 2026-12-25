@@ -517,8 +517,10 @@ fn sqlite3_exec(db: &Path, sql: &str) {
 
 /// Runs `sql` against `db` with `sqlite3 -readonly` and returns each
 /// resulting row as one `String` (sqlite3's default `-list` output, one
-/// column per query here so no further splitting is needed).
-fn sqlite3_query(db: &Path, sql: &str) -> Vec<String> {
+/// column per query here so no further splitting is needed). Returns the
+/// sqlite3 stderr when the query fails, so a caller racing the daemon's
+/// migrations can decide whether to retry.
+fn sqlite3_try_query(db: &Path, sql: &str) -> Result<Vec<String>, String> {
     let out = Command::new("sqlite3")
         .arg("-readonly")
         .arg(db)
@@ -526,15 +528,18 @@ fn sqlite3_query(db: &Path, sql: &str) -> Vec<String> {
         .output()
         .unwrap_or_else(|e| panic!("sqlite3 query failed: {e}"));
     if !out.status.success() {
-        panic!(
-            "sqlite3 query {sql:?} against {db:?} failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        return Err(String::from_utf8_lossy(&out.stderr).into_owned());
     }
-    String::from_utf8_lossy(&out.stdout)
+    Ok(String::from_utf8_lossy(&out.stdout)
         .lines()
         .map(|l| l.to_string())
-        .collect()
+        .collect())
+}
+
+/// [`sqlite3_try_query`], panicking on failure.
+fn sqlite3_query(db: &Path, sql: &str) -> Vec<String> {
+    sqlite3_try_query(db, sql)
+        .unwrap_or_else(|stderr| panic!("sqlite3 query {sql:?} against {db:?} failed: {stderr}"))
 }
 
 fn sha256_file(path: &Path) -> String {
@@ -1039,18 +1044,27 @@ pub fn read_pidfile_as_root(state_dir: &str) -> Option<String> {
 /// which must use [`LedgerSnapshot::capture`] instead so a concurrent
 /// WAL write can never make two reads of "the same" state disagree.
 /// Retries briefly: the positive control's `Preflight` and this query
-/// can race the daemon's own commit.
+/// can race the daemon's own commit, and the daemon creates
+/// `ledger.sqlite3` before its migrations finish, so a query in that window
+/// fails with `no such table`. A failing query is retried until the
+/// deadline and then panics with the last sqlite3 error, so a persistent
+/// failure (bad SQL, unreadable file) is never silently turned into "no rows".
 pub fn query_live(state_dir: &str, sql: &str) -> Vec<String> {
     let db = Path::new(state_dir).join("ledger.sqlite3");
     let deadline = Instant::now() + Duration::from_secs(5);
+    let mut last_error: Option<String> = None;
     loop {
         if db.exists() {
-            let rows = sqlite3_query(&db, sql);
-            if !rows.is_empty() {
-                return rows;
+            match sqlite3_try_query(&db, sql) {
+                Ok(rows) if !rows.is_empty() => return rows,
+                Ok(_) => last_error = None,
+                Err(stderr) => last_error = Some(stderr),
             }
         }
         if Instant::now() >= deadline {
+            if let Some(stderr) = last_error {
+                panic!("sqlite3 query {sql:?} against {db:?} still failing after 5s: {stderr}");
+            }
             return Vec::new();
         }
         std::thread::sleep(Duration::from_millis(50));
