@@ -1,0 +1,174 @@
+"""Tests for scripts/ci-local.sh (HORO-3141 LG04-T05). Offline; stand-in steps; no deletion.
+
+The script is driven with a small steps file of stand-in commands, so no cargo build
+or install runs. Fixtures live in fresh directories that are kept afterwards.
+"""
+
+import re
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "scripts" / "ci-local.sh"
+HELPER = ROOT / "scripts" / "ci-local-first-install.sh"
+WORKFLOWS = ROOT / ".github" / "workflows"
+
+OK_TESTS = "sh -c 'echo \"test result: ok. 4 passed; 0 failed; 0 ignored\"'"
+
+
+def fresh_dir() -> Path:
+    return Path(tempfile.mkdtemp(prefix="libra-ci-local-test-"))
+
+
+def run_script(steps: str | None, *extra: str, result: Path | None = None):
+    work = fresh_dir()
+    args = ["sh", str(SCRIPT)]
+    if steps is not None:
+        steps_file = work / "steps.txt"
+        steps_file.write_text(steps, encoding="utf-8")
+        args += ["--steps-file", str(steps_file)]
+    result = result if result is not None else work / "result.txt"
+    args += ["--result", str(result), *extra]
+    done = subprocess.run(args, cwd=ROOT, capture_output=True, text=True, check=False)
+    return done, result
+
+
+class Statuses(unittest.TestCase):
+    def test_all_steps_pass_gives_exit_zero_and_a_complete_result_file(self):
+        done, result = run_script(f"one|T|{OK_TESTS}\ntwo|-|true\n")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        text = result.read_text(encoding="utf-8")
+        self.assertIn("PASS one exit=0 tests_passed=4 tests_failed=0", text)
+        self.assertIn("PASS two exit=0", text)
+        self.assertIn("summary PASS=2 FAIL=0 NOT_RUN=0 tests_passed=4 tests_failed=0", text)
+
+    def test_result_file_records_commit_tool_versions_and_test_counts(self):
+        _, result = run_script(f"one|T|{OK_TESTS}\n")
+        text = result.read_text(encoding="utf-8")
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=True)
+        self.assertIn(f"commit={head.stdout.strip()}", text)
+        for key in ("cargo=", "rustc=", "python3=", "dirty_files=", "started=", "finished="):
+            self.assertIn(key, text)
+        self.assertRegex(text, r"tests_passed=4 tests_failed=0\n")
+
+    def test_a_failing_step_is_FAIL_and_the_exit_status_is_non_zero(self):
+        done, result = run_script("good|-|true\nbad|-|sh -c 'exit 3'\nafter|-|true\n")
+        self.assertEqual(done.returncode, 1)
+        text = result.read_text(encoding="utf-8")
+        self.assertIn("FAIL bad exit=3", text)
+        self.assertIn("PASS after exit=0", text, "later steps still run after a failure")
+        self.assertIn("summary PASS=2 FAIL=1 NOT_RUN=0", text)
+
+    def test_a_step_whose_tool_is_missing_is_NOT_RUN_and_the_exit_status_is_non_zero(self):
+        done, result = run_script("good|-|true\nghost|-|libra-no-such-tool-xyz --flag\n")
+        self.assertEqual(done.returncode, 1)
+        text = result.read_text(encoding="utf-8")
+        self.assertIn("NOT_RUN ghost reason=tool-missing:libra-no-such-tool-xyz", text)
+        self.assertIn("summary PASS=1 FAIL=0 NOT_RUN=1", text)
+
+    def test_every_recorded_step_status_is_exactly_pass_fail_or_not_run(self):
+        _, result = run_script("a|-|true\nb|-|sh -c 'exit 1'\nc|-|libra-no-such-tool-xyz\n")
+        statuses = {line.split()[0] for line in result.read_text(encoding="utf-8").splitlines() if re.match(r"^(PASS|FAIL|NOT_RUN) ", line)}
+        self.assertEqual(statuses, {"PASS", "FAIL", "NOT_RUN"})
+
+    def test_a_test_step_that_passes_zero_tests_fails(self):
+        done, result = run_script("silent|T|true\n")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("FAIL silent exit=0 reason=zero-tests-passed", result.read_text(encoding="utf-8"))
+
+    def test_test_counts_are_summed_across_result_lines_and_steps(self):
+        steps = (
+            "a|T|sh -c 'echo \"test result: ok. 3 passed; 0 failed; 0 ignored\"; echo \"test result: ok. 5 passed; 0 failed\"'\n"
+            "b|T|sh -c 'echo \"test result: FAILED. 1 passed; 2 failed\"; exit 101'\n"
+        )
+        done, result = run_script(steps)
+        self.assertEqual(done.returncode, 1)
+        text = result.read_text(encoding="utf-8")
+        self.assertIn("PASS a exit=0 tests_passed=8 tests_failed=0", text)
+        self.assertIn("FAIL b exit=101 tests_passed=1 tests_failed=2", text)
+        self.assertIn("tests_passed=9 tests_failed=2", text)
+
+    def test_an_existing_result_file_is_never_overwritten(self):
+        existing = fresh_dir() / "result.txt"
+        existing.write_text("evidence from an earlier run\n", encoding="utf-8")
+        done, _ = run_script("a|-|true\n", result=existing)
+        self.assertEqual(done.returncode, 2)
+        self.assertEqual(existing.read_text(encoding="utf-8"), "evidence from an earlier run\n")
+
+    def test_step_logs_are_kept_next_to_the_result(self):
+        _, result = run_script("a|-|sh -c 'echo marker-output'\n")
+        log = Path(f"{result}.log.a")
+        self.assertTrue(log.exists())
+        self.assertIn("marker-output", log.read_text(encoding="utf-8"))
+
+    def test_bad_usage_exits_two(self):
+        done = subprocess.run(["sh", str(SCRIPT), "--bogus"], cwd=ROOT, capture_output=True, text=True, check=False)
+        self.assertEqual(done.returncode, 2)
+
+
+class WiringDrift(unittest.TestCase):
+    """The script and the workflows must not silently diverge. ci.yml is not changed here;
+    these tests fail if a CI command is added, changed or dropped without this script."""
+
+    @staticmethod
+    def listed() -> dict[str, str]:
+        out = subprocess.run(["sh", str(SCRIPT), "--list"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+        steps = {}
+        for line in out.splitlines():
+            step_id, _flags, command = line.split("\t", 2)
+            steps[step_id] = command
+        return steps
+
+    @staticmethod
+    def single_line_runs(workflow: str) -> list[str]:
+        text = (WORKFLOWS / workflow).read_text(encoding="utf-8")
+        return [m.group(1).strip() for m in re.finditer(r"^\s+(?:- name: .*\n\s+)?(?:- )?run: (cargo [^\n|>]+)$", text, re.M)]
+
+    def test_the_required_steps_exist_in_the_documented_order(self):
+        ids = list(self.listed())
+        self.assertEqual(
+            ids,
+            ["fmt", "clippy", "build", "test", "doctest", "preserve_order", "trusted_clippy", "trusted_test",
+             "first_install", "site", "release_status", "public_product"],
+        )
+
+    def test_the_acceptance_named_items_are_present(self):
+        steps = self.listed()
+        self.assertIn("cargo test --workspace --doc", steps["doctest"])
+        self.assertIn("--features trusted-principal", steps["trusted_test"])
+        self.assertIn("ci-local-first-install.sh", steps["first_install"])
+        self.assertTrue(HELPER.exists())
+
+    def test_every_single_line_cargo_command_in_ci_and_the_trusted_principal_job_is_in_the_script(self):
+        commands = set(self.listed().values())
+        expected = self.single_line_runs("ci.yml") + [
+            c for c in self.single_line_runs("two-principal-harness.yml") if "trusted-principal" in c
+        ]
+        self.assertGreaterEqual(len(expected), 6, expected)
+        missing = [c for c in expected if c not in commands]
+        self.assertEqual(missing, [], f"CI cargo commands that scripts/ci-local.sh does not run: {missing}")
+
+    def test_the_script_runs_the_non_cargo_ci_steps_too(self):
+        text = SCRIPT.read_text(encoding="utf-8") + HELPER.read_text(encoding="utf-8")
+        ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+        for token in ("scripts/install.sh", "tools/build_site.py", "tools/check_release_status.py",
+                      "tools/check_public_product.py", "tools.test_release_status", "tools.test_check_public_product",
+                      "hook user-prompt-submit", "doctor --json", "mdbook --version 0.5.2"):
+            self.assertIn(token, ci, f"ci.yml no longer contains {token!r}; update this test and the script together")
+            self.assertIn(token, text, f"scripts/ci-local.sh no longer covers {token!r}")
+
+    def test_the_first_install_helper_never_deletes_anything_and_isolates_home(self):
+        text = HELPER.read_text(encoding="utf-8")
+        self.assertNotRegex(text, r"\brm\b")
+        for token in ('HOME="$root/home"', 'CARGO_HOME="$root/cargo"', "LIBRA_GOVERNOR_STATE_DIR", "LIBRA_GOVERNOR_CLAUDE_DIR"):
+            self.assertIn(token, text)
+
+    def test_the_script_itself_never_deletes_or_signals(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        self.assertNotRegex(text, r"\brm\b|\bkill\b|pkill|killall|\btruncate\b")
+
+
+if __name__ == "__main__":
+    unittest.main()
