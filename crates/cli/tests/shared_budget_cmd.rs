@@ -497,6 +497,20 @@ fn export_writes_the_documented_schema_with_a_verifiable_hash_and_private_perms(
         ])
     );
     assert_eq!(body["schema"], "libra.shared-budget-export.v1");
+    // The export's human-readable guarantee uses the same wording as the CLI
+    // and dashboard: "provider billing", never the whole word "bill", with both
+    // caveats kept (estimate, and not a hard spending cap).
+    let guarantee = body["guarantee"].as_str().expect("guarantee is a string");
+    assert_eq!(
+        guarantee,
+        "cooperative local accounting estimate; not provider billing and not a hard spending cap"
+    );
+    assert!(
+        !guarantee
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|w| w.eq_ignore_ascii_case("bill")),
+        "{guarantee}"
+    );
     assert_eq!(body["basis"], "libra-accounted-usd-list-price-equivalent");
     assert_eq!(body["transport_policy"], "local_only");
     assert_eq!(body["id_mode"], "raw");

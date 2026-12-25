@@ -89,7 +89,7 @@ const HELP: &str = "Usage:\n  \
 pub const EXPORT_SCHEMA: &str = "libra.shared-budget-export.v1";
 pub const PRUNE_SCHEMA: &str = "libra.shared-budget-prune.v1";
 const GUARANTEE: &str =
-    "cooperative local accounting estimate; not a provider bill and not a hard spending cap";
+    "cooperative local accounting estimate; not provider billing and not a hard spending cap";
 
 fn usage_error(message: &str) -> i32 {
     eprintln!("libra-governor shared-budget: {message}\n\n{HELP}");
