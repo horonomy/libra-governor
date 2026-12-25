@@ -239,6 +239,134 @@ pub fn run_as_with_stdin(
         .unwrap_or_else(|e| panic!("failed to wait on {program} as {}: {e}", principal.name))
 }
 
+/// Which condition a readiness wait was on when it ended.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum ReadinessPhase {
+    Socket,
+    Ledger,
+}
+
+/// How a daemon readiness wait ended. A timeout is never reported as
+/// `Ready`, and a daemon that exited on its own is `ProcessExited`, not
+/// `TimedOut`. Nothing here stops a process or removes a file; what to do
+/// with a daemon that is not ready is the caller's decision.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Readiness {
+    Ready,
+    ProcessExited {
+        status: Option<i32>,
+        phase: ReadinessPhase,
+    },
+    TimedOut {
+        phase: ReadinessPhase,
+        waited: Duration,
+    },
+}
+
+/// What a readiness wait needs from the outside world, so tests can supply a
+/// fake clock and scripted answers.
+trait ReadinessProbe {
+    /// Time since the wait started.
+    fn elapsed(&mut self) -> Duration;
+    fn sleep(&mut self, d: Duration);
+    fn socket_accepts(&mut self) -> bool;
+    fn ledger_exists(&mut self) -> bool;
+    /// `Some(status)` once the child has exited. Observes only (`try_wait`);
+    /// never signals.
+    fn child_exit(&mut self) -> Option<Option<i32>>;
+}
+
+const READY_POLL: Duration = Duration::from_millis(50);
+/// The ledger gets at least this long after the socket, even when the socket
+/// used most of the timeout.
+const LEDGER_GRACE: Duration = Duration::from_secs(2);
+
+/// Waits until `ready` is true, but only counts an observation that finished
+/// within `deadline`: the elapsed time is read after the probe returns, so a
+/// slow probe that answers late is a timeout, not a success. Each sleep is
+/// capped by the remaining budget, so the last probe lands exactly on the
+/// deadline instead of after it. A daemon exit is checked before every probe
+/// and wins over readiness. Returns the elapsed time of the successful
+/// observation.
+fn wait_phase<P: ReadinessProbe>(
+    p: &mut P,
+    phase: ReadinessPhase,
+    deadline: Duration,
+    poll: Duration,
+    ready: fn(&mut P) -> bool,
+) -> Result<Duration, Readiness> {
+    loop {
+        if let Some(status) = p.child_exit() {
+            return Err(Readiness::ProcessExited { status, phase });
+        }
+        let observed = ready(p);
+        let at = p.elapsed();
+        if observed && at <= deadline {
+            return Ok(at);
+        }
+        if at >= deadline {
+            return Err(Readiness::TimedOut { phase, waited: at });
+        }
+        p.sleep(poll.min(deadline - at));
+    }
+}
+
+fn wait_ready<P: ReadinessProbe>(
+    p: &mut P,
+    socket_timeout: Duration,
+    ledger_grace: Duration,
+    poll: Duration,
+) -> Readiness {
+    let socket_at = match wait_phase(
+        p,
+        ReadinessPhase::Socket,
+        socket_timeout,
+        poll,
+        P::socket_accepts,
+    ) {
+        Ok(at) => at,
+        Err(outcome) => return outcome,
+    };
+    // The socket can accept before the daemon has created its ledger, so the
+    // ledger has its own budget: at least `ledger_grace` after the socket.
+    let ledger_deadline = socket_timeout.max(socket_at + ledger_grace);
+    match wait_phase(
+        p,
+        ReadinessPhase::Ledger,
+        ledger_deadline,
+        poll,
+        P::ledger_exists,
+    ) {
+        Ok(_) => Readiness::Ready,
+        Err(outcome) => outcome,
+    }
+}
+
+struct DaemonProbe<'a> {
+    started: Instant,
+    socket: PathBuf,
+    ledger: PathBuf,
+    child: &'a mut Child,
+}
+
+impl ReadinessProbe for DaemonProbe<'_> {
+    fn elapsed(&mut self) -> Duration {
+        self.started.elapsed()
+    }
+    fn sleep(&mut self, d: Duration) {
+        std::thread::sleep(d);
+    }
+    fn socket_accepts(&mut self) -> bool {
+        UnixStream::connect(&self.socket).is_ok()
+    }
+    fn ledger_exists(&mut self) -> bool {
+        self.ledger.exists()
+    }
+    fn child_exit(&mut self) -> Option<Option<i32>> {
+        self.child.try_wait().ok().flatten().map(|s| s.code())
+    }
+}
+
 /// A running `libra-governor daemon run` process, launched as a
 /// principal via [`command_as`] (never detached — this struct owns the
 /// [`Child`], so its pid is authoritative for every `/proc`, `kill` and
@@ -251,8 +379,12 @@ pub struct DaemonProcess {
 
 impl DaemonProcess {
     /// Starts `libra-governor daemon run` as `principal`, pinned to
-    /// `state_dir` via `LIBRA_GOVERNOR_STATE_DIR`, and blocks until its
-    /// Unix socket accepts a connection or `timeout` elapses.
+    /// `state_dir` via `LIBRA_GOVERNOR_STATE_DIR`, and blocks until its Unix
+    /// socket accepts a connection and its `ledger.sqlite3` exists. Panics,
+    /// naming the outcome, if the daemon exits on its own or is still not
+    /// ready after `timeout` (the ledger gets a short grace beyond it). A
+    /// daemon that is not ready is left running, so discard the container
+    /// after such a failure.
     pub fn start(principal: &Principal, state_dir: &str, home: &str, timeout: Duration) -> Self {
         Self::start_with_envs(
             principal,
@@ -283,7 +415,7 @@ impl DaemonProcess {
     ) -> Self {
         assert_disposable();
         let mut cmd = command_as(principal, PROVIDER_BINARY, &["daemon", "run"], envs);
-        let child = cmd
+        let mut child = cmd
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -292,19 +424,39 @@ impl DaemonProcess {
         let pid = child.id();
 
         let socket_path = Path::new(state_dir).join("daemon.sock");
-        let deadline = Instant::now() + timeout;
-        loop {
-            if std::os::unix::net::UnixStream::connect(&socket_path).is_ok() {
-                break;
-            }
-            if Instant::now() >= deadline {
-                panic!(
-                    "daemon (pid {pid}, principal {}) never accepted a \
-                     connection at {socket_path:?} within {timeout:?}",
-                    principal.name
+        let ledger = Path::new(state_dir).join("ledger.sqlite3");
+        // Ready means the socket accepts AND the ledger file exists: tests
+        // assert on the ledger right after `start`. A daemon that is not ready
+        // is reported, never stopped, by the harness: it stays running until
+        // the container is torn down.
+        let outcome = {
+            let mut probe = DaemonProbe {
+                started: Instant::now(),
+                socket: socket_path.clone(),
+                ledger: ledger.clone(),
+                child: &mut child,
+            };
+            wait_ready(&mut probe, timeout, LEDGER_GRACE, READY_POLL)
+        };
+        match outcome {
+            Readiness::Ready => {}
+            Readiness::ProcessExited { status, phase } => {
+                let how = status.map_or_else(
+                    || "no exit code (ended by a signal)".to_string(),
+                    |code| format!("exit code {code}"),
                 );
+                panic!(
+                    "daemon (pid {pid}, principal {}) exited on its own with {how} \
+                     while the harness waited for its {phase:?} ({socket_path:?}, {ledger:?})",
+                    principal.name
+                )
             }
-            std::thread::sleep(Duration::from_millis(50));
+            Readiness::TimedOut { phase, waited } => panic!(
+                "daemon (pid {pid}, principal {}) is still running but its {phase:?} was not \
+                 ready after {waited:?} (timeout {timeout:?}; {socket_path:?}, {ledger:?}); \
+                 the harness leaves it running",
+                principal.name
+            ),
         }
 
         Self {
@@ -502,7 +654,11 @@ fn tempfile_dir() -> PathBuf {
 
 #[cfg(test)]
 fn sqlite3_exec(db: &Path, sql: &str) {
+    // A concurrent read-only poll (query_live) can hold the shared lock at the
+    // moment of this write; wait for it instead of failing with "database is locked".
     let out = Command::new("sqlite3")
+        .arg("-cmd")
+        .arg(".timeout 5000")
         .arg(db)
         .arg(sql)
         .output()
@@ -517,8 +673,10 @@ fn sqlite3_exec(db: &Path, sql: &str) {
 
 /// Runs `sql` against `db` with `sqlite3 -readonly` and returns each
 /// resulting row as one `String` (sqlite3's default `-list` output, one
-/// column per query here so no further splitting is needed).
-fn sqlite3_query(db: &Path, sql: &str) -> Vec<String> {
+/// column per query here so no further splitting is needed). Returns the
+/// sqlite3 stderr when the query fails, so a caller racing the daemon's
+/// migrations can decide whether to retry.
+fn sqlite3_try_query(db: &Path, sql: &str) -> Result<Vec<String>, String> {
     let out = Command::new("sqlite3")
         .arg("-readonly")
         .arg(db)
@@ -526,15 +684,18 @@ fn sqlite3_query(db: &Path, sql: &str) -> Vec<String> {
         .output()
         .unwrap_or_else(|e| panic!("sqlite3 query failed: {e}"));
     if !out.status.success() {
-        panic!(
-            "sqlite3 query {sql:?} against {db:?} failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        return Err(String::from_utf8_lossy(&out.stderr).into_owned());
     }
-    String::from_utf8_lossy(&out.stdout)
+    Ok(String::from_utf8_lossy(&out.stdout)
         .lines()
         .map(|l| l.to_string())
-        .collect()
+        .collect())
+}
+
+/// [`sqlite3_try_query`], panicking on failure.
+fn sqlite3_query(db: &Path, sql: &str) -> Vec<String> {
+    sqlite3_try_query(db, sql)
+        .unwrap_or_else(|stderr| panic!("sqlite3 query {sql:?} against {db:?} failed: {stderr}"))
 }
 
 fn sha256_file(path: &Path) -> String {
@@ -1039,18 +1200,35 @@ pub fn read_pidfile_as_root(state_dir: &str) -> Option<String> {
 /// which must use [`LedgerSnapshot::capture`] instead so a concurrent
 /// WAL write can never make two reads of "the same" state disagree.
 /// Retries briefly: the positive control's `Preflight` and this query
-/// can race the daemon's own commit.
+/// can race the daemon's own commit, and the daemon creates
+/// `ledger.sqlite3` before its migrations finish, so a query in that window
+/// fails with `no such table`. A failing query is retried until the
+/// deadline and then panics with the last sqlite3 error, so a persistent
+/// failure (bad SQL, unreadable file) is never silently turned into "no rows".
 pub fn query_live(state_dir: &str, sql: &str) -> Vec<String> {
+    query_live_within(state_dir, sql, Duration::from_secs(5))
+}
+
+/// [`query_live`] with an explicit retry window, so a test can exercise the
+/// deadline behaviour without waiting five seconds.
+fn query_live_within(state_dir: &str, sql: &str, window: Duration) -> Vec<String> {
     let db = Path::new(state_dir).join("ledger.sqlite3");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + window;
+    let mut last_error: Option<String> = None;
     loop {
         if db.exists() {
-            let rows = sqlite3_query(&db, sql);
-            if !rows.is_empty() {
-                return rows;
+            match sqlite3_try_query(&db, sql) {
+                Ok(rows) if !rows.is_empty() => return rows,
+                Ok(_) => last_error = None,
+                Err(stderr) => last_error = Some(stderr),
             }
         }
         if Instant::now() >= deadline {
+            if let Some(stderr) = last_error {
+                panic!(
+                    "sqlite3 query {sql:?} against {db:?} still failing after {window:?}: {stderr}"
+                );
+            }
             return Vec::new();
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -1065,6 +1243,7 @@ mod snapshot_tests {
     /// snapshot taken in that window must wait for the schema instead of
     /// failing with `no such table`.
     #[test]
+    #[ignore = "removes its scratch directories (copy_ledger_when_schema_complete and the test itself), which the no-deletion hold forbids outside the disposable container"]
     fn a_snapshot_waits_for_the_schema_a_late_migration_creates() {
         let dir = std::env::temp_dir().join(format!(
             "tp-harness-schema-wait-{}-{}",
@@ -1101,5 +1280,332 @@ mod snapshot_tests {
         assert!(tables.contains(&"task_budget_renewals".to_string()));
         let _ = std::fs::remove_dir_all(&scratch);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A unique directory that is kept after the test (retained fixtures: no
+    /// deletion, even in tests). The path is printed so a failure can be
+    /// inspected.
+    struct ScratchDir(PathBuf);
+
+    impl ScratchDir {
+        fn new(tag: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "tp-harness-{tag}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            eprintln!("retained fixture directory: {}", dir.display());
+            Self(dir)
+        }
+
+        fn state_dir(&self) -> &str {
+            self.0.to_str().unwrap()
+        }
+
+        fn db(&self) -> PathBuf {
+            self.0.join("ledger.sqlite3")
+        }
+    }
+
+    /// t05b's first `task_count` can run while the daemon has created the
+    /// ledger file but not yet the `tasks` table. The query must wait for the
+    /// table instead of panicking with `no such table`.
+    #[test]
+    fn query_live_waits_for_a_table_a_late_migration_creates() {
+        let scratch = ScratchDir::new("query-live-late");
+        sqlite3_exec(
+            &scratch.db(),
+            "CREATE TABLE schema_migrations (version INTEGER);",
+        );
+        let late = scratch.db();
+        let migrator = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            sqlite3_exec(
+                &late,
+                "CREATE TABLE tasks (id INTEGER); INSERT INTO tasks VALUES (1);",
+            );
+        });
+
+        let rows = query_live_within(
+            scratch.state_dir(),
+            "SELECT COUNT(*) FROM tasks;",
+            Duration::from_secs(10),
+        );
+        migrator.join().unwrap();
+        assert_eq!(rows, vec!["1".to_string()]);
+    }
+
+    /// A query that can never succeed (the table is never created) must stay
+    /// loud: it panics with the sqlite error once the window closes, and is
+    /// not turned into an empty result.
+    #[test]
+    #[should_panic(expected = "still failing")]
+    fn query_live_panics_with_the_sqlite_error_when_the_failure_persists() {
+        let scratch = ScratchDir::new("query-live-persistent");
+        sqlite3_exec(
+            &scratch.db(),
+            "CREATE TABLE schema_migrations (version INTEGER);",
+        );
+        let _ = query_live_within(
+            scratch.state_dir(),
+            "SELECT COUNT(*) FROM tasks;",
+            Duration::from_millis(400),
+        );
+    }
+
+    /// A valid query over an empty table keeps its old meaning: no rows, no
+    /// panic, after the window.
+    #[test]
+    fn query_live_returns_no_rows_for_an_empty_table() {
+        let scratch = ScratchDir::new("query-live-empty");
+        sqlite3_exec(&scratch.db(), "CREATE TABLE tasks (id INTEGER);");
+        let rows = query_live_within(
+            scratch.state_dir(),
+            "SELECT id FROM tasks;",
+            Duration::from_millis(300),
+        );
+        assert!(rows.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod readiness_tests {
+    use super::*;
+
+    /// Scripted fake: time advances through `sleep` and, when `probe_cost` is
+    /// set, through each socket/ledger probe (a slow probe that answers late).
+    struct Fake {
+        now: Duration,
+        probe_cost: Duration,
+        socket_after: Option<Duration>,
+        ledger_after: Option<Duration>,
+        exit_after: Option<(Duration, Option<i32>)>,
+        sleeps: u32,
+        slept: Vec<Duration>,
+    }
+
+    impl Fake {
+        fn new() -> Self {
+            Self {
+                now: Duration::ZERO,
+                probe_cost: Duration::ZERO,
+                socket_after: None,
+                ledger_after: None,
+                exit_after: None,
+                sleeps: 0,
+                slept: Vec::new(),
+            }
+        }
+    }
+
+    impl ReadinessProbe for Fake {
+        fn elapsed(&mut self) -> Duration {
+            self.now
+        }
+        fn sleep(&mut self, d: Duration) {
+            self.now += d;
+            self.sleeps += 1;
+            self.slept.push(d);
+        }
+        fn socket_accepts(&mut self) -> bool {
+            self.now += self.probe_cost;
+            self.socket_after.is_some_and(|t| self.now >= t)
+        }
+        fn ledger_exists(&mut self) -> bool {
+            self.now += self.probe_cost;
+            self.ledger_after.is_some_and(|t| self.now >= t)
+        }
+        fn child_exit(&mut self) -> Option<Option<i32>> {
+            self.exit_after
+                .and_then(|(t, s)| (self.now >= t).then_some(s))
+        }
+    }
+
+    const S: Duration = Duration::from_secs(10);
+    const G: Duration = Duration::from_secs(2);
+    const P: Duration = Duration::from_millis(50);
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    #[test]
+    fn ready_when_socket_and_ledger_arrive() {
+        let mut f = Fake::new();
+        f.socket_after = Some(ms(200));
+        f.ledger_after = Some(ms(500));
+        assert_eq!(wait_ready(&mut f, S, G, P), Readiness::Ready);
+    }
+
+    #[test]
+    fn ledger_may_arrive_after_a_slow_socket_within_the_grace() {
+        let mut f = Fake::new();
+        f.socket_after = Some(ms(9_900));
+        f.ledger_after = Some(ms(11_000));
+        assert_eq!(wait_ready(&mut f, S, G, P), Readiness::Ready);
+    }
+
+    #[test]
+    fn a_socket_that_never_opens_times_out_in_the_socket_phase() {
+        let mut f = Fake::new();
+        match wait_ready(&mut f, S, G, P) {
+            Readiness::TimedOut {
+                phase: ReadinessPhase::Socket,
+                waited,
+            } => assert!(waited >= S),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_missing_ledger_times_out_in_the_ledger_phase_and_is_not_ready() {
+        let mut f = Fake::new();
+        f.socket_after = Some(ms(100));
+        match wait_ready(&mut f, S, G, P) {
+            Readiness::TimedOut {
+                phase: ReadinessPhase::Ledger,
+                waited,
+            } => assert!(waited >= S),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_daemon_that_exits_before_the_socket_is_process_exited_with_its_status() {
+        let mut f = Fake::new();
+        f.exit_after = Some((ms(300), Some(101)));
+        assert_eq!(
+            wait_ready(&mut f, S, G, P),
+            Readiness::ProcessExited {
+                status: Some(101),
+                phase: ReadinessPhase::Socket
+            }
+        );
+        assert!(f.now < S, "reported at the exit, not after the timeout");
+    }
+
+    #[test]
+    fn a_daemon_that_exits_between_socket_and_ledger_is_process_exited_in_the_ledger_phase() {
+        let mut f = Fake::new();
+        f.socket_after = Some(ms(100));
+        f.exit_after = Some((ms(400), None));
+        assert_eq!(
+            wait_ready(&mut f, S, G, P),
+            Readiness::ProcessExited {
+                status: None,
+                phase: ReadinessPhase::Ledger
+            }
+        );
+    }
+
+    #[test]
+    fn an_exit_wins_over_a_condition_that_became_true_at_the_same_tick() {
+        let mut f = Fake::new();
+        f.socket_after = Some(ms(200));
+        f.ledger_after = Some(ms(200));
+        f.exit_after = Some((ms(200), Some(0)));
+        assert_eq!(
+            wait_ready(&mut f, S, G, P),
+            Readiness::ProcessExited {
+                status: Some(0),
+                phase: ReadinessPhase::Socket
+            }
+        );
+    }
+
+    #[test]
+    fn the_wait_is_bounded_in_sleeps_in_both_phases() {
+        // Socket phase never satisfied.
+        let mut f = Fake::new();
+        let _ = wait_ready(&mut f, ms(100), ms(100), P);
+        assert!(f.sleeps <= 8, "socket phase bounded: {}", f.sleeps);
+        // Socket satisfied, ledger phase never satisfied.
+        let mut g = Fake::new();
+        g.socket_after = Some(ms(0));
+        let _ = wait_ready(&mut g, ms(100), ms(100), P);
+        assert!(g.sleeps <= 8, "ledger phase bounded: {}", g.sleeps);
+    }
+
+    #[test]
+    fn the_final_sleep_is_capped_so_the_last_probe_lands_on_the_deadline() {
+        let mut f = Fake::new();
+        match wait_ready(&mut f, ms(120), ms(100), P) {
+            Readiness::TimedOut {
+                phase: ReadinessPhase::Socket,
+                waited,
+            } => assert_eq!(waited, ms(120)),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(f.slept, vec![ms(50), ms(50), ms(20)]);
+        assert!(f.slept.iter().all(|d| *d <= P), "no sleep exceeds the poll");
+    }
+
+    #[test]
+    fn an_observation_exactly_at_the_deadline_still_counts() {
+        let mut f = Fake::new();
+        f.socket_after = Some(ms(120));
+        f.ledger_after = Some(ms(0));
+        assert_eq!(wait_ready(&mut f, ms(120), ms(100), P), Readiness::Ready);
+    }
+
+    #[test]
+    fn a_socket_observation_that_returns_after_the_deadline_is_a_timeout() {
+        // Each probe takes 300 ms. The probe that finally sees the socket
+        // returns at 10.1 s, after the 10 s budget.
+        let mut f = Fake::new();
+        f.probe_cost = ms(300);
+        f.socket_after = Some(ms(10_050));
+        f.ledger_after = Some(ms(0));
+        match wait_ready(&mut f, S, G, P) {
+            Readiness::TimedOut {
+                phase: ReadinessPhase::Socket,
+                waited,
+            } => assert!(waited > S, "{waited:?}"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_ledger_observation_that_returns_after_its_own_deadline_is_a_timeout() {
+        // Socket answers at 60 ms, so the ledger budget is max(100, 60+100) =
+        // 160 ms (the separate grace). The ledger probe that sees the file
+        // returns at 220 ms, after that budget.
+        let mut f = Fake::new();
+        f.probe_cost = ms(60);
+        f.socket_after = Some(ms(0));
+        f.ledger_after = Some(ms(170));
+        assert_eq!(
+            wait_ready(&mut f, ms(100), ms(100), P),
+            Readiness::TimedOut {
+                phase: ReadinessPhase::Ledger,
+                waited: ms(220)
+            }
+        );
+    }
+
+    #[test]
+    fn the_ledger_keeps_its_own_grace_when_the_socket_used_the_whole_budget() {
+        let mut f = Fake::new();
+        f.socket_after = Some(ms(100));
+        f.ledger_after = Some(ms(190));
+        assert_eq!(wait_ready(&mut f, ms(100), ms(100), P), Readiness::Ready);
+    }
+
+    #[test]
+    fn an_exit_still_wins_after_a_slow_probe() {
+        let mut f = Fake::new();
+        f.probe_cost = ms(300);
+        f.exit_after = Some((ms(250), Some(101)));
+        assert_eq!(
+            wait_ready(&mut f, S, G, P),
+            Readiness::ProcessExited {
+                status: Some(101),
+                phase: ReadinessPhase::Socket
+            }
+        );
     }
 }
