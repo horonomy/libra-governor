@@ -1204,8 +1204,9 @@ mod tests {
         SoftLimitWarning, SHARED_BUDGET_ENFORCEMENT_GATEWAY, SHARED_BUDGET_GUARANTEE_GATEWAY,
     };
 
-    /// ADR 0004 honesty rule: the whole word `bill` must never reach the
-    /// dashboard, which renders this text verbatim.
+    /// Honesty rule (ADR 0026, enforced for the dashboard by
+    /// `web/apps/local-dashboard/e2e/honesty.spec.ts`): the whole word `bill`
+    /// must never reach the dashboard, which renders this text verbatim.
     fn has_whole_word_bill(text: &str) -> bool {
         text.split(|c: char| !c.is_ascii_alphanumeric())
             .any(|w| w.eq_ignore_ascii_case("bill"))
@@ -1218,6 +1219,8 @@ mod tests {
             GUARANTEE_LABEL_GATEWAY.into(),
             USD_MEANING.into(),
             render_human(&Posture::Reported(Box::new(status())), None),
+            // The dashboard reads this JSON, not the human text.
+            render_json(&Posture::Reported(Box::new(status())), None).to_string(),
         ];
         for codex in [false, true] {
             texts.extend(not_covered_for(codex).into_iter().map(String::from));
