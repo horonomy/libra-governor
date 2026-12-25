@@ -333,6 +333,17 @@ fn has_whole_word_bill(text: &str) -> bool {
         .any(|w| w.eq_ignore_ascii_case("bill"))
 }
 
+/// Drops every line that mentions the fixture root. `init` prints the state
+/// path, which sits under a host-chosen temp directory the wording scan must
+/// not judge (a `/home/bill/tmp` component is not product text).
+fn without_fixture_paths(text: &str, root: &Path) -> String {
+    let root = root.to_string_lossy();
+    text.lines()
+        .filter(|line| !line.contains(root.as_ref()))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 #[test]
 fn init_and_help_text_never_contain_the_whole_word_bill() {
     // A fresh, unique, retained fixture: `keep()` disarms the TempDir cleanup,
@@ -361,9 +372,10 @@ fn init_and_help_text_never_contain_the_whole_word_bill() {
     let init = run(&init_args("200", "Asia/Taipei"));
     assert!(init.status.success(), "{init:?}");
     let init_text = text(&init.stdout);
-    assert!(!has_whole_word_bill(&init_text), "{init_text}");
+    let init_prose = without_fixture_paths(&init_text, &root);
+    assert!(!has_whole_word_bill(&init_prose), "{init_prose}");
     assert!(
-        init_text.contains("never provider billing or a quota"),
+        init_prose.contains("never provider billing or a quota"),
         "the caveat is kept, reworded: {init_text}"
     );
     for form in ["--help", "-h", "help"] {
@@ -378,6 +390,16 @@ fn init_and_help_text_never_contain_the_whole_word_bill() {
     }
     assert!(has_whole_word_bill("not a provider bill"));
     assert!(!has_whole_word_bill("provider billing, billed"));
+    // A path component spelled "bill" is not product wording and is scoped out.
+    let hostile = Path::new("/home/bill/tmp/libra-wording-guard-x");
+    let sample = format!(
+        "Wrote {}/state/shared-budget.json\n  Guarantee: never provider billing or a quota",
+        hostile.display()
+    );
+    assert!(has_whole_word_bill(&sample));
+    assert!(!has_whole_word_bill(&without_fixture_paths(
+        &sample, hostile
+    )));
 }
 
 #[test]
