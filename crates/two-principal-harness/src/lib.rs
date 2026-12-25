@@ -239,6 +239,121 @@ pub fn run_as_with_stdin(
         .unwrap_or_else(|e| panic!("failed to wait on {program} as {}: {e}", principal.name))
 }
 
+/// Which condition a readiness wait was on when it ended.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum ReadinessPhase {
+    Socket,
+    Ledger,
+}
+
+/// How a daemon readiness wait ended. A timeout is never reported as
+/// `Ready`, and a daemon that exited on its own is `ProcessExited`, not
+/// `TimedOut`. Nothing here stops a process or removes a file; what to do
+/// with a daemon that is not ready is the caller's decision.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Readiness {
+    Ready,
+    ProcessExited {
+        status: Option<i32>,
+        phase: ReadinessPhase,
+    },
+    TimedOut {
+        phase: ReadinessPhase,
+        waited: Duration,
+    },
+}
+
+/// What a readiness wait needs from the outside world, so tests can supply a
+/// fake clock and scripted answers.
+trait ReadinessProbe {
+    /// Time since the wait started.
+    fn elapsed(&mut self) -> Duration;
+    fn sleep(&mut self, d: Duration);
+    fn socket_accepts(&mut self) -> bool;
+    fn ledger_exists(&mut self) -> bool;
+    /// `Some(status)` once the child has exited. Observes only (`try_wait`);
+    /// never signals.
+    fn child_exit(&mut self) -> Option<Option<i32>>;
+}
+
+const READY_POLL: Duration = Duration::from_millis(50);
+/// The ledger gets at least this long after the socket, even when the socket
+/// used most of the timeout.
+const LEDGER_GRACE: Duration = Duration::from_secs(2);
+
+fn wait_ready<P: ReadinessProbe>(
+    p: &mut P,
+    socket_timeout: Duration,
+    ledger_grace: Duration,
+    poll: Duration,
+) -> Readiness {
+    loop {
+        if let Some(status) = p.child_exit() {
+            return Readiness::ProcessExited {
+                status,
+                phase: ReadinessPhase::Socket,
+            };
+        }
+        if p.socket_accepts() {
+            break;
+        }
+        let waited = p.elapsed();
+        if waited >= socket_timeout {
+            return Readiness::TimedOut {
+                phase: ReadinessPhase::Socket,
+                waited,
+            };
+        }
+        p.sleep(poll);
+    }
+    // The socket can accept before the daemon has created its ledger.
+    let ledger_deadline = socket_timeout.max(p.elapsed() + ledger_grace);
+    loop {
+        if let Some(status) = p.child_exit() {
+            return Readiness::ProcessExited {
+                status,
+                phase: ReadinessPhase::Ledger,
+            };
+        }
+        if p.ledger_exists() {
+            return Readiness::Ready;
+        }
+        let waited = p.elapsed();
+        if waited >= ledger_deadline {
+            return Readiness::TimedOut {
+                phase: ReadinessPhase::Ledger,
+                waited,
+            };
+        }
+        p.sleep(poll);
+    }
+}
+
+struct DaemonProbe<'a> {
+    started: Instant,
+    socket: PathBuf,
+    ledger: PathBuf,
+    child: &'a mut Child,
+}
+
+impl ReadinessProbe for DaemonProbe<'_> {
+    fn elapsed(&mut self) -> Duration {
+        self.started.elapsed()
+    }
+    fn sleep(&mut self, d: Duration) {
+        std::thread::sleep(d);
+    }
+    fn socket_accepts(&mut self) -> bool {
+        UnixStream::connect(&self.socket).is_ok()
+    }
+    fn ledger_exists(&mut self) -> bool {
+        self.ledger.exists()
+    }
+    fn child_exit(&mut self) -> Option<Option<i32>> {
+        self.child.try_wait().ok().flatten().map(|s| s.code())
+    }
+}
+
 /// A running `libra-governor daemon run` process, launched as a
 /// principal via [`command_as`] (never detached — this struct owns the
 /// [`Child`], so its pid is authoritative for every `/proc`, `kill` and
@@ -292,40 +407,33 @@ impl DaemonProcess {
         let pid = child.id();
 
         let socket_path = Path::new(state_dir).join("daemon.sock");
-        let deadline = Instant::now() + timeout;
-        loop {
-            if std::os::unix::net::UnixStream::connect(&socket_path).is_ok() {
-                break;
-            }
-            if Instant::now() >= deadline {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!(
-                    "daemon (pid {pid}, principal {}) never accepted a \
-                     connection at {socket_path:?} within {timeout:?}",
-                    principal.name
-                );
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-
-        // The socket can accept before the daemon has created its ledger, and
-        // tests assert on the ledger file right after `start`. Ready means
-        // both. The ledger gets at least two more seconds even when the
-        // socket took most of `timeout`.
         let ledger = Path::new(state_dir).join("ledger.sqlite3");
-        let ledger_deadline = deadline.max(Instant::now() + Duration::from_secs(2));
-        while !ledger.exists() {
-            if Instant::now() >= ledger_deadline {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!(
-                    "daemon (pid {pid}, principal {}) accepted connections but never \
-                     created {ledger:?}",
-                    principal.name
-                );
-            }
-            std::thread::sleep(Duration::from_millis(50));
+        // Ready means the socket accepts AND the ledger file exists: tests
+        // assert on the ledger right after `start`. A daemon that is not ready
+        // is reported, never stopped, by the harness: it stays running until
+        // the container is torn down.
+        let outcome = {
+            let mut probe = DaemonProbe {
+                started: Instant::now(),
+                socket: socket_path.clone(),
+                ledger: ledger.clone(),
+                child: &mut child,
+            };
+            wait_ready(&mut probe, timeout, LEDGER_GRACE, READY_POLL)
+        };
+        match outcome {
+            Readiness::Ready => {}
+            Readiness::ProcessExited { status, phase } => panic!(
+                "daemon (pid {pid}, principal {}) exited on its own with status {status:?} \
+                 while the harness waited for its {phase:?} ({socket_path:?}, {ledger:?})",
+                principal.name
+            ),
+            Readiness::TimedOut { phase, waited } => panic!(
+                "daemon (pid {pid}, principal {}) is still running but its {phase:?} was not \
+                 ready after {waited:?} (timeout {timeout:?}; {socket_path:?}, {ledger:?}); \
+                 the harness leaves it running",
+                principal.name
+            ),
         }
 
         Self {
@@ -1112,6 +1220,7 @@ mod snapshot_tests {
     /// snapshot taken in that window must wait for the schema instead of
     /// failing with `no such table`.
     #[test]
+    #[ignore = "removes its scratch directories (copy_ledger_when_schema_complete and the test itself), which the no-deletion hold forbids outside the disposable container"]
     fn a_snapshot_waits_for_the_schema_a_late_migration_creates() {
         let dir = std::env::temp_dir().join(format!(
             "tp-harness-schema-wait-{}-{}",
@@ -1150,7 +1259,9 @@ mod snapshot_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Removes the directory on drop, so a `should_panic` test still cleans up.
+    /// A unique directory that is kept after the test (retained fixtures: no
+    /// deletion, even in tests). The path is printed so a failure can be
+    /// inspected.
     struct ScratchDir(PathBuf);
 
     impl ScratchDir {
@@ -1164,6 +1275,7 @@ mod snapshot_tests {
                     .as_nanos()
             ));
             std::fs::create_dir_all(&dir).unwrap();
+            eprintln!("retained fixture directory: {}", dir.display());
             Self(dir)
         }
 
@@ -1173,12 +1285,6 @@ mod snapshot_tests {
 
         fn db(&self) -> PathBuf {
             self.0.join("ledger.sqlite3")
-        }
-    }
-
-    impl Drop for ScratchDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 
@@ -1240,5 +1346,151 @@ mod snapshot_tests {
             Duration::from_millis(300),
         );
         assert!(rows.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod readiness_tests {
+    use super::*;
+
+    /// Scripted fake: time advances only through `sleep`. No process, socket
+    /// or file is touched.
+    struct Fake {
+        now: Duration,
+        socket_after: Option<Duration>,
+        ledger_after: Option<Duration>,
+        exit_after: Option<(Duration, Option<i32>)>,
+        sleeps: u32,
+    }
+
+    impl Fake {
+        fn new() -> Self {
+            Self {
+                now: Duration::ZERO,
+                socket_after: None,
+                ledger_after: None,
+                exit_after: None,
+                sleeps: 0,
+            }
+        }
+    }
+
+    impl ReadinessProbe for Fake {
+        fn elapsed(&mut self) -> Duration {
+            self.now
+        }
+        fn sleep(&mut self, d: Duration) {
+            self.now += d;
+            self.sleeps += 1;
+        }
+        fn socket_accepts(&mut self) -> bool {
+            self.socket_after.is_some_and(|t| self.now >= t)
+        }
+        fn ledger_exists(&mut self) -> bool {
+            self.ledger_after.is_some_and(|t| self.now >= t)
+        }
+        fn child_exit(&mut self) -> Option<Option<i32>> {
+            self.exit_after
+                .and_then(|(t, s)| (self.now >= t).then_some(s))
+        }
+    }
+
+    const S: Duration = Duration::from_secs(10);
+    const G: Duration = Duration::from_secs(2);
+    const P: Duration = Duration::from_millis(50);
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    #[test]
+    fn ready_when_socket_and_ledger_arrive() {
+        let mut f = Fake::new();
+        f.socket_after = Some(ms(200));
+        f.ledger_after = Some(ms(500));
+        assert_eq!(wait_ready(&mut f, S, G, P), Readiness::Ready);
+    }
+
+    #[test]
+    fn ledger_may_arrive_after_a_slow_socket_within_the_grace() {
+        let mut f = Fake::new();
+        f.socket_after = Some(ms(9_900));
+        f.ledger_after = Some(ms(11_000));
+        assert_eq!(wait_ready(&mut f, S, G, P), Readiness::Ready);
+    }
+
+    #[test]
+    fn a_socket_that_never_opens_times_out_in_the_socket_phase() {
+        let mut f = Fake::new();
+        match wait_ready(&mut f, S, G, P) {
+            Readiness::TimedOut {
+                phase: ReadinessPhase::Socket,
+                waited,
+            } => assert!(waited >= S),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_missing_ledger_times_out_in_the_ledger_phase_and_is_not_ready() {
+        let mut f = Fake::new();
+        f.socket_after = Some(ms(100));
+        match wait_ready(&mut f, S, G, P) {
+            Readiness::TimedOut {
+                phase: ReadinessPhase::Ledger,
+                waited,
+            } => assert!(waited >= S),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_daemon_that_exits_before_the_socket_is_process_exited_with_its_status() {
+        let mut f = Fake::new();
+        f.exit_after = Some((ms(300), Some(101)));
+        assert_eq!(
+            wait_ready(&mut f, S, G, P),
+            Readiness::ProcessExited {
+                status: Some(101),
+                phase: ReadinessPhase::Socket
+            }
+        );
+        assert!(f.now < S, "reported at the exit, not after the timeout");
+    }
+
+    #[test]
+    fn a_daemon_that_exits_between_socket_and_ledger_is_process_exited_in_the_ledger_phase() {
+        let mut f = Fake::new();
+        f.socket_after = Some(ms(100));
+        f.exit_after = Some((ms(400), None));
+        assert_eq!(
+            wait_ready(&mut f, S, G, P),
+            Readiness::ProcessExited {
+                status: None,
+                phase: ReadinessPhase::Ledger
+            }
+        );
+    }
+
+    #[test]
+    fn an_exit_wins_over_a_condition_that_became_true_at_the_same_tick() {
+        let mut f = Fake::new();
+        f.socket_after = Some(ms(200));
+        f.ledger_after = Some(ms(200));
+        f.exit_after = Some((ms(200), Some(0)));
+        assert_eq!(
+            wait_ready(&mut f, S, G, P),
+            Readiness::ProcessExited {
+                status: Some(0),
+                phase: ReadinessPhase::Socket
+            }
+        );
+    }
+
+    #[test]
+    fn the_wait_is_bounded_in_sleeps() {
+        let mut f = Fake::new();
+        let _ = wait_ready(&mut f, ms(100), ms(100), P);
+        assert!(f.sleeps <= 8, "bounded: {}", f.sleeps);
     }
 }
