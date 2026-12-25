@@ -366,8 +366,12 @@ pub struct DaemonProcess {
 
 impl DaemonProcess {
     /// Starts `libra-governor daemon run` as `principal`, pinned to
-    /// `state_dir` via `LIBRA_GOVERNOR_STATE_DIR`, and blocks until its
-    /// Unix socket accepts a connection or `timeout` elapses.
+    /// `state_dir` via `LIBRA_GOVERNOR_STATE_DIR`, and blocks until its Unix
+    /// socket accepts a connection and its `ledger.sqlite3` exists. Panics,
+    /// naming the outcome, if the daemon exits on its own or is still not
+    /// ready after `timeout` (the ledger gets a short grace beyond it). A
+    /// daemon that is not ready is left running, so discard the container
+    /// after such a failure.
     pub fn start(principal: &Principal, state_dir: &str, home: &str, timeout: Duration) -> Self {
         Self::start_with_envs(
             principal,
@@ -423,11 +427,17 @@ impl DaemonProcess {
         };
         match outcome {
             Readiness::Ready => {}
-            Readiness::ProcessExited { status, phase } => panic!(
-                "daemon (pid {pid}, principal {}) exited on its own with status {status:?} \
-                 while the harness waited for its {phase:?} ({socket_path:?}, {ledger:?})",
-                principal.name
-            ),
+            Readiness::ProcessExited { status, phase } => {
+                let how = status.map_or_else(
+                    || "no exit code (ended by a signal)".to_string(),
+                    |code| format!("exit code {code}"),
+                );
+                panic!(
+                    "daemon (pid {pid}, principal {}) exited on its own with {how} \
+                     while the harness waited for its {phase:?} ({socket_path:?}, {ledger:?})",
+                    principal.name
+                )
+            }
             Readiness::TimedOut { phase, waited } => panic!(
                 "daemon (pid {pid}, principal {}) is still running but its {phase:?} was not \
                  ready after {waited:?} (timeout {timeout:?}; {socket_path:?}, {ledger:?}); \
@@ -1488,9 +1498,15 @@ mod readiness_tests {
     }
 
     #[test]
-    fn the_wait_is_bounded_in_sleeps() {
+    fn the_wait_is_bounded_in_sleeps_in_both_phases() {
+        // Socket phase never satisfied.
         let mut f = Fake::new();
         let _ = wait_ready(&mut f, ms(100), ms(100), P);
-        assert!(f.sleeps <= 8, "bounded: {}", f.sleeps);
+        assert!(f.sleeps <= 8, "socket phase bounded: {}", f.sleeps);
+        // Socket satisfied, ledger phase never satisfied.
+        let mut g = Fake::new();
+        g.socket_after = Some(ms(0));
+        let _ = wait_ready(&mut g, ms(100), ms(100), P);
+        assert!(g.sleeps <= 8, "ledger phase bounded: {}", g.sleeps);
     }
 }
