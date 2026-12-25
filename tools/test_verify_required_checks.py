@@ -56,13 +56,18 @@ def wf_run(run_id, path, suite, sha=SHA, event=EVENT, branch=BRANCH, repo=REPO):
         record["event"] = event
     if branch is not None:
         record["head_branch"] = branch
-    if repo is not None:
-        record["head_repository"] = {"full_name": repo}
+    record["head_repository"] = {"full_name": repo} if repo is not None else {}
     return record
 
 
+def listing(key, items):
+    """The API object shape: all pages merged, with the matching total_count."""
+    items = list(items)
+    return {"total_count": len(items), key: items}
+
+
 def workflow_runs(extra=()):
-    return [wf_run(1, CI, CI_SUITE), wf_run(2, CODEQL, CODEQL_SUITE), *extra]
+    return listing("workflow_runs", [wf_run(1, CI, CI_SUITE), wf_run(2, CODEQL, CODEQL_SUITE), *extra])
 
 
 def sources():
@@ -70,12 +75,16 @@ def sources():
 
 
 def prov(wf=None, app_id=APP_ID, slug=APP_SLUG, src=None, event=EVENT, branch=BRANCH, repo=REPO):
+    if isinstance(wf, list):
+        wf = listing("workflow_runs", wf)
     return v.Provenance.build(
         app_id, slug, workflow_runs() if wf is None else wf, sources() if src is None else src, event, branch, repo
     )
 
 
 def evaluate(document, sha=SHA, provenance=None):
+    if isinstance(document, list):
+        document = listing("check_runs", document)
     return v.evaluate(document, sha, provenance or prov())
 
 
@@ -250,7 +259,7 @@ class SourceProvenance(unittest.TestCase):
         self.assertTrue(any(line.startswith("FAIL cargo fmt: source rejected: run 100 belongs to workflow") and OTHER in line for line in report), report)
 
     def test_a_suite_whose_workflow_run_is_for_another_sha_is_not_verified(self):
-        wf = [dict(w, head_sha=OTHER_SHA) if w["path"] == CI else w for w in workflow_runs()]
+        wf = [dict(w, head_sha=OTHER_SHA) if w["path"] == CI else w for w in workflow_runs()["workflow_runs"]]
         ok, report = evaluate(all_green(), provenance=prov(wf))
         self.assertFalse(ok)
         self.assertTrue(any("NOT_VERIFIED provenance" in line and "no workflow run for check suite" in line for line in report))
@@ -273,7 +282,7 @@ class SourceProvenance(unittest.TestCase):
                 self.assertTrue(any(line.startswith("FAIL cargo fmt: NOT_VERIFIED provenance") for line in report), report)
 
     def test_a_check_with_no_workflow_run_for_its_suite_is_not_verified(self):
-        wf = [w for w in workflow_runs() if w["path"] != CODEQL]
+        wf = [w for w in workflow_runs()["workflow_runs"] if w["path"] != CODEQL]
         ok, report = evaluate(all_green(), provenance=prov(wf))
         self.assertFalse(ok)
         self.assertEqual(sum("NOT_VERIFIED provenance" in line for line in report), 3)
@@ -375,6 +384,8 @@ class DirectExits(unittest.TestCase):
                event=EVENT, branch=BRANCH, repo=REPO):
         work = Path(tempfile.mkdtemp(prefix="libra-required-checks-"))
         paths = {}
+        if isinstance(checks, list):
+            checks = listing("check_runs", checks)
         for key, doc in (("checks", checks), ("wf", workflow_runs() if workflow_runs_doc is None else workflow_runs_doc)):
             paths[key] = work / f"{key}.json"
             paths[key].write_text(doc if isinstance(doc, str) else json.dumps(doc), encoding="utf-8")
@@ -387,6 +398,29 @@ class DirectExits(unittest.TestCase):
             argv.pop(drop)
         flat = [item for pair in argv.items() for item in pair]
         return subprocess.run([sys.executable, "-I", str(SCRIPT), *flat], capture_output=True, text=True, check=False)
+
+    def test_exit_two_for_a_bare_list_checks_document_no_traceback(self):
+        done = self.invoke(json.dumps(all_green()))  # no total_count: a truncated page would be undetectable
+        self.assertEqual(done.returncode, 2, done.stderr)
+        self.assertNotIn("Traceback", done.stderr)
+
+    def test_exit_two_for_a_bare_list_workflow_runs_document(self):
+        done = self.invoke(all_green(), workflow_runs_doc=json.dumps(workflow_runs()["workflow_runs"]))
+        self.assertEqual(done.returncode, 2, done.stderr)
+        self.assertNotIn("Traceback", done.stderr)
+
+    def test_exit_two_not_a_traceback_for_odd_inputs(self):
+        bad_repo = workflow_runs()
+        bad_repo["workflow_runs"][0]["head_repository"] = "x"
+        for label, kwargs in (
+            ("non-dict head_repository", {"workflow_runs_doc": bad_repo}),
+            ("deeply nested json", {"workflow_runs_doc": "[" * 100000}),
+            ("over-long app id digits", {"app_id": "9" * 5000}),
+        ):
+            with self.subTest(label):
+                done = self.invoke(all_green(), **kwargs)
+                self.assertEqual(done.returncode, 2, done.stderr)
+                self.assertNotIn("Traceback", done.stderr)
 
     def test_exit_zero_for_the_trusted_positive(self):
         done = self.invoke(all_green())
@@ -457,7 +491,7 @@ class DirectExits(unittest.TestCase):
             [sys.executable, "-I", str(SCRIPT), "--checks-json", "-", "--workflow-runs-json", str(work), "--workflows-dir", str(WORKFLOWS),
              "--expected-sha", SHA, "--expected-app-id", str(APP_ID), "--expected-app-slug", APP_SLUG,
              "--expected-event", EVENT, "--expected-branch", BRANCH, "--expected-repo", REPO],
-            input=json.dumps(all_green()), capture_output=True, text=True, check=False,
+            input=json.dumps(listing("check_runs", all_green())), capture_output=True, text=True, check=False,
         )
         self.assertEqual(done.returncode, 0, done.stderr)
 
