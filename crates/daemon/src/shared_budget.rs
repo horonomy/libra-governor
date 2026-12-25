@@ -1681,40 +1681,6 @@ single-turn bound of {ceiling}; the turn was settled at its hold, unmeasured \
     true
 }
 
-#[cfg(test)]
-mod settlement_ceiling_tests {
-    use super::*;
-
-    #[test]
-    fn the_ceiling_is_ten_months_of_budget_with_an_absolute_floor() {
-        assert_eq!(settlement_ceiling_usd_cents(100_000), 1_000_000);
-        // A $5 cap would otherwise call any turn over $50 implausible.
-        assert_eq!(
-            settlement_ceiling_usd_cents(500),
-            PLAUSIBLE_TURN_FLOOR_USD_CENTS
-        );
-        assert_eq!(settlement_ceiling_usd_cents(u64::MAX), u64::MAX);
-    }
-
-    /// HORO-2350 review: a figure exactly at the ceiling is recorded in full
-    /// and the first cent above it is not, for a cap whose ceiling is ten
-    /// months of budget and for one where the absolute floor applies.
-    #[test]
-    fn the_ceiling_itself_is_booked_and_one_cent_above_it_is_not() {
-        for cap in [100_000, 500] {
-            let ceiling = settlement_ceiling_usd_cents(cap);
-            assert!(!exceeds_settlement_ceiling(ceiling, ceiling), "cap {cap}");
-            assert!(
-                exceeds_settlement_ceiling(ceiling + 1, ceiling),
-                "cap {cap}"
-            );
-            assert!(!exceeds_settlement_ceiling(0, ceiling), "cap {cap}");
-        }
-        assert_eq!(settlement_ceiling_usd_cents(100_000), 1_000_000);
-        assert_eq!(settlement_ceiling_usd_cents(500), 100_000);
-    }
-}
-
 /// Validates and books `charge` into the right period's pool. The single
 /// write path for `ChargeAgent` and `ChargeAgentTranscript`.
 fn book_charge(
@@ -4739,4 +4705,38 @@ pub fn gateway_orphans_at_start(
     let booked = ledger.settle_orphaned_gateway_holds(&prefix, rt.now())?;
     rt.note(|t| t.orphans_booked += booked.len() as u64);
     Ok(booked)
+}
+
+#[cfg(test)]
+mod settlement_ceiling_tests {
+    use super::*;
+
+    #[test]
+    fn the_ceiling_is_ten_months_of_budget_with_an_absolute_floor() {
+        assert_eq!(settlement_ceiling_usd_cents(100_000), 1_000_000);
+        // A $5 cap would otherwise call any turn over $50 implausible.
+        assert_eq!(
+            settlement_ceiling_usd_cents(500),
+            PLAUSIBLE_TURN_FLOOR_USD_CENTS
+        );
+        assert_eq!(settlement_ceiling_usd_cents(u64::MAX), u64::MAX);
+    }
+
+    /// HORO-2350 review: a figure exactly at the ceiling is recorded in full
+    /// and the first cent above it is not, for a cap whose ceiling is ten
+    /// months of budget and for one where the absolute floor applies.
+    #[test]
+    fn the_ceiling_itself_is_booked_and_one_cent_above_it_is_not() {
+        for cap in [100_000, 500] {
+            let ceiling = settlement_ceiling_usd_cents(cap);
+            assert!(!exceeds_settlement_ceiling(ceiling, ceiling), "cap {cap}");
+            assert!(
+                exceeds_settlement_ceiling(ceiling + 1, ceiling),
+                "cap {cap}"
+            );
+            assert!(!exceeds_settlement_ceiling(0, ceiling), "cap {cap}");
+        }
+        assert_eq!(settlement_ceiling_usd_cents(100_000), 1_000_000);
+        assert_eq!(settlement_ceiling_usd_cents(500), 100_000);
+    }
 }
