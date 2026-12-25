@@ -51,9 +51,9 @@ physical() {
     # `cd -P` walks the filesystem one component at a time, the way mkdir -p and cargo do. Plain `cd`
     # resolves `link/..` lexically (to link's parent as written), so for a symlink `link` the target
     # `link/../out` could name a different directory than the one mkdir -p just created.
-    phys=$(cd -P "$1" && pwd -P && echo x) || return
+    phys=$(cd -P -- "$1" && pwd -P && echo x) || return
   else
-    phys=$(cd "$1" && pwd -P && echo x) || return
+    phys=$(cd -- "$1" && pwd -P && echo x) || return
   fi
   phys=${phys%x}
   phys=${phys%"$nl"}

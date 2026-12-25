@@ -6,7 +6,7 @@
 # different directory than the one mkdir created and the kernel reaches. The fixtures sit in ONE fresh tree;
 # `cargo`, `shasum`, `uname` and `otool` are stubs. The destination is proven independently with python
 # (os.path.realpath and os.stat inode, both kernel/filesystem semantics) and by where the stub build wrote.
-# A pass is NOT evidence about a real build.
+# A pass is NOT evidence about a real build. Needs python3 (the oracle); without it the test exits 2, never passes.
 #
 # Usage: tests/repro-build/dotdot.sh [path-to-repro-build.sh]
 set -u
@@ -92,7 +92,6 @@ for mode in explicit env; do
     # --print-flags
     if [ "$mode" = explicit ]; then run pf "$envt" "$C" --print-flags "$T"; else run pf "$envt" "$C" --print-flags; fi
     echo "  observed [$tag] --print-flags: rc=$rc $(printf '%s' "$out" | head -1 | w) | expected CARGO_TARGET_DIR=$(printf '%s' "$exp" | w)"
-    [ "$rc" -eq 0 ] && [ "$(printf '%s\n' "$out" | head -1)" = "CARGO_TARGET_DIR=$exp" ] && has "$out" "-Wl,-oso_prefix" || true
     [ "$rc" -eq 0 ] && [ "$(printf '%s\n' "$out" | head -1)" = "CARGO_TARGET_DIR=$exp" ]; check "[$tag] --print-flags names the filesystem-resolved target" $?
     # stub build; the stub writes release/libra-governor under whatever target it was told
     if [ "$mode" = explicit ]; then run b "$envt" "$C" "$T"; else run b "$envt" "$C"; fi
@@ -126,7 +125,6 @@ run p5 NONE "$C/real" "./deep/../../out"
 run e1 NONE "$C" "link/../afile2"; r1=$rc; echo "  observed target is a file via link/..: rc=$r1"; run e1b NONE "$C" "afile"; r1b=$rc; echo "  observed plain file target: rc=$r1b"
 [ "$r1" -ne 0 ] && [ "$r1b" -ne 0 ] && ! has "$log" cargo-invoked; check "target that is a file: fails before cargo" $?
 run e2 NONE "$C" "nolink/../out"; r2=$rc; echo "  observed missing-link dotdot: rc=$r2 $(printf '%s' "$log" | grep cargo_target | w)"
-run e3 NONE "$C" "link/../a b"
 mkdir -p "$C/real/a b"; run e3 NONE "$C" "link/../a b"
 echo "  observed whitespace via link/..: rc=$rc"
 [ "$rc" -eq 2 ] && has "$err" whitespace && ! has "$log" cargo-invoked; check "whitespace guard applies to the resolved path (exit 2)" $?
