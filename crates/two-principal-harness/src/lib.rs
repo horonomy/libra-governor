@@ -307,6 +307,23 @@ impl DaemonProcess {
             std::thread::sleep(Duration::from_millis(50));
         }
 
+        // The socket can accept before the daemon has created its ledger, and
+        // tests assert on the ledger file right after `start`. Ready means
+        // both. The ledger gets at least two more seconds even when the
+        // socket took most of `timeout`.
+        let ledger = Path::new(state_dir).join("ledger.sqlite3");
+        let ledger_deadline = deadline.max(Instant::now() + Duration::from_secs(2));
+        while !ledger.exists() {
+            if Instant::now() >= ledger_deadline {
+                panic!(
+                    "daemon (pid {pid}, principal {}) accepted connections but never \
+                     created {ledger:?}",
+                    principal.name
+                );
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+
         Self {
             child,
             pid,
