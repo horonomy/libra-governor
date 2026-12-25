@@ -339,7 +339,7 @@ fn init_and_help_text_never_contain_the_whole_word_bill() {
     // so this test never deletes its output. `Env` owns self-deleting
     // TempDirs and is left untouched for its existing callers.
     let root = tempfile::Builder::new()
-        .prefix("libra-bill-wording-")
+        .prefix("libra-wording-guard-")
         .tempdir()
         .unwrap()
         .keep();
