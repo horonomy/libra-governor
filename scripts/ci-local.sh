@@ -76,6 +76,12 @@ if [ -e "$result" ]; then
   exit 2
 fi
 log_prefix="$result.log"
+for existing in "$log_prefix".*; do
+  if [ -e "$existing" ]; then
+    echo "ci-local: refusing to reuse existing step logs next to the result: $existing" >&2
+    exit 2
+  fi
+done
 dirty=$(git status --porcelain 2>/dev/null | wc -l | tr -d ' ')
 
 version_of() { "$@" --version 2>/dev/null | head -n 1 || true; }
@@ -92,7 +98,7 @@ version_of() { "$@" --version 2>/dev/null | head -n 1 || true; }
 pass=0; fail=0; not_run=0; tests_passed=0; tests_failed=0
 lines=$(mktemp "$result.steps.XXXXXX")
 steps_cmd > "$lines"
-while IFS='|' read -r id flags cmd; do
+while IFS='|' read -r id flags cmd || [ -n "$id" ]; do
   [ -n "$id" ] || continue
   tool=$(printf '%s' "$cmd" | awk '{print $1}')
   if ! command -v "$tool" >/dev/null 2>&1; then
