@@ -53,8 +53,15 @@ Rules (all fail closed):
   earlier one therefore also fails until a human or a new commit resolves it);
 - every run needs a positive integer ``id`` (not a string, bool, float or missing), ids are
   unique, and a document whose ``total_count`` differs from the number of runs listed (a
-  truncated page) is rejected: input errors, exit 2;
+  truncated page) is rejected, and so is a bare list (no total_count, so truncation is undetectable):
+  input errors, exit 2;
 - checks that are not required are ignored.
+
+Transport limits: GitHub's check-suite assignment of re-runs was not observed, so the per-suite rule
+above is a fail-closed hedge, not a statement about GitHub internals. ``commits/{sha}/check-runs``
+defaults to ``filter=latest``; fetch with ``filter=all`` (every page) when all reruns must be visible.
+Any same-sha run from another event or branch makes a check NOT_VERIFIED (deliberate), so the wiring must
+pass the matching ``--expected-event`` and ``--expected-branch``.
 
 Exit status: 0 all required checks succeeded with verified provenance, 1 at least one did not
 (including NOT_VERIFIED provenance on a required run), 2 bad input or a missing or invalid
@@ -115,13 +122,14 @@ def _positive_int(value: object) -> bool:
 
 
 def _list_of_dicts(document: object, key: str, what: str) -> list[dict]:
-    is_object = isinstance(document, dict) and key in document
-    total = document.get("total_count") if is_object else None
-    if is_object:
-        document = document[key]
-    if not isinstance(document, list) or not all(isinstance(r, dict) for r in document):
-        raise InputError(f"expected a list of {what} or an object with a {key} list")
-    if is_object and (isinstance(total, bool) or not isinstance(total, int) or total != len(document)):
+    # Only the API object shape is accepted: a bare list carries no total_count, so a truncated page
+    # (missing a newer failed or queued rerun) could not be detected.
+    if not isinstance(document, dict) or not isinstance(document.get(key), list):
+        raise InputError(f"expected an object with a {key} list and a total_count, not a bare list")
+    total, document = document.get("total_count"), document[key]
+    if not all(isinstance(r, dict) for r in document):
+        raise InputError(f"every {what} entry must be an object")
+    if isinstance(total, bool) or not isinstance(total, int) or total != len(document):
         raise InputError(f"incomplete {what} list: total_count={total!r} but {len(document)} given")
     seen: set[int] = set()
     for item in document:
@@ -173,6 +181,8 @@ class Provenance:
         for run in runs:
             if not isinstance(run.get("path"), str) or not isinstance(run.get("head_sha"), str):
                 raise InputError(f"workflow run {run['id']} lacks a string path or head_sha")
+            if not isinstance(run.get("head_repository"), dict):
+                raise InputError(f"workflow run {run['id']} has no head_repository object")
             if not _positive_int(run.get("check_suite_id")):
                 raise InputError(f"workflow run {run['id']} has a malformed check_suite_id: {run.get('check_suite_id')!r}")
         return Provenance(app_id, app_slug.strip(), tuple(runs), dict(sources), event.strip(), branch.strip(), repo)
@@ -202,7 +212,7 @@ def _source_problem(run: dict, sha: str, name: str, prov: Provenance) -> tuple[s
         and w["head_sha"] == sha
         and w.get("event") == prov.event
         and w.get("head_branch") == prov.branch
-        and (w.get("head_repository") or {}).get("full_name") == prov.repo
+        and w["head_repository"].get("full_name") == prov.repo
     ]
     if not owners:
         return "NOT_VERIFIED", f"has no workflow run for check suite {suite['id']} at this commit from event={prov.event} branch={prov.branch} repo={prov.repo}"
@@ -423,7 +433,7 @@ def main(argv: list[str]) -> int:
             pairs["--expected-repo"],
         )
         ok, report = evaluate(_read(pairs["--checks-json"]), pairs["--expected-sha"], provenance)
-    except (OSError, json.JSONDecodeError, InputError) as error:
+    except (OSError, ValueError, RecursionError, AttributeError, TypeError) as error:  # ValueError covers JSON/Unicode/InputError
         print(f"verify_required_checks: bad input: {error}", file=sys.stderr)
         return 2
     print("\n".join(report))
