@@ -78,8 +78,8 @@ unset CARGO_BUILD_TARGET CARGO_ENCODED_RUSTFLAGS RUSTFLAGS CARGO_HOME CARGO_TARG
 
 run() { # run <name> [VAR=value ...]
   name=$1; shift
-  tdir="$work/t-$name"; rm -rf "$tdir"; mkdir -p "$tdir/target"
-  STUB_LOG="$tdir/log"; : > "$STUB_LOG"; export STUB_LOG
+  tdir=$(mktemp -d "$work/t-$name.XXXXXX") || exit 2; mkdir -p "$tdir/target"
+  STUB_LOG="$tdir/log"; : >> "$STUB_LOG"; export STUB_LOG
   # shellcheck disable=SC2068
   env $@ "$work/repo/scripts/repro-build.sh" "$tdir/target" > "$tdir/out" 2> "$tdir/err"
   rc=$?

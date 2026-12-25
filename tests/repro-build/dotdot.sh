@@ -72,12 +72,13 @@ exp=$(fsreal link/../out)
 
 run() { # name envtarget cwd args...
   name=$1; envt=$2; cwd=$3; shift 3
-  STUB_LOG="$work/log-$name"; : > "$STUB_LOG"; export STUB_LOG
+  cdir=$(mktemp -d "$work/case-$name.XXXXXX") || exit 2
+  STUB_LOG="$cdir/log"; : >> "$STUB_LOG"; export STUB_LOG
   ( cd "$cwd" || exit 97
     if [ "$envt" != NONE ]; then CARGO_TARGET_DIR=$envt; export CARGO_TARGET_DIR; fi
-    "$S" "$@" ) > "$work/out-$name" 2> "$work/err-$name"
+    "$S" "$@" ) > "$cdir/out" 2> "$cdir/err"
   rc=$?
-  out=$(cat "$work/out-$name"); err=$(cat "$work/err-$name"); log=$(cat "$STUB_LOG")
+  out=$(cat "$cdir/out"); err=$(cat "$cdir/err"); log=$(cat "$STUB_LOG")
 }
 check() { if [ "$2" -eq 0 ]; then pass=$((pass + 1)); echo "PASS $1"; else fail=$((fail + 1)); echo "FAIL $1"; fi; }
 has() { printf '%s' "$1" | grep -qF -- "$2"; }
@@ -121,7 +122,7 @@ run p5 NONE "$C/real" "./deep/../../out"
 [ "$rc" -eq 0 ] && has "$log" "cargo_target=$C/out"; check "./ prefixed dotdot chain without a symlink unchanged" $?
 
 # errors keep failing (status recorded for base/patched comparison)
-: > "$C/afile"; : > "$C/real/afile2"
+: >> "$C/afile"; : >> "$C/real/afile2"
 run e1 NONE "$C" "link/../afile2"; r1=$rc; echo "  observed target is a file via link/..: rc=$r1"; run e1b NONE "$C" "afile"; r1b=$rc; echo "  observed plain file target: rc=$r1b"
 [ "$r1" -ne 0 ] && [ "$r1b" -ne 0 ] && ! has "$log" cargo-invoked; check "target that is a file: fails before cargo" $?
 run e2 NONE "$C" "nolink/../out"; r2=$rc; echo "  observed missing-link dotdot: rc=$r2 $(printf '%s' "$log" | grep cargo_target | w)"

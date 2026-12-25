@@ -69,7 +69,8 @@ mkdir -p "$work/cwdtgt"
 #   cdpath-mode: unset | none (not exported) | <value> (exported, may be empty via "EMPTY")
 run() {
   name=$1; interp=$2; cdp=$3; cwd=$4; script=$5; shift 5
-  STUB_LOG="$work/log-$name"; : > "$STUB_LOG"; export STUB_LOG
+  cdir=$(mktemp -d "$work/case-$name.XXXXXX") || exit 2
+  STUB_LOG="$cdir/log"; : >> "$STUB_LOG"; export STUB_LOG
   (
     cd "$cwd" || exit 97
     case $cdp in
@@ -78,9 +79,9 @@ run() {
       *) CDPATH=$cdp; export CDPATH ;;
     esac
     if [ -n "$interp" ]; then "$interp" "$script" "$@"; else "$script" "$@"; fi
-  ) > "$work/out-$name" 2> "$work/err-$name"
+  ) > "$cdir/out" 2> "$cdir/err"
   rc=$?
-  out=$(cat "$work/out-$name"); err=$(cat "$work/err-$name"); log=$(cat "$STUB_LOG")
+  out=$(cat "$cdir/out"); err=$(cat "$cdir/err"); log=$(cat "$STUB_LOG")
 }
 check() { if [ "$2" -eq 0 ]; then pass=$((pass + 1)); echo "PASS $1"; else fail=$((fail + 1)); echo "FAIL $1"; fi; }
 has() { printf '%s' "$1" | grep -qF -- "$2"; }
@@ -134,7 +135,7 @@ for I in $interps; do
   [ "$rc" -eq 0 ] && has "$log" "cargo_target=$work/repo/tgt" && ! has "$log" "$work/shadow"; check "[$tag] relative target resolved under the caller's cwd, never the shadow target" $?
 
   # failed cd keeps failing with the same non-zero status, with and without CDPATH
-  : > "$work/repo/afile"
+  : >> "$work/repo/afile"
   run "fail-ref-$tag" "$ip" unset "$work/repo" scripts/repro-build.sh afile; r0=$rc
   run "fail-cd-$tag" "$ip" "$work/shadow" "$work/repo" scripts/repro-build.sh afile; r1=$rc
   [ "$r0" -ne 0 ] && [ "$r0" -eq "$r1" ] && ! has "$log" cargo-invoked; check "[$tag] target that is a file: same non-zero status ($r0) with and without CDPATH, no cargo" $?
@@ -159,7 +160,7 @@ run g-sym "" "$work/shadow" "$work/repo" scripts/repro-build.sh "$work/linkdir"
 [ "$rc" -eq 0 ] && has "$log" "cargo_target=$work/real" && ! has "$log" "cargo_target=$work/linkdir"; check "symlinked target resolves to its physical path under CDPATH" $?
 
 # clean-environment control: env -i with only PATH/HOME and CDPATH explicitly absent runs the same as an inherited one
-STUB_LOG="$work/log-clean"; : > "$STUB_LOG"; export STUB_LOG
+STUB_LOG="$work/log-clean"; : >> "$STUB_LOG"; export STUB_LOG
 ( cd "$work/repo" && env -i PATH="$PATH" HOME="$HOME" STUB_LOG="$STUB_LOG" scripts/repro-build.sh --print-flags tgt ) > "$work/out-clean" 2>/dev/null; rc=$?
 ( cd "$work/repo" && env -i PATH="$PATH" HOME="$HOME" STUB_LOG="$STUB_LOG" CDPATH="$work/shadow" scripts/repro-build.sh --print-flags tgt ) > "$work/out-clean2" 2>/dev/null; rc2=$?
 [ "$rc" -eq 0 ] && [ "$rc" -eq "$rc2" ] && cmp -s "$work/out-clean" "$work/out-clean2"; check "clean environment (env -i): --print-flags identical with and without CDPATH" $?

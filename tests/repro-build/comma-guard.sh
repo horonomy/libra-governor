@@ -71,8 +71,12 @@ unset CARGO_BUILD_TARGET CARGO_ENCODED_RUSTFLAGS RUSTFLAGS CARGO_HOME CARGO_TARG
 # Creates $work/t-<name>/ and passes the target argument (relative to it) unless it is "-".
 run() {
   name=$1; targ=$2; shift 2
-  tdir="$work/t-$name"; rm -rf "$tdir"; mkdir -p "$tdir"
-  STUB_LOG="$tdir/log"; : > "$STUB_LOG"; export STUB_LOG
+  # Case directories keep predictable names (assertions refer to them). Nothing is deleted, and a reused
+  # name is refused so one case can never overwrite the evidence of another.
+  case " ${used_cases-} " in *" $name "*) echo "comma-guard: case name reused: $name" >&2; exit 2 ;; esac
+  used_cases="${used_cases-} $name"
+  tdir="$work/t-$name"; mkdir -p "$tdir"
+  STUB_LOG="$tdir/log"; : >> "$STUB_LOG"; export STUB_LOG
   envs=""
   while [ "$1" != "--" ]; do envs="$envs $1"; shift; done; shift
   if [ "$targ" = "-" ]; then
@@ -109,7 +113,7 @@ refused; check "comma via CARGO_TARGET_DIR: refused (exit 2) before building" $?
 
 # a symlink whose physical target contains a comma
 mkdir -p "$work/t-link/real,dir"; ln -s "real,dir" "$work/t-link/link"
-STUB_LOG="$work/t-link/log"; : > "$STUB_LOG"; export STUB_LOG
+STUB_LOG="$work/t-link/log"; : >> "$STUB_LOG"; export STUB_LOG
 env "$work/repo/scripts/repro-build.sh" "$work/t-link/link" > "$work/t-link/out" 2> "$work/t-link/err"; rc=$?
 out=$(cat "$work/t-link/out"); err=$(cat "$work/t-link/err"); log=$(cat "$STUB_LOG")
 obs "symlink (no comma in its own name) resolving to a comma directory"
@@ -117,7 +121,7 @@ refused; check "symlink resolving to a comma path: refused on the physical path"
 
 # a symlink with a comma in its NAME resolving to a path without one
 mkdir -p "$work/t-link2/realdir"; ln -s "realdir" "$work/t-link2/l,ink"
-STUB_LOG="$work/t-link2/log"; : > "$STUB_LOG"; export STUB_LOG
+STUB_LOG="$work/t-link2/log"; : >> "$STUB_LOG"; export STUB_LOG
 env "$work/repo/scripts/repro-build.sh" "$work/t-link2/l,ink" > "$work/t-link2/out" 2> "$work/t-link2/err"; rc=$?
 out=$(cat "$work/t-link2/out"); log=$(cat "$STUB_LOG")
 obs "symlink named with a comma resolving to a comma-free directory"

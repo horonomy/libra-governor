@@ -64,10 +64,11 @@ mkroot() { mkdir -p "$1/scripts" && cp "$under_test" "$1/scripts/repro-build.sh"
 # exec <name> <script-path> <cwd> [-- args...] : runs it, sets rc out err log
 exec_it() {
   name=$1; script=$2; cwd=$3; shift 3
-  STUB_LOG="$work/log-$name"; : > "$STUB_LOG"; export STUB_LOG
-  ( cd "$cwd" && "$script" "$@" ) > "$work/out-$name" 2> "$work/err-$name"
+  cdir=$(mktemp -d "$work/case-$name.XXXXXX") || exit 2
+  STUB_LOG="$cdir/log"; : >> "$STUB_LOG"; export STUB_LOG
+  ( cd "$cwd" && "$script" "$@" ) > "$cdir/out" 2> "$cdir/err"
   rc=$?
-  out=$(cat "$work/out-$name"); err=$(cat "$work/err-$name"); log=$(cat "$STUB_LOG")
+  out=$(cat "$cdir/out"); err=$(cat "$cdir/err"); log=$(cat "$STUB_LOG")
 }
 check() { if [ "$2" -eq 0 ]; then pass=$((pass + 1)); echo "PASS $1"; else fail=$((fail + 1)); echo "FAIL $1"; fi; }
 has() { printf '%s' "$1" | grep -qF -- "$2"; }
@@ -131,10 +132,10 @@ mkdir -p "$work/n9/rel"
 exec_it rel "$S" "$work/n9" rel
 obs "relative target from the caller's cwd"
 [ "$rc" -eq 0 ] && has "$log" "cargo_target=$work/n9/rel"; check "relative target: resolved from the caller's cwd as before" $?
-mkdir -p "$work/n9/blocker"; : > "$work/n9/blocker/file"
+mkdir -p "$work/n9/blocker"; : >> "$work/n9/blocker/file"
 exec_it nocd "$S" "$work/n9" "$work/n9/blocker/file/deeper"
 [ "$rc" -ne 0 ] && ! has "$log" cargo-invoked; check "target below a regular file (mkdir cannot succeed): still fails before cargo" $?
-: > "$work/n9/afile"
+: >> "$work/n9/afile"
 exec_it notdir "$S" "$work/n9" "$work/n9/afile"
 [ "$rc" -ne 0 ] && ! has "$log" cargo-invoked; check "target that is a file: still fails before cargo" $?
 

@@ -87,9 +87,9 @@ unset CARGO_BUILD_TARGET CARGO_ENCODED_RUSTFLAGS RUSTFLAGS CARGO_HOME CARGO_TARG
 # run <name> [VAR=value ...] -- script args...   sets: rc out err log
 run() {
   name=$1; shift
-  tdir="$work/t-$name"; rm -rf "$tdir"; mkdir -p "$tdir/target/release"
+  tdir=$(mktemp -d "$work/t-$name.XXXXXX") || exit 2; mkdir -p "$tdir/target/release"
   echo stale-host > "$tdir/target/release/libra-governor"   # an old host binary already in place
-  STUB_LOG="$tdir/log"; : > "$STUB_LOG"; export STUB_LOG
+  STUB_LOG="$tdir/log"; : >> "$STUB_LOG"; export STUB_LOG
   envs=""
   while [ "$1" != "--" ]; do envs="$envs $1"; shift; done; shift
   # shellcheck disable=SC2086
