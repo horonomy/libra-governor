@@ -281,51 +281,64 @@ const READY_POLL: Duration = Duration::from_millis(50);
 /// used most of the timeout.
 const LEDGER_GRACE: Duration = Duration::from_secs(2);
 
+/// Waits until `ready` is true, but only counts an observation that finished
+/// within `deadline`: the elapsed time is read after the probe returns, so a
+/// slow probe that answers late is a timeout, not a success. Each sleep is
+/// capped by the remaining budget, so the last probe lands exactly on the
+/// deadline instead of after it. A daemon exit is checked before every probe
+/// and wins over readiness. Returns the elapsed time of the successful
+/// observation.
+fn wait_phase<P: ReadinessProbe>(
+    p: &mut P,
+    phase: ReadinessPhase,
+    deadline: Duration,
+    poll: Duration,
+    ready: fn(&mut P) -> bool,
+) -> Result<Duration, Readiness> {
+    loop {
+        if let Some(status) = p.child_exit() {
+            return Err(Readiness::ProcessExited { status, phase });
+        }
+        let observed = ready(p);
+        let at = p.elapsed();
+        if observed && at <= deadline {
+            return Ok(at);
+        }
+        if at >= deadline {
+            return Err(Readiness::TimedOut { phase, waited: at });
+        }
+        p.sleep(poll.min(deadline - at));
+    }
+}
+
 fn wait_ready<P: ReadinessProbe>(
     p: &mut P,
     socket_timeout: Duration,
     ledger_grace: Duration,
     poll: Duration,
 ) -> Readiness {
-    loop {
-        if let Some(status) = p.child_exit() {
-            return Readiness::ProcessExited {
-                status,
-                phase: ReadinessPhase::Socket,
-            };
-        }
-        if p.socket_accepts() {
-            break;
-        }
-        let waited = p.elapsed();
-        if waited >= socket_timeout {
-            return Readiness::TimedOut {
-                phase: ReadinessPhase::Socket,
-                waited,
-            };
-        }
-        p.sleep(poll);
-    }
-    // The socket can accept before the daemon has created its ledger.
-    let ledger_deadline = socket_timeout.max(p.elapsed() + ledger_grace);
-    loop {
-        if let Some(status) = p.child_exit() {
-            return Readiness::ProcessExited {
-                status,
-                phase: ReadinessPhase::Ledger,
-            };
-        }
-        if p.ledger_exists() {
-            return Readiness::Ready;
-        }
-        let waited = p.elapsed();
-        if waited >= ledger_deadline {
-            return Readiness::TimedOut {
-                phase: ReadinessPhase::Ledger,
-                waited,
-            };
-        }
-        p.sleep(poll);
+    let socket_at = match wait_phase(
+        p,
+        ReadinessPhase::Socket,
+        socket_timeout,
+        poll,
+        P::socket_accepts,
+    ) {
+        Ok(at) => at,
+        Err(outcome) => return outcome,
+    };
+    // The socket can accept before the daemon has created its ledger, so the
+    // ledger has its own budget: at least `ledger_grace` after the socket.
+    let ledger_deadline = socket_timeout.max(socket_at + ledger_grace);
+    match wait_phase(
+        p,
+        ReadinessPhase::Ledger,
+        ledger_deadline,
+        poll,
+        P::ledger_exists,
+    ) {
+        Ok(_) => Readiness::Ready,
+        Err(outcome) => outcome,
     }
 }
 
@@ -1363,24 +1376,28 @@ mod snapshot_tests {
 mod readiness_tests {
     use super::*;
 
-    /// Scripted fake: time advances only through `sleep`. No process, socket
-    /// or file is touched.
+    /// Scripted fake: time advances through `sleep` and, when `probe_cost` is
+    /// set, through each socket/ledger probe (a slow probe that answers late).
     struct Fake {
         now: Duration,
+        probe_cost: Duration,
         socket_after: Option<Duration>,
         ledger_after: Option<Duration>,
         exit_after: Option<(Duration, Option<i32>)>,
         sleeps: u32,
+        slept: Vec<Duration>,
     }
 
     impl Fake {
         fn new() -> Self {
             Self {
                 now: Duration::ZERO,
+                probe_cost: Duration::ZERO,
                 socket_after: None,
                 ledger_after: None,
                 exit_after: None,
                 sleeps: 0,
+                slept: Vec::new(),
             }
         }
     }
@@ -1392,11 +1409,14 @@ mod readiness_tests {
         fn sleep(&mut self, d: Duration) {
             self.now += d;
             self.sleeps += 1;
+            self.slept.push(d);
         }
         fn socket_accepts(&mut self) -> bool {
+            self.now += self.probe_cost;
             self.socket_after.is_some_and(|t| self.now >= t)
         }
         fn ledger_exists(&mut self) -> bool {
+            self.now += self.probe_cost;
             self.ledger_after.is_some_and(|t| self.now >= t)
         }
         fn child_exit(&mut self) -> Option<Option<i32>> {
@@ -1508,5 +1528,84 @@ mod readiness_tests {
         g.socket_after = Some(ms(0));
         let _ = wait_ready(&mut g, ms(100), ms(100), P);
         assert!(g.sleeps <= 8, "ledger phase bounded: {}", g.sleeps);
+    }
+
+    #[test]
+    fn the_final_sleep_is_capped_so_the_last_probe_lands_on_the_deadline() {
+        let mut f = Fake::new();
+        match wait_ready(&mut f, ms(120), ms(100), P) {
+            Readiness::TimedOut {
+                phase: ReadinessPhase::Socket,
+                waited,
+            } => assert_eq!(waited, ms(120)),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(f.slept, vec![ms(50), ms(50), ms(20)]);
+        assert!(f.slept.iter().all(|d| *d <= P), "no sleep exceeds the poll");
+    }
+
+    #[test]
+    fn an_observation_exactly_at_the_deadline_still_counts() {
+        let mut f = Fake::new();
+        f.socket_after = Some(ms(120));
+        f.ledger_after = Some(ms(0));
+        assert_eq!(wait_ready(&mut f, ms(120), ms(100), P), Readiness::Ready);
+    }
+
+    #[test]
+    fn a_socket_observation_that_returns_after_the_deadline_is_a_timeout() {
+        // Each probe takes 300 ms. The probe that finally sees the socket
+        // returns at 10.1 s, after the 10 s budget.
+        let mut f = Fake::new();
+        f.probe_cost = ms(300);
+        f.socket_after = Some(ms(10_050));
+        f.ledger_after = Some(ms(0));
+        match wait_ready(&mut f, S, G, P) {
+            Readiness::TimedOut {
+                phase: ReadinessPhase::Socket,
+                waited,
+            } => assert!(waited > S, "{waited:?}"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_ledger_observation_that_returns_after_its_own_deadline_is_a_timeout() {
+        // Socket answers at 60 ms, so the ledger budget is max(100, 60+100) =
+        // 160 ms (the separate grace). The ledger probe that sees the file
+        // returns at 220 ms, after that budget.
+        let mut f = Fake::new();
+        f.probe_cost = ms(60);
+        f.socket_after = Some(ms(0));
+        f.ledger_after = Some(ms(170));
+        assert_eq!(
+            wait_ready(&mut f, ms(100), ms(100), P),
+            Readiness::TimedOut {
+                phase: ReadinessPhase::Ledger,
+                waited: ms(220)
+            }
+        );
+    }
+
+    #[test]
+    fn the_ledger_keeps_its_own_grace_when_the_socket_used_the_whole_budget() {
+        let mut f = Fake::new();
+        f.socket_after = Some(ms(100));
+        f.ledger_after = Some(ms(190));
+        assert_eq!(wait_ready(&mut f, ms(100), ms(100), P), Readiness::Ready);
+    }
+
+    #[test]
+    fn an_exit_still_wins_after_a_slow_probe() {
+        let mut f = Fake::new();
+        f.probe_cost = ms(300);
+        f.exit_after = Some((ms(250), Some(101)));
+        assert_eq!(
+            wait_ready(&mut f, S, G, P),
+            Readiness::ProcessExited {
+                status: Some(101),
+                phase: ReadinessPhase::Socket
+            }
+        );
     }
 }
