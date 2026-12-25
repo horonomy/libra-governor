@@ -2,23 +2,40 @@
 """Decide whether every required check for one exact commit succeeded.
 
 HORO-3141 LG04-T01. Offline decision logic only: it reads the check-run list
-GitHub returns for a commit (``GET /repos/{owner}/{repo}/commits/{sha}/check-runs``,
-either the bare list or the ``{"check_runs": [...]}`` object) from a file or
-stdin and says PASS or FAIL per required check. It does no network access and
-is not wired into any workflow or release gate; a later, separately reviewed
-change may call it from a ``verify-tests`` job.
+GitHub returns for a commit and says PASS or FAIL per required check. It does no
+network access and is not wired into any workflow or release gate; a later,
+separately reviewed change may call it from a ``verify-tests`` job.
 
-Rules:
-- all seven required checks must be present, finished and ``success``;
-- a missing check, a check still running, or any other conclusion fails and is
-  named in the output;
-- an empty list (a commit with no CI record) fails every check;
-- when a check ran more than once (a rerun), the most recent run decides, so an
-  old failure followed by a newer success passes and an old success followed by a
-  newer failure or a still-running rerun fails;
+Trusted transport (this tool does not authenticate its input; the workflow step
+that feeds it is the trust root):
+- the JSON must be the response of ``GET /repos/{owner}/{repo}/commits/{sha}/check-runs``
+  (all pages, ``per_page=100``), fetched in the same workflow run with the run's own
+  read-only token (``checks: read``), never a file from the tag, the repository or an
+  input;
+- ``--expected-sha`` must come from the event itself (``github.sha`` of the tag-push
+  run), never from the JSON or from user input.
+Known limit, not checked here: a check run is matched by name only, not by the GitHub
+App that produced it, so another app publishing a run with a required name is not
+distinguished.
+
+Rules (all fail closed):
+- every required check must be present, finished and ``success`` for the expected sha;
+- a required-named run whose ``head_sha`` is missing or is not the expected sha is
+  rejected before it can count, and fails that check (it is never ignored);
+- a missing check, a check still running or queued, or any other conclusion fails and
+  is named in the output; an empty list (no CI record) fails every check;
+- when a check ran more than once (a rerun), the run with the highest check-run id
+  decides: ids exist on every run, queued and in-progress included, and grow with
+  creation, whereas timestamps are null until a run starts or finishes. So an old
+  failure followed by a newer success passes, and an old success followed by a newer
+  failure, a queued rerun or a running rerun fails;
+- every run needs a positive integer ``id`` (not a string, bool, float or missing), two
+  runs may not share an id, and a document whose ``total_count`` differs from the number
+  of runs listed (a truncated page) is rejected: all are input errors, exit 2;
 - checks that are not required are ignored.
 
-Exit status: 0 all required checks succeeded, 1 at least one did not, 2 bad input.
+Exit status: 0 all required checks succeeded for the expected sha, 1 at least one did
+not, 2 bad input or a missing/invalid ``--expected-sha``.
 """
 
 from __future__ import annotations
@@ -42,38 +59,74 @@ REQUIRED: tuple[str, ...] = (
 
 
 class InputError(ValueError):
-    """The check-run document is not a list of check runs."""
+    """The check-run document or the expected sha is not usable; callers exit 2."""
+
+
+_SHA = re.compile(r"^[0-9a-f]{40}$")
+
+
+def _expected(sha: object) -> str:
+    if not isinstance(sha, str) or not _SHA.match(sha):
+        raise InputError("expected sha must be a full 40-character lowercase hex commit id")
+    return sha
 
 
 def _runs(document: object) -> list[dict]:
-    if isinstance(document, dict) and "check_runs" in document:
+    is_object = isinstance(document, dict) and "check_runs" in document
+    total = document.get("total_count") if is_object else None
+    if is_object:
         document = document["check_runs"]
     if not isinstance(document, list) or not all(isinstance(r, dict) for r in document):
         raise InputError("expected a list of check runs or an object with a check_runs list")
+    if is_object and (isinstance(total, bool) or not isinstance(total, int) or total != len(document)):
+        raise InputError(f"incomplete check-run list: total_count={total!r} but {len(document)} runs given")
+    seen: set[int] = set()
+    for run in document:
+        run_id = run.get("id")
+        if isinstance(run_id, bool) or not isinstance(run_id, int) or run_id <= 0:
+            raise InputError(f"check run {run.get('name')!r} has a malformed id: {run_id!r}")
+        if run_id in seen:
+            raise InputError(f"duplicate check-run id {run_id}")
+        seen.add(run_id)
     return document
 
 
 def _latest_by_name(runs: Iterable[dict]) -> dict[str, dict]:
-    best: dict[str, tuple[tuple[str, int], dict]] = {}
+    best: dict[str, dict] = {}
     for run in runs:
         name = run.get("name")
-        if not isinstance(name, str):
-            continue
-        stamp = run.get("completed_at") or run.get("started_at") or ""
-        key = (str(stamp), int(run.get("id") or 0))
-        if name not in best or key > best[name][0]:
-            best[name] = (key, run)
-    return {name: run for name, (_, run) in best.items()}
+        if isinstance(name, str) and (name not in best or run["id"] > best[name]["id"]):
+            best[name] = run
+    return best
 
 
-def evaluate(document: object, required: Iterable[str] = REQUIRED) -> tuple[bool, list[str]]:
+def evaluate(
+    document: object, expected_sha: object, required: Iterable[str] = REQUIRED
+) -> tuple[bool, list[str]]:
     """Return ``(ok, report)``; one ``PASS``/``FAIL`` line per required check."""
-    latest = _latest_by_name(_runs(document))
+    sha = _expected(expected_sha)
+    required = tuple(required)
+    runs = _runs(document)
+    foreign: dict[str, list[dict]] = {}
+    own: list[dict] = []
+    for run in runs:
+        name = run.get("name")
+        if name in required and run.get("head_sha") != sha:
+            foreign.setdefault(name, []).append(run)
+        else:
+            own.append(run)
+    latest = _latest_by_name(own)
     report: list[str] = []
     ok = True
     for name in required:
         run = latest.get(name)
-        if run is None:
+        if name in foreign:
+            bad = foreign[name][0]
+            report.append(
+                f"FAIL {name}: run {bad['id']} is for head_sha={bad.get('head_sha')!r}, not the expected commit"
+            )
+            ok = False
+        elif run is None:
             report.append(f"FAIL {name}: missing (no check run recorded for this commit)")
             ok = False
         elif run.get("status") != "completed":
@@ -147,12 +200,13 @@ def main(argv: list[str]) -> int:
     if argv in (["--list-required"], ["--list-required", "--"]):
         print("\n".join(REQUIRED))
         return 0
-    if len(argv) != 2 or argv[0] != "--checks-json":
-        print("usage: verify_required_checks.py --checks-json FILE|-  |  --list-required", file=sys.stderr)
+    usage = "usage: verify_required_checks.py --checks-json FILE|- --expected-sha SHA40  |  --list-required"
+    if len(argv) != 4 or argv[0] != "--checks-json" or argv[2] != "--expected-sha":
+        print(usage, file=sys.stderr)
         return 2
     try:
         text = sys.stdin.read() if argv[1] == "-" else Path(argv[1]).read_text(encoding="utf-8")
-        ok, report = evaluate(json.loads(text))
+        ok, report = evaluate(json.loads(text), argv[3])
     except (OSError, json.JSONDecodeError, InputError) as error:
         print(f"verify_required_checks: bad input: {error}", file=sys.stderr)
         return 2
