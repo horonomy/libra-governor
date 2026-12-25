@@ -13,6 +13,13 @@
 # docs/reproducible-build.md for the evidence.
 set -eu
 
+# An inherited CDPATH makes `cd` search it first for a relative operand that does not start with ./
+# or ../ (the `scripts/..` of a relative invocation, a relative target-dir argument), so a same-named
+# directory elsewhere could be entered instead of the caller's, and the shell then prints the new
+# path into the `$(cd ... && pwd -P)` captures below. The recipe's directories are always the
+# caller-cwd-relative ones, so it ignores the variable.
+unset CDPATH
+
 print_flags=0
 if [ "${1:-}" = "--print-flags" ]; then
   print_flags=1
