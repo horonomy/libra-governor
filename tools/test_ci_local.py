@@ -103,6 +103,21 @@ class Statuses(unittest.TestCase):
         self.assertTrue(log.exists())
         self.assertIn("marker-output", log.read_text(encoding="utf-8"))
 
+    def test_leftover_step_logs_are_never_overwritten(self):
+        work = fresh_dir()
+        result = work / "result.txt"
+        leftover = Path(f"{result}.log.a")
+        leftover.write_text("log from an earlier run\n", encoding="utf-8")
+        done, _ = run_script("a|-|sh -c 'echo new'\n", result=result)
+        self.assertEqual(done.returncode, 2)
+        self.assertEqual(leftover.read_text(encoding="utf-8"), "log from an earlier run\n")
+        self.assertFalse(result.exists())
+
+    def test_a_last_steps_line_without_a_trailing_newline_still_runs(self):
+        done, result = run_script("a|-|true\nlast|-|sh -c 'exit 5'")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("FAIL last exit=5", result.read_text(encoding="utf-8"))
+
     def test_bad_usage_exits_two(self):
         done = subprocess.run(["sh", str(SCRIPT), "--bogus"], cwd=ROOT, capture_output=True, text=True, check=False)
         self.assertEqual(done.returncode, 2)
