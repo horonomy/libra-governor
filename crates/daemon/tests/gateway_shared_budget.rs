@@ -559,6 +559,21 @@ fn raw_bytes_on_disk(dir: &std::path::Path, log_required: bool) -> Vec<(&'static
     files
 }
 
+/// The id of the gateway request row for `session`, once the recorder has CLOSED it. The recorder
+/// runs after the shared hold settles, so waiting only for the settlement can read the files
+/// before the recorder wrote anything; this id exists only in the recorder's row.
+fn closed_gateway_request_id(ledger: &std::path::Path, session: &str) -> Option<String> {
+    let conn =
+        rusqlite::Connection::open_with_flags(ledger, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .ok()?;
+    conn.query_row(
+        "SELECT id FROM gateway_requests WHERE session_id = ?1 AND closed_at IS NOT NULL",
+        [session],
+        |r| r.get::<_, String>(0),
+    )
+    .ok()
+}
+
 fn contains(haystack: &[u8], needle: &str) -> bool {
     !needle.is_empty()
         && haystack
@@ -579,6 +594,11 @@ fn raw_ledger_wal_and_log_bytes_never_hold_the_prompt_the_token_or_a_key() {
         || fx.shared_rows().iter().all(|r| r.state == "settled") && !fx.shared_rows().is_empty(),
         "the settlement",
     );
+    wait_until(
+        || closed_gateway_request_id(&fx.ledger_path(), session).is_some(),
+        "the recorder's closed request row",
+    );
+    let request_id = closed_gateway_request_id(&fx.ledger_path(), session).unwrap();
 
     let files = raw_bytes_on_disk(fx.dir.path(), false);
     // Positive control: the search can find a value that is meant to be stored.
@@ -586,12 +606,21 @@ fn raw_ledger_wal_and_log_bytes_never_hold_the_prompt_the_token_or_a_key() {
         files.iter().any(|(_, bytes)| contains(bytes, session)),
         "the session id is not in any file: the byte search proves nothing"
     );
+    // A value only the recorder writes: the files really contain what the recorder stored.
+    assert!(
+        files.iter().any(|(_, bytes)| contains(bytes, &request_id)),
+        "the recorder's request id is not in any file"
+    );
     // Failure messages name the kind of value and the file, never the value.
     for (kind, secret) in [
         ("prompt canary", CANARY),
         ("gateway token", gw.token.as_str()),
         ("upstream key", FAKE_UPSTREAM_KEY),
     ] {
+        assert!(
+            !secret.is_empty(),
+            "{kind} is empty: the search would pass vacuously"
+        );
         for (file, bytes) in &files {
             assert!(!contains(bytes, secret), "{kind} is in the raw {file}");
         }
@@ -609,7 +638,9 @@ fn a_failing_credential_command_leaves_no_credential_text_in_the_log_or_ledger()
             "/bin/sh",
             vec![
                 "-c".to_string(),
-                format!("echo {LEAKED}; echo {LEAKED} >&2; exit 1"),
+                // The credential-shaped string is assembled by the shell, so the command line
+                // itself never contains it: only the command's OUTPUT can put it in a file.
+                "echo sk-ant-synthetic-$(echo leak-9d41c7); echo sk-ant-synthetic-$(echo leak-9d41c7) >&2; exit 1".to_string(),
             ],
         ),
     };
