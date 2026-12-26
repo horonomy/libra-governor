@@ -367,3 +367,74 @@ fn a_disabled_sync_period_never_starts_the_thread_so_nothing_is_sent() {
         "no thread was started, so none can stop"
     );
 }
+
+fn ask(
+    socket: &Path,
+    request: libra_governor_protocol::Request,
+) -> libra_governor_protocol::Response {
+    let stream = UnixStream::connect(socket).unwrap();
+    let envelope = libra_governor_protocol::RequestEnvelope {
+        protocol_version: libra_governor_protocol::PROTOCOL_VERSION,
+        request,
+    };
+    libra_governor_protocol::wire::write_message(&stream, &envelope).unwrap();
+    let reply: libra_governor_protocol::ResponseEnvelope =
+        libra_governor_protocol::wire::read_message(BufReader::new(&stream)).unwrap();
+    reply.response
+}
+
+/// An unreachable control plane must never change what the local governor does: the sync thread
+/// fails and retries, the record stays queued, and the daemon keeps answering preflight and status.
+#[test]
+fn an_unreachable_control_plane_leaves_local_answers_unchanged_and_keeps_the_record_queued() {
+    use libra_governor_protocol::{Request, Response};
+
+    // A port nothing listens on: bind to learn a free port, then drop the listener.
+    let closed_port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let dir = tempfile::tempdir().unwrap().keep();
+    let (ledger, socket, log) = prepare(&dir, closed_port);
+    let mut daemon = start_daemon(&dir, ledger, socket, log, loopback_sync(SYNC_PERIOD));
+    let preflight = |session: &str| Request::Preflight {
+        task_hint: "fix the login bug".to_string(),
+        cwd: dir.clone(),
+        session_id: session.to_string(),
+        agent_id: None,
+        provider: None,
+    };
+
+    assert!(
+        matches!(
+            ask(&daemon.socket, preflight("before")),
+            Response::Preflight(_)
+        ),
+        "preflight must answer before any failed sync attempt"
+    );
+    wait_for("a failed sync attempt to be logged", || {
+        daemon.log_text().contains("sync: delivery will retry")
+    });
+    assert!(
+        matches!(
+            ask(&daemon.socket, preflight("during")),
+            Response::Preflight(_)
+        ),
+        "preflight must still answer after the control plane was unreachable"
+    );
+    assert!(matches!(
+        ask(&daemon.socket, Request::Status),
+        Response::Status(_)
+    ));
+    assert_eq!(
+        pending(&daemon.ledger),
+        1,
+        "an undelivered record stays queued, it is not dropped"
+    );
+    assert!(
+        !daemon.log_text().contains(TOKEN),
+        "the failure path must not log the credential"
+    );
+    daemon.stop_and_join();
+}
