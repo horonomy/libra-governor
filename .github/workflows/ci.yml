@@ -97,6 +97,9 @@ jobs:
         run: |
           cargo install mdbook --version 0.5.2 --locked
           python3 tools/build_site.py
+      - name: required-check evaluator and local-CI script tests (Ubuntu)
+        if: matrix.os == 'ubuntu-latest'
+        run: python3 -m unittest tools.test_verify_required_checks tools.test_ci_local
       - name: release-status prose matches the newest tag (Ubuntu)
         if: matrix.os == 'ubuntu-latest'
         run: |
