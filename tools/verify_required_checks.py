@@ -3,9 +3,9 @@
 
 HORO-3141 LG04-T01. Offline decision logic only: it reads the check-run list GitHub
 returns for a commit plus the workflow runs for the same commit and says PASS or FAIL per
-required check. It does no network access and is not wired into any workflow or release
-gate; a later, separately reviewed change may call it from a ``verify-tests`` job. This
-file is the proof logic; the workflow wiring is a different change.
+required check. It does no network access: the ``verify-tests`` job of
+``.github/workflows/release.yml`` fetches the data through ``scripts/verify-release-checks.sh``
+and feeds it here. This file is the proof logic; the fetch and the wiring live there.
 
 Trusted transport (this tool does not authenticate its input; the workflow step that feeds
 it is the trust root):
