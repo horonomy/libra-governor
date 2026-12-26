@@ -153,7 +153,9 @@ fn an_oversized_request_is_refused_even_when_it_is_valid_json_and_the_next_statu
     let mut line = serde_json::to_string(&envelope).unwrap();
     line.push_str(&" ".repeat((MAX_REQUEST as usize) * 4));
     line.push('\n');
-    big.write_all(line.as_bytes()).unwrap();
+    // The daemon cuts the request at the cap, replies and closes while the client is still writing:
+    // a broken pipe here is the expected consequence, not a failure.
+    let _ = big.write_all(line.as_bytes());
     let refusal: ResponseEnvelope =
         libra_governor_protocol::wire::read_message(BufReader::new(&big)).expect("a refusal reply");
     assert!(
