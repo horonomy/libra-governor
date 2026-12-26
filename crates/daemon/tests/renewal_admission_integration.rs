@@ -59,7 +59,20 @@ fn send(
     client.join().unwrap()
 }
 
+/// With a gateway, the daemon is told one is RUNNING (these tests drive `LedgerSpendAuthority`
+/// directly, standing in for the gateway's per-request reservations): plan-level reservations are
+/// suppressed only while a gateway actually runs, not merely when one is configured (HORO-3139 / T07).
 fn config(dir: &Path, policy: Policy, with_gateway: bool) -> DaemonConfig {
+    let config = unstarted_config(dir, policy, with_gateway);
+    if with_gateway {
+        config
+            .shared_budget
+            .set_gateway_run(libra_governor_daemon::shared_budget::GatewayRun::GovernorHeld);
+    }
+    config
+}
+
+fn unstarted_config(dir: &Path, policy: Policy, with_gateway: bool) -> DaemonConfig {
     DaemonConfig {
         lifetime_scope: libra_governor_domain::LifetimeScope::LifetimeBounded,
         socket_path: dir.join("d.sock"),
