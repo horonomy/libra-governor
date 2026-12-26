@@ -90,6 +90,25 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: scripts/ci-local.sh --only public_product --result "$RUNNER_TEMP/ci-local-public_product.txt"
 
+  # HORO-3140 LG03-T03: the web front end and the embedded copy of it were not checked by any
+  # job. Runs on every PR and push (no path filter, so the check always reports): typecheck,
+  # vitest, OpenAPI drift and "the committed crates/local-ui assets equal a fresh build".
+  # Node/pnpm versions are pinned by web/.nvmrc and web/package.json.
+  web:
+    name: web checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: web/.nvmrc
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: scripts/ci-local.sh --only web_install,web_typecheck,web_test,web_openapi,local_ui_assets --result "$RUNNER_TEMP/ci-local-web.txt"
+
   # Secret scanning is provided by GitHub's native secret scanning + push
   # protection (enabled at the repository level; see SECURITY.md), not by
   # a CI job. gitleaks/gitleaks-action requires a paid GITLEAKS_LICENSE for
