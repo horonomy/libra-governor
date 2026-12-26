@@ -114,12 +114,23 @@ fn a_gateway_whose_credential_command_fails_still_gets_one_plan_level_reservatio
 
 #[test]
 fn a_gateway_that_started_replaces_the_plan_level_reservation_with_per_request_ones() {
-    let dir = retained_dir();
-    let config = config(&dir, credential_command("printf 'fake-test-credential'"));
-    let mut ledger = LedgerStore::open(&config.ledger_path).unwrap();
-
-    let started = libra_governor_daemon::begin_gateway(&mut ledger, &config);
-    assert!(started.handle.is_some(), "the gateway started");
+    // `free_addr()` releases its port before the gateway binds it, so another process can in theory
+    // take it first; retry with a fresh port rather than let that race fail the test.
+    let mut attempt = 0;
+    let (config, mut ledger, started) = loop {
+        attempt += 1;
+        let dir = retained_dir();
+        let config = config(&dir, credential_command("printf 'fake-test-credential'"));
+        let mut ledger = LedgerStore::open(&config.ledger_path).unwrap();
+        let started = libra_governor_daemon::begin_gateway(&mut ledger, &config);
+        if started.handle.is_some() || attempt >= 5 {
+            break (config, ledger, started);
+        }
+    };
+    assert!(
+        started.handle.is_some(),
+        "the gateway started (after {attempt} attempt(s))"
+    );
     assert_ne!(config.shared_budget.gateway_run(), GatewayRun::Stopped);
 
     let task = preflight(&config, &mut ledger, "gateway-session");
