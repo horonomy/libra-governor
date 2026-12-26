@@ -570,6 +570,84 @@ mod tests {
         assert!(gateway.is_none());
     }
 
+    /// HORO-3139 LG01-T03: every field of every extension surface reaches the
+    /// runtime config from `config.json`, each surface from its OWN key. All
+    /// values differ per surface, so swapping the two surfaces or dropping a
+    /// field turns this red (a field copied to the wrong surface, a missed
+    /// `secret_args`, a lost `max_attempts`).
+    #[test]
+    fn every_extension_field_is_resolved_from_its_own_surface_key() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(CONFIG_FILE_NAME),
+            r#"{"extensions": {
+                "business_context_provider": {"url": "https://bcp.example/ctx", "timeout_ms": 111,
+                    "secret_command": "bcp-secret", "secret_args": ["bcp-a", "bcp-b"]},
+                "policy_webhook": {"url": "https://hook.example/decide", "timeout_ms": 222,
+                    "secret_command": "hook-secret", "secret_args": ["hook-a"]},
+                "events": {"url": "https://events.example/in", "timeout_ms": 333, "max_attempts": 4,
+                    "kinds": ["task_finalized", "plan_denied"], "secret_command": "ev-secret",
+                    "secret_args": ["ev-a", "ev-b", "ev-c"]}
+            }}"#,
+        )
+        .unwrap();
+
+        let ext = load_overrides(dir.path())
+            .unwrap()
+            .extensions
+            .expect("extensions");
+
+        let bcp = ext
+            .business_context_provider
+            .expect("business_context_provider");
+        assert_eq!(bcp.url, "https://bcp.example/ctx");
+        assert_eq!(bcp.timeout_ms, 111);
+        assert_eq!(bcp.secret_command, "bcp-secret");
+        assert_eq!(bcp.secret_args, ["bcp-a", "bcp-b"]);
+
+        let hook = ext.policy_webhook.expect("policy_webhook");
+        assert_eq!(hook.url, "https://hook.example/decide");
+        assert_eq!(hook.timeout_ms, 222);
+        assert_eq!(hook.secret_command, "hook-secret");
+        assert_eq!(hook.secret_args, ["hook-a"]);
+
+        let events = ext.events.expect("events");
+        assert_eq!(events.url, "https://events.example/in");
+        assert_eq!(events.timeout_ms, 333);
+        assert_eq!(events.max_attempts, 4);
+        assert_eq!(events.kinds, ["task_finalized", "plan_denied"]);
+        assert_eq!(events.secret_command, "ev-secret");
+        assert_eq!(events.secret_args, ["ev-a", "ev-b", "ev-c"]);
+    }
+
+    /// An absent `[extensions]` block, or an absent surface inside it, leaves
+    /// that surface off (never defaulted on).
+    #[test]
+    fn an_absent_extension_surface_stays_off() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(CONFIG_FILE_NAME),
+            r#"{"extensions": {"policy_webhook": {"url": "https://hook.example/d", "timeout_ms": 50,
+                "secret_command": "c"}}}"#,
+        )
+        .unwrap();
+        let ext = load_overrides(dir.path())
+            .unwrap()
+            .extensions
+            .expect("extensions");
+        assert!(ext.policy_webhook.is_some());
+        assert!(ext.business_context_provider.is_none());
+        assert!(ext.events.is_none());
+
+        let empty = tempfile::tempdir().unwrap();
+        std::fs::write(
+            empty.path().join(CONFIG_FILE_NAME),
+            r#"{"policy": {"preset": "balanced"}}"#,
+        )
+        .unwrap();
+        assert!(load_overrides(empty.path()).unwrap().extensions.is_none());
+    }
+
     #[test]
     fn a_bare_preset_name_selects_the_named_policy_with_sensible_defaults() {
         let dir = tempfile::tempdir().unwrap();
