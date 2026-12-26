@@ -1,0 +1,133 @@
+#!/bin/sh
+# Run the checks CI runs for one commit, in order, and write one result file.
+#
+# HORO-3141 LG04-T05. This is the single place that lists what "CI" means for
+# the Governor build-and-test job. It is NOT called by any workflow yet: wiring
+# `.github/workflows/ci.yml` to call it is a separate, reviewed change. Until
+# then `scripts/ci-local.sh --list` and the drift test in
+# `tools/test_ci_local.py` keep this list and ci.yml from silently diverging.
+#
+# Usage:
+#   scripts/ci-local.sh [--result FILE] [--steps-file FILE]
+#   scripts/ci-local.sh --list           # id<TAB>flags<TAB>command, one step per line
+#
+# Each step ends as exactly one of PASS, FAIL or NOT_RUN. NOT_RUN means the step
+# was not executed (its tool is missing or it was not selected); FAIL and NOT_RUN
+# both make the exit status non-zero, so a run that skipped a step can never
+# look green. The result file records the commit, tool versions and the number
+# of tests that passed and failed. It is never overwritten and nothing is
+# deleted: per-step logs are kept next to it.
+#
+# Run it from a clean checkout and give the build its own target directory, e.g.
+#   CARGO_TARGET_DIR=<fresh dir> scripts/ci-local.sh --result <fresh dir>/result.txt
+#
+# Exit status: 0 every step PASS; 1 any FAIL or NOT_RUN; 2 usage error.
+#
+# Steps file lines (for tests): `id|flags|command` where flags is `-` or `T`
+# (`T` = counts tests; zero passed tests then fails the step).
+set -u
+
+builtin_steps() {
+  cat <<'STEPS'
+fmt|-|cargo fmt --all -- --check
+clippy|-|cargo clippy --workspace --all-targets -- -D warnings
+build|-|cargo build --workspace --all-targets
+test|T|cargo test --workspace
+doctest|-|cargo test --workspace --doc
+preserve_order|T|cargo test -p libra-governor-domain --features serde_json/preserve_order durable_position_keeps_the_same_encoding_across_json_map_features
+trusted_clippy|-|cargo clippy -p libra-governor-cli -p libra-governor-daemon --features trusted-principal --all-targets -- -D warnings
+trusted_test|T|cargo test -p libra-governor-cli -p libra-governor-daemon --features trusted-principal
+first_install|-|sh scripts/ci-local-first-install.sh
+site|-|sh -c 'cargo install mdbook --version 0.5.2 --locked && python3 tools/build_site.py'
+release_status|-|sh -c 'git fetch --tags --force --quiet origin && python3 -m unittest tools.test_release_status && python3 tools/check_release_status.py'
+public_product|-|sh -c 'python3 -m unittest tools.test_check_public_product && python3 tools/check_public_product.py'
+STEPS
+}
+
+result=""
+steps_file=""
+mode=run
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --list) mode=list ;;
+    --result) shift; result="${1:-}" ;;
+    --steps-file) shift; steps_file="${1:-}" ;;
+    *) echo "ci-local: unknown argument: $1" >&2; exit 2 ;;
+  esac
+  shift || true
+done
+
+if [ -n "$steps_file" ]; then
+  [ -r "$steps_file" ] || { echo "ci-local: cannot read steps file: $steps_file" >&2; exit 2; }
+  steps_cmd() { cat "$steps_file"; }
+else
+  steps_cmd() { builtin_steps; }
+fi
+
+if [ "$mode" = list ]; then
+  steps_cmd | awk -F'|' '{ printf "%s\t%s\t", $1, $2; sub(/^[^|]*\|[^|]*\|/, ""); print }'
+  exit 0
+fi
+
+sha=$(git rev-parse HEAD 2>/dev/null || echo "unknown")
+[ -n "$result" ] || result="$PWD/ci-local-result-$(printf '%s' "$sha" | cut -c1-12).txt"
+if [ -e "$result" ]; then
+  echo "ci-local: refusing to overwrite an existing result file: $result" >&2
+  exit 2
+fi
+log_prefix="$result.log"
+for existing in "$log_prefix".*; do
+  if [ -e "$existing" ]; then
+    echo "ci-local: refusing to reuse existing step logs next to the result: $existing" >&2
+    exit 2
+  fi
+done
+dirty=$(git status --porcelain 2>/dev/null | wc -l | tr -d ' ')
+
+version_of() { "$@" --version 2>/dev/null | head -n 1 || true; }
+{
+  echo "commit=$sha"
+  echo "dirty_files=$dirty"
+  echo "started=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  echo "cargo=$(version_of cargo)"
+  echo "rustc=$(version_of rustc)"
+  echo "python3=$(version_of python3)"
+  echo "---"
+} > "$result"
+
+pass=0; fail=0; not_run=0; tests_passed=0; tests_failed=0
+lines=$(mktemp "$result.steps.XXXXXX")
+steps_cmd > "$lines"
+while IFS='|' read -r id flags cmd || [ -n "$id" ]; do
+  [ -n "$id" ] || continue
+  tool=$(printf '%s' "$cmd" | awk '{print $1}')
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    echo "NOT_RUN $id reason=tool-missing:$tool" >> "$result"
+    not_run=$((not_run + 1))
+    continue
+  fi
+  log="$log_prefix.$id"
+  sh -c "$cmd" > "$log" 2>&1 < /dev/null
+  code=$?
+  p=$(sed -n 's/^test result: [a-zA-Z]*\. \([0-9][0-9]*\) passed; \([0-9][0-9]*\) failed.*/\1 \2/p' "$log" | awk '{a+=$1; b+=$2} END {print a+0, b+0}')
+  step_passed=${p% *}; step_failed=${p#* }
+  tests_passed=$((tests_passed + step_passed)); tests_failed=$((tests_failed + step_failed))
+  if [ "$code" -ne 0 ]; then
+    echo "FAIL $id exit=$code tests_passed=$step_passed tests_failed=$step_failed" >> "$result"
+    fail=$((fail + 1))
+  elif [ "$flags" = T ] && [ "$step_passed" -eq 0 ]; then
+    echo "FAIL $id exit=0 reason=zero-tests-passed" >> "$result"
+    fail=$((fail + 1))
+  else
+    echo "PASS $id exit=0 tests_passed=$step_passed tests_failed=$step_failed" >> "$result"
+    pass=$((pass + 1))
+  fi
+done < "$lines"
+
+{
+  echo "---"
+  echo "summary PASS=$pass FAIL=$fail NOT_RUN=$not_run tests_passed=$tests_passed tests_failed=$tests_failed"
+  echo "finished=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+} >> "$result"
+cat "$result"
+[ "$fail" -eq 0 ] && [ "$not_run" -eq 0 ]
