@@ -508,3 +508,204 @@ fn exhausting_the_auto_replan_budget_escalates_instead_of_replanning_again() {
         .unwrap();
     assert_eq!(history.len(), 1);
 }
+
+// ---- HORO-3139 LG01-T13: a turn counts its own tool calls ----
+
+fn two_turn_config(dir: &Path) -> DaemonConfig {
+    DaemonConfig {
+        lifetime_scope: libra_governor_domain::LifetimeScope::LifetimeBounded,
+        socket_path: dir.join("d.sock"),
+        ledger_path: dir.join("ledger.sqlite3"),
+        log_path: dir.join("daemon.log"),
+        recon_budget: ReconBudget::default(),
+        replan_hysteresis: ReplanHysteresisConfig::default(),
+        policy: libra_governor_daemon::default_admission_policy(),
+        reservation_ttl_secs: 900,
+        gateway: None,
+        gateway_stats: std::sync::Arc::new(Default::default()),
+        gateway_session_header: libra_governor_gateway::proxy::DEFAULT_SESSION_HEADER.to_string(),
+        extensions: None,
+        extension_runtime: std::sync::OnceLock::new(),
+        outcome_authority: None,
+        launch_gate: None,
+        shared_budget: Default::default(),
+        progressive_interval_secs: libra_governor_daemon::DEFAULT_PROGRESSIVE_INTERVAL_SECS,
+    }
+}
+
+/// One turn on `session`: a fresh `Preflight`, `calls` tool calls, a `Finalize` (the Stop hook).
+/// Returns the preflight result and the receipt it produced.
+fn run_turn(
+    listener: &std::os::unix::net::UnixListener,
+    socket_path: &Path,
+    ledger: &mut LedgerStore,
+    current_task: &mut Option<libra_governor_protocol::TaskSummary>,
+    config: &DaemonConfig,
+    session: &str,
+    calls: u64,
+) -> (libra_governor_protocol::PreflightResult, ExecutionReceipt) {
+    let preflight = match send(
+        listener,
+        socket_path,
+        ledger,
+        current_task,
+        config,
+        Request::Preflight {
+            agent_id: None,
+            provider: None,
+            task_hint: "fix the login bug".to_string(),
+            cwd: fixture_repo(),
+            session_id: session.to_string(),
+        },
+    ) {
+        Response::Preflight(result) => *result,
+        other => panic!("expected a Preflight response, got {other:?}"),
+    };
+    send_distinct_tool_calls(
+        listener,
+        socket_path,
+        ledger,
+        current_task,
+        config,
+        session,
+        calls,
+    );
+    let receipt = match send(
+        listener,
+        socket_path,
+        ledger,
+        current_task,
+        config,
+        Request::Finalize {
+            session_id: session.to_string(),
+            model: None,
+            provider: None,
+            transcript_path: None,
+            agent_id: None,
+            prompt_id: None,
+        },
+    ) {
+        Response::Finalize(libra_governor_protocol::FinalizeOutcome::Finalized(result)) => {
+            result.receipt
+        }
+        other => panic!("expected a finalized receipt, got {other:?}"),
+    };
+    (preflight, receipt)
+}
+
+#[test]
+fn a_second_turn_does_not_inherit_the_first_turns_tool_call_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = two_turn_config(dir.path());
+    let mut ledger = LedgerStore::open(&config.ledger_path).unwrap();
+    seed_same_repo_history(&mut ledger);
+    let mut current_task = None;
+    let listener = libra_governor_daemon::bind_or_detect_running(&config.socket_path).unwrap();
+    let socket_path = dir.path().join("d.sock");
+
+    // Seeded history makes the typical count 3, so a replan needs more than 2 * 3 = 6 calls in a
+    // turn. Turn one makes 5 (below), turn two makes 2 (below); together they are 7 (above).
+    let (first, receipt_one) = run_turn(
+        &listener,
+        &socket_path,
+        &mut ledger,
+        &mut current_task,
+        &config,
+        "two-turn-session",
+        5,
+    );
+    let (second, receipt_two) = run_turn(
+        &listener,
+        &socket_path,
+        &mut ledger,
+        &mut current_task,
+        &config,
+        "two-turn-session",
+        2,
+    );
+
+    assert_eq!(
+        first.task_id, second.task_id,
+        "both turns are on one session's task"
+    );
+    assert_eq!(receipt_one.tool_call_count, 5);
+    assert_eq!(
+        receipt_two.tool_call_count, 2,
+        "turn two's receipt must count turn two's calls, not the session's running total"
+    );
+    assert_eq!(receipt_two.plan_id, second.plan_id);
+    assert!(
+        ledger
+            .replan_history_for_task(first.task_id)
+            .unwrap()
+            .is_empty(),
+        "2 calls in turn two are below the threshold: no replan"
+    );
+    assert_eq!(
+        ledger
+            .replan_state_for_task(first.task_id)
+            .unwrap()
+            .auto_replan_count,
+        0
+    );
+    // The estimator's "typical count" sample is built from receipts: it must hold 5 and 2 for this
+    // task and never the cumulative 7.
+    let mine: Vec<u64> = ledger
+        .receipts_for_estimation()
+        .unwrap()
+        .into_iter()
+        .filter(|(_, r)| r.task_id == first.task_id)
+        .map(|(_, r)| r.tool_call_count)
+        .collect();
+    assert_eq!(mine, [5, 2]);
+}
+
+#[test]
+fn a_new_turn_is_judged_against_its_own_replan_baseline() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = two_turn_config(dir.path());
+    // No cooldown and room for two automatic replans, so only the counting decides.
+    config.replan_hysteresis = ReplanHysteresisConfig {
+        cooldown_secs: 0,
+        max_auto_replans: 2,
+    };
+    let mut ledger = LedgerStore::open(&config.ledger_path).unwrap();
+    seed_same_repo_history(&mut ledger);
+    let mut current_task = None;
+    let listener = libra_governor_daemon::bind_or_detect_running(&config.socket_path).unwrap();
+    let socket_path = dir.path().join("d.sock");
+
+    // Turn one crosses the threshold (7 > 6): one replan, baseline recorded at 7.
+    let (first, _) = run_turn(
+        &listener,
+        &socket_path,
+        &mut ledger,
+        &mut current_task,
+        &config,
+        "baseline-session",
+        7,
+    );
+    assert_eq!(
+        ledger.replan_history_for_task(first.task_id).unwrap().len(),
+        1
+    );
+
+    // Turn two makes 7 calls too. Judged against its own start it is material again; judged
+    // against turn one's leftover baseline (7) it would look like 0 calls and never replan.
+    let (second, receipt_two) = run_turn(
+        &listener,
+        &socket_path,
+        &mut ledger,
+        &mut current_task,
+        &config,
+        "baseline-session",
+        7,
+    );
+    assert_eq!(first.task_id, second.task_id);
+    assert_eq!(receipt_two.tool_call_count, 7);
+    assert_eq!(
+        ledger.replan_history_for_task(first.task_id).unwrap().len(),
+        2,
+        "turn two's own 7 calls must trigger its own replan"
+    );
+}

@@ -201,6 +201,33 @@ impl LedgerStore {
         Ok(count.unwrap_or(0) as u64)
     }
 
+    /// Starts a new turn's tool-call accounting for `lane` (HORO-3139 LG01-T13): zeroes the lane's
+    /// counter and the task's `tool_call_count_at_last_replan` baseline. Called once at each fresh
+    /// `Preflight`, never on a mid-turn replan, so a turn's receipt, its replan detection and the
+    /// estimator's "typical count" sample all count that turn's own tool calls. Both resets are
+    /// needed: with only the counter reset, an earlier turn's baseline (say 7) would make the next
+    /// turn's `total - baseline` read 0 and hide a genuine deviation. The replan count, cooldown
+    /// time and same-tool streak are deliberately left alone.
+    pub fn reset_turn_tool_calls(
+        &mut self,
+        lane: &str,
+        task_id: TaskId,
+    ) -> Result<(), LedgerError> {
+        // A savepoint, not a transaction: the execution-owner route calls this from inside its own
+        // transaction, and a savepoint nests where `transaction()` would refuse.
+        let savepoint = self.conn.savepoint()?;
+        savepoint.execute(
+            "UPDATE tool_call_counts SET count = 0 WHERE session_id = ?1",
+            [lane],
+        )?;
+        savepoint.execute(
+            "UPDATE replan_state SET tool_call_count_at_last_replan = 0 WHERE task_id = ?1",
+            [task_id.to_string()],
+        )?;
+        savepoint.commit()?;
+        Ok(())
+    }
+
     /// Records one tool invocation for `session_id`'s same-tool streak
     /// (HORO-1139): if `tool_name` matches the last-invoked tool, the
     /// streak increments; otherwise it resets to `1`. Returns the
