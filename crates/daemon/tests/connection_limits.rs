@@ -19,6 +19,7 @@ const MAX_REQUEST: u64 = 4096;
 const PROMPT: Duration = Duration::from_secs(5);
 
 struct Running {
+    ledger: PathBuf,
     socket: PathBuf,
     log: PathBuf,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -26,10 +27,14 @@ struct Running {
 
 fn start() -> Running {
     let dir = tempfile::tempdir().unwrap().keep();
-    let (socket, log) = (dir.join("d.sock"), dir.join("daemon.log"));
+    let (socket, log, ledger) = (
+        dir.join("d.sock"),
+        dir.join("daemon.log"),
+        dir.join("ledger.sqlite3"),
+    );
     let config = libra_governor_daemon::DaemonConfig {
         socket_path: socket.clone(),
-        ledger_path: dir.join("ledger.sqlite3"),
+        ledger_path: ledger.clone(),
         log_path: log.clone(),
         recon_budget: libra_governor_daemon::recon::ReconBudget::default(),
         replan_hysteresis: libra_governor_domain::ReplanHysteresisConfig::default(),
@@ -174,4 +179,61 @@ fn a_client_that_trickles_one_byte_then_stalls_is_cut_off_at_the_deadline() {
         "the stalled partial request is logged as malformed: {log}"
     );
     daemon.stop();
+}
+
+#[test]
+fn a_client_trickling_a_byte_inside_every_timeout_is_still_cut_off_by_the_total_deadline() {
+    let mut daemon = start();
+    let mut slow = daemon.connect();
+    // One byte every 100 ms: always inside the 300 ms per-call window, so only a TOTAL deadline stops
+    // it. It would keep going for ~6 s; the next session must be answered long before that.
+    let trickler = std::thread::spawn(move || {
+        for _ in 0..60 {
+            if slow.write_all(b" ").is_err() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    });
+    std::thread::sleep(Duration::from_millis(150)); // let the daemon start reading the trickle
+    let (reply, took) = daemon.status();
+    assert!(is_status_ok(&reply), "{reply:?}");
+    assert!(
+        took < Duration::from_millis(2500),
+        "the trickler must be cut at the deadline, not held to its 6 s: {took:?}"
+    );
+    trickler.join().unwrap();
+    daemon.stop();
+}
+
+#[test]
+fn an_event_written_by_a_client_that_closed_before_the_daemon_got_to_it_is_still_recorded() {
+    use libra_governor_ledger::LedgerStore;
+    let mut daemon = start();
+    let silent = daemon.connect(); // keeps the serial accept loop busy until its deadline
+    {
+        let closed = daemon.connect();
+        let event = RequestEnvelope {
+            protocol_version: libra_governor_protocol::PROTOCOL_VERSION,
+            request: Request::ToolInvoked {
+                session_id: "sess-closed-peer".into(),
+                tool_name: "Bash".into(),
+                agent_id: None,
+                provider: None,
+            },
+        };
+        libra_governor_protocol::wire::write_message(&closed, &event).unwrap();
+    } // fire-and-forget: the client is gone before the daemon accepts this connection
+    let (reply, _) = daemon.status(); // answered only after the closed-peer connection was handled
+    assert!(is_status_ok(&reply));
+    drop(silent);
+    daemon.stop();
+    let ledger = LedgerStore::open(&daemon.ledger).unwrap();
+    assert_eq!(
+        ledger
+            .tool_call_count_for_session("sess-closed-peer")
+            .unwrap(),
+        1,
+        "a closed peer's buffered ToolInvoked must still be counted"
+    );
 }
