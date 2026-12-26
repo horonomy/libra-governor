@@ -188,9 +188,14 @@ fn prepare(dir: &Path, ingest_port: u16) -> (PathBuf, PathBuf, PathBuf) {
     let ledger_path = dir.join("ledger.sqlite3");
     let mut store = LedgerStore::open(&ledger_path).unwrap();
     // A fresh random salt, as an enrolment uses in production (not a hard-coded value).
-    let mut salt = [0u8; 32];
-    salt[..16].copy_from_slice(Uuid::new_v4().as_bytes());
-    salt[16..].copy_from_slice(Uuid::new_v4().as_bytes());
+    let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
+    let salt: [u8; 32] = std::array::from_fn(|i| {
+        if i < 16 {
+            first.as_bytes()[i]
+        } else {
+            second.as_bytes()[i - 16]
+        }
+    });
     store
         .sync_enroll(
             Uuid::new_v4(),
