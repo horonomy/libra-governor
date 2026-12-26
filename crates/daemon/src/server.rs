@@ -26,7 +26,7 @@
 //! that would let a slow-starting live daemon's socket be deleted out
 //! from under it.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::OnceLock;
