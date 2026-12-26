@@ -73,6 +73,7 @@ fn start() -> Running {
         .unwrap();
     });
     Running {
+        ledger,
         socket,
         log,
         thread: Some(thread),
