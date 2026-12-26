@@ -537,6 +537,139 @@ fn no_prompt_token_or_credential_reaches_the_ledger() {
     }
 }
 
+/// Every byte the run left on disk next to the ledger: the database, its write-ahead log and
+/// shared-memory file, and `daemon.log`. When the scenario must have written a log line
+/// (`log_required`), a missing `daemon.log` fails the test: an absent log is not "nothing leaked",
+/// it is a test that cannot see the file it claims to check. A clean request writes no log line
+/// (the recorder logs only failures), so that scenario reads the log when it exists.
+fn raw_bytes_on_disk(dir: &std::path::Path, log_required: bool) -> Vec<(&'static str, Vec<u8>)> {
+    let mut files = Vec::new();
+    for (label, name, required) in [
+        ("ledger", "ledger.sqlite3", true),
+        ("write-ahead log", "ledger.sqlite3-wal", false),
+        ("shared memory", "ledger.sqlite3-shm", false),
+        ("daemon.log", "daemon.log", log_required),
+    ] {
+        match std::fs::read(dir.join(name)) {
+            Ok(bytes) => files.push((label, bytes)),
+            Err(e) if !required && e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => panic!("cannot read {label} ({name}): {e}"),
+        }
+    }
+    files
+}
+
+/// The id of the gateway request row for `session`, once the recorder has CLOSED it. The recorder
+/// runs after the shared hold settles, so waiting only for the settlement can read the files
+/// before the recorder wrote anything; this id exists only in the recorder's row.
+fn closed_gateway_request_id(ledger: &std::path::Path, session: &str) -> Option<String> {
+    let conn =
+        rusqlite::Connection::open_with_flags(ledger, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .ok()?;
+    conn.query_row(
+        "SELECT id FROM gateway_requests WHERE session_id = ?1 AND closed_at IS NOT NULL",
+        [session],
+        |r| r.get::<_, String>(0),
+    )
+    .ok()
+}
+
+fn contains(haystack: &[u8], needle: &str) -> bool {
+    !needle.is_empty()
+        && haystack
+            .windows(needle.len())
+            .any(|w| w == needle.as_bytes())
+}
+
+// ---- 9b (LG01-T04): the raw bytes on disk, not only the ledger's rows ----
+
+#[test]
+fn raw_ledger_wal_and_log_bytes_never_hold_the_prompt_the_token_or_a_key() {
+    let session = "sess-positive-control-3c9e41";
+    let fx = Fx::new(Some(file("gateway", 5_000)), &[session]);
+    let gw = fx.held_gateway("boot1");
+    let response = fx.post(&gw, Some(session), "sse");
+    assert_eq!(response.status, StatusCode::OK);
+    wait_until(
+        || fx.shared_rows().iter().all(|r| r.state == "settled") && !fx.shared_rows().is_empty(),
+        "the settlement",
+    );
+    wait_until(
+        || closed_gateway_request_id(&fx.ledger_path(), session).is_some(),
+        "the recorder's closed request row",
+    );
+    let request_id = closed_gateway_request_id(&fx.ledger_path(), session).unwrap();
+
+    let files = raw_bytes_on_disk(fx.dir.path(), false);
+    // Positive control: the search can find a value that is meant to be stored.
+    assert!(
+        files.iter().any(|(_, bytes)| contains(bytes, session)),
+        "the session id is not in any file: the byte search proves nothing"
+    );
+    // A value only the recorder writes: the files really contain what the recorder stored.
+    assert!(
+        files.iter().any(|(_, bytes)| contains(bytes, &request_id)),
+        "the recorder's request id is not in any file"
+    );
+    // Failure messages name the kind of value and the file, never the value.
+    for (kind, secret) in [
+        ("prompt canary", CANARY),
+        ("gateway token", gw.token.as_str()),
+        ("upstream key", FAKE_UPSTREAM_KEY),
+    ] {
+        assert!(
+            !secret.is_empty(),
+            "{kind} is empty: the search would pass vacuously"
+        );
+        for (file, bytes) in &files {
+            assert!(!contains(bytes, secret), "{kind} is in the raw {file}");
+        }
+    }
+}
+
+#[test]
+fn a_failing_credential_command_leaves_no_credential_text_in_the_log_or_ledger() {
+    // The command prints a credential-shaped string to both streams and fails: neither may reach
+    // a file. (The credential type's Display names only the program and a category.)
+    const LEAKED: &str = "sk-ant-synthetic-leak-9d41c7";
+    let fx = Fx::new(Some(file("gateway", 5_000)), &["s1"]);
+    let failing = GatewayCredentialMode::GovernorHeld {
+        credential: libra_governor_gateway::credential::CredentialCommand::new(
+            "/bin/sh",
+            vec![
+                "-c".to_string(),
+                // The credential-shaped string is assembled by the shell, so the command line
+                // itself never contains it: only the command's OUTPUT can put it in a file.
+                "echo sk-ant-synthetic-$(echo leak-9d41c7); echo sk-ant-synthetic-$(echo leak-9d41c7) >&2; exit 1".to_string(),
+            ],
+        ),
+    };
+    let config = lifecycle_config(&fx, free_addr(), failing);
+    let mut ledger = LedgerStore::open(&config.ledger_path).unwrap();
+    let started = libra_governor_daemon::begin_gateway(&mut ledger, &config);
+    assert!(started.handle.is_none(), "the start failed");
+    drop(ledger);
+
+    let files = raw_bytes_on_disk(fx.dir.path(), true);
+    let log = &files
+        .iter()
+        .find(|(label, _)| *label == "daemon.log")
+        .unwrap()
+        .1;
+    // Positive control: the failure was logged (so an empty search result means something).
+    assert!(
+        contains(log, "credential command"),
+        "the failed start left no credential-command line in daemon.log: {}",
+        String::from_utf8_lossy(log)
+    );
+    for (file, bytes) in &files {
+        assert!(
+            !contains(bytes, LEAKED),
+            "command output is in the raw {file}"
+        );
+    }
+}
+
 // ---- dark: the mode is opt-in ----
 
 #[test]
