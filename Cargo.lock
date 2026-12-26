@@ -133,7 +133,7 @@ checksum = "a6ef517f0926dd24a1582492c791b6a4818a4d94e789a334894aa15b0d12f55c"
 
 [[package]]
 name = "corporate-budget"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "jsonschema",
  "libc",
@@ -709,7 +709,7 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
 name = "libra-governor-cli"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "corporate-budget",
  "libc",
@@ -738,7 +738,7 @@ dependencies = [
 
 [[package]]
 name = "libra-governor-daemon"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "bytes",
  "corporate-budget",
@@ -770,7 +770,7 @@ dependencies = [
 
 [[package]]
 name = "libra-governor-domain"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "hmac",
  "jiff",
@@ -785,7 +785,7 @@ dependencies = [
 
 [[package]]
 name = "libra-governor-estimator"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "libra-governor-domain",
  "libra-governor-ledger",
@@ -796,7 +796,7 @@ dependencies = [
 
 [[package]]
 name = "libra-governor-evidence-adapter"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "libra-governor-domain",
  "libra-governor-ledger",
@@ -810,7 +810,7 @@ dependencies = [
 
 [[package]]
 name = "libra-governor-extension"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "bytes",
  "hmac",
@@ -830,7 +830,7 @@ dependencies = [
 
 [[package]]
 name = "libra-governor-gateway"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "bytes",
  "http-body-util",
@@ -849,7 +849,7 @@ dependencies = [
 
 [[package]]
 name = "libra-governor-ledger"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "jsonschema",
  "libra-governor-domain",
@@ -865,7 +865,7 @@ dependencies = [
 
 [[package]]
 name = "libra-governor-local-ui"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "bytes",
  "getrandom 0.4.3",
@@ -881,7 +881,7 @@ dependencies = [
 
 [[package]]
 name = "libra-governor-pacing-gate"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "libra-governor-domain",
  "serde",
@@ -893,7 +893,7 @@ dependencies = [
 
 [[package]]
 name = "libra-governor-protocol"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "libra-governor-domain",
  "libra-governor-estimator",
@@ -907,7 +907,7 @@ dependencies = [
 
 [[package]]
 name = "libra-governor-quota-observation"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "oneshot-runner",
  "serde",
@@ -919,7 +919,7 @@ dependencies = [
 
 [[package]]
 name = "libra-governor-quota-source"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "libra-governor-domain",
  "serde",
@@ -931,7 +931,7 @@ dependencies = [
 
 [[package]]
 name = "libra-governor-sync-client"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "bytes",
  "http-body-util",
@@ -951,7 +951,7 @@ dependencies = [
 
 [[package]]
 name = "libra-governor-two-principal-harness"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "libc",
  "libra-governor-protocol",
@@ -1105,7 +1105,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "oneshot-runner"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "rustix",
  "serde",
