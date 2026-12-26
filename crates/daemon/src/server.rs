@@ -477,6 +477,22 @@ pub fn serve_with_tick(
     config: &DaemonConfig,
     tick: crate::enterprise_tick::TickConfig,
 ) -> Result<(), DaemonError> {
+    serve_with_ticks(
+        listener,
+        config,
+        tick,
+        crate::sync_tick::SyncTickConfig::default(),
+    )
+}
+
+/// [`serve_with_tick`] with an explicit metadata-sync tick too. Exists so a test can drive the
+/// real accept loop with a short sync period (and loopback allowed) instead of the 30 s default.
+pub fn serve_with_ticks(
+    listener: UnixListener,
+    config: &DaemonConfig,
+    tick: crate::enterprise_tick::TickConfig,
+    sync_tick: crate::sync_tick::SyncTickConfig,
+) -> Result<(), DaemonError> {
     let mut ledger = LedgerStore::open(&config.ledger_path)?;
     let mut current_task: Option<TaskSummary> = None;
 
@@ -508,7 +524,7 @@ pub fn serve_with_tick(
     let _enterprise_tick = crate::enterprise_tick::start(&listener, config, tick);
     // Opt-in metadata sync delivery (ADR-0028 D6): a no-op thread unless the
     // operator enrolled and approved. Same `let _x` discipline.
-    let _sync_tick = crate::sync_tick::start(config, crate::sync_tick::SyncTickConfig::default());
+    let _sync_tick = crate::sync_tick::start(config, sync_tick);
 
     for incoming in listener.incoming() {
         let stream = match incoming {
