@@ -459,6 +459,15 @@ pub(crate) fn reconcile_stale_reservations(ledger: &mut LedgerStore, config: &Da
     }
 }
 
+/// Whether a gateway is ACTUALLY running, not merely configured. Per-request gateway reservations
+/// replace the plan-level work envelope only while a gateway runs to make them: if the configured
+/// gateway failed to start (bad credential command, bind error) or has stopped, nothing else holds
+/// the task's work envelope, so the plan-level reservation must still be written (HORO-3139 / T07).
+fn gateway_is_running(config: &DaemonConfig) -> bool {
+    config.gateway.is_some()
+        && config.shared_budget.gateway_run() != crate::shared_budget::GatewayRun::Stopped
+}
+
 /// Runs the daemon's blocking accept loop against an already-bound
 /// listener. Returns only on an unrecoverable I/O error accepting a new
 /// connection; per-connection errors are caught and logged, never
@@ -1722,7 +1731,7 @@ fn handle_preflight_prepared_for_lane(
             // stacking with it (HORO-1144, ADR 0003 §4). Reserving both
             // would double-count the same spend against one `hard_limit`
             // and deny the task at roughly half its real budget.
-            if config.gateway.is_some() {
+            if gateway_is_running(config) {
                 log::append_line(
                     &config.log_path,
                     &format!(
@@ -2284,7 +2293,7 @@ fn handle_tool_invoked_for_provider_lane(
                          — the plan being replaced was not admitted (Deny or ApprovalRequired)"
                     ),
                 );
-            } else if config.gateway.is_some() {
+            } else if gateway_is_running(config) {
                 log::append_line(
                     &config.log_path,
                     &format!(
