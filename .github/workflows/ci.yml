@@ -38,7 +38,7 @@ jobs:
         with:
           toolchain: stable
           components: rustfmt
-      - run: cargo fmt --all -- --check
+      - run: scripts/ci-local.sh --only fmt --result "$RUNNER_TEMP/ci-local-fmt.txt"
 
   clippy:
     name: cargo clippy
@@ -50,7 +50,7 @@ jobs:
           toolchain: stable
           components: clippy
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: scripts/ci-local.sh --only clippy --result "$RUNNER_TEMP/ci-local-clippy.txt"
 
   build-and-test:
     name: cargo build & test (${{ matrix.os }})
@@ -70,47 +70,25 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-      - run: cargo build --workspace --all-targets
-      - run: cargo test --workspace
+      - run: scripts/ci-local.sh --only build --result "$RUNNER_TEMP/ci-local-build.txt"
+      - run: scripts/ci-local.sh --only test --result "$RUNNER_TEMP/ci-local-test.txt"
       - name: execution owner position encoding with alternate JSON map ordering
-        run: cargo test -p libra-governor-domain --features serde_json/preserve_order durable_position_keeps_the_same_encoding_across_json_map_features
+        run: scripts/ci-local.sh --only preserve_order --result "$RUNNER_TEMP/ci-local-preserve_order.txt"
       - name: fresh install and first preflight (Ubuntu)
         if: matrix.os == 'ubuntu-latest'
-        run: |
-          cleanup() {
-            libra-governor daemon stop || true
-          }
-          trap cleanup EXIT
-          ./scripts/install.sh
-          libra-governor doctor --json
-          preflight_output="$(printf '%s\n' '{"session_id":"ci-fresh-install","cwd":".","prompt":"fresh install preflight","hook_event_name":"UserPromptSubmit"}' | libra-governor hook user-prompt-submit)"
-          printf '%s\n' "$preflight_output"
-          PRELIGHT_OUTPUT="$preflight_output" python3 - <<'PY'
-          import json, os
-          value = json.loads(os.environ["PRELIGHT_OUTPUT"])
-          context = value["hookSpecificOutput"]["additionalContext"]
-          if "Preflight complete" not in context:
-              raise SystemExit(f"fresh install preflight was unavailable: {context!r}")
-          PY
+        run: scripts/ci-local.sh --only first_install --result "$RUNNER_TEMP/ci-local-first_install.txt"
       - name: build and verify public surface (Ubuntu)
         if: matrix.os == 'ubuntu-latest'
-        run: |
-          cargo install mdbook --version 0.5.2 --locked
-          python3 tools/build_site.py
+        run: scripts/ci-local.sh --only site --result "$RUNNER_TEMP/ci-local-site.txt"
       - name: required-check evaluator and local-CI script tests (Ubuntu)
         if: matrix.os == 'ubuntu-latest'
         run: python3 -m unittest tools.test_verify_required_checks tools.test_ci_local
       - name: release-status prose matches the newest tag (Ubuntu)
         if: matrix.os == 'ubuntu-latest'
-        run: |
-          git fetch --tags --force --quiet origin
-          python3 -m unittest tools.test_release_status
-          python3 tools/check_release_status.py
+        run: scripts/ci-local.sh --only release_status --result "$RUNNER_TEMP/ci-local-release_status.txt"
       - name: public-product.json matches the repository (Ubuntu)
         if: matrix.os == 'ubuntu-latest'
-        run: |
-          python3 -m unittest tools.test_check_public_product
-          python3 tools/check_public_product.py
+        run: scripts/ci-local.sh --only public_product --result "$RUNNER_TEMP/ci-local-public_product.txt"
 
   # Secret scanning is provided by GitHub's native secret scanning + push
   # protection (enabled at the repository level; see SECURITY.md), not by

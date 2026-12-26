@@ -118,14 +118,44 @@ class Statuses(unittest.TestCase):
         self.assertEqual(done.returncode, 1)
         self.assertIn("FAIL last exit=5", result.read_text(encoding="utf-8"))
 
+    def test_only_runs_just_the_named_steps_and_leaves_the_others_out(self):
+        proc, result = run_script("a|-|true\nb|-|false\nc|-|true\n", "--only", "a,c")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        text = result.read_text()
+        self.assertIn("PASS a", text)
+        self.assertIn("PASS c", text)
+        self.assertNotIn(" b ", text)
+
+    def test_only_with_an_unknown_or_empty_list_is_a_usage_error(self):
+        for bad in ("zz", "", ",", " "):
+            proc, _ = run_script("a|-|true\n", "--only", bad)
+            self.assertEqual(proc.returncode, 2, (bad, proc.stderr))
+
+    def test_on_github_actions_the_step_output_goes_into_the_job_log(self):
+        import os
+        env = {**os.environ, "GITHUB_ACTIONS": "true"}
+        work = fresh_dir()
+        (work / "steps.txt").write_text("a|-|echo ok-marker\n", encoding="utf-8")
+        done = subprocess.run(["sh", str(SCRIPT), "--steps-file", str(work / "steps.txt"), "--result", str(work / "r.txt")],
+                              cwd=ROOT, capture_output=True, text=True, env=env, check=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("::group::ci-local step a", done.stdout)
+        self.assertIn("ok-marker", done.stdout)
+
+    def test_a_failed_step_prints_its_log_tail_so_a_ci_log_shows_why(self):
+        proc, _ = run_script("a|-|sh -c 'echo boom-marker; exit 3'\n")
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("boom-marker", proc.stderr)
+
     def test_bad_usage_exits_two(self):
         done = subprocess.run(["sh", str(SCRIPT), "--bogus"], cwd=ROOT, capture_output=True, text=True, check=False)
         self.assertEqual(done.returncode, 2)
 
 
 class WiringDrift(unittest.TestCase):
-    """The script and the workflows must not silently diverge. ci.yml is not changed here;
-    these tests fail if a CI command is added, changed or dropped without this script."""
+    """ci.yml runs its checks through scripts/ci-local.sh, so the script is the single list.
+    These tests fail if ci.yml names a step the script lacks, drops a required step, or
+    runs a covered cargo command inline again."""
 
     @staticmethod
     def listed() -> dict[str, str]:
@@ -140,6 +170,11 @@ class WiringDrift(unittest.TestCase):
     def single_line_runs(workflow: str) -> list[str]:
         text = (WORKFLOWS / workflow).read_text(encoding="utf-8")
         return [m.group(1).strip() for m in re.finditer(r"^\s+(?:- name: .*\n\s+)?(?:- )?run: (cargo [^\n|>]+)$", text, re.M)]
+
+    @staticmethod
+    def ci_only_ids() -> list[str]:
+        text = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+        return re.findall(r"^\s+(?:- )?(?:run: )?scripts/ci-local\.sh --only ([a-z_]+) --result ", text, re.M)
 
     def test_the_required_steps_exist_in_the_documented_order(self):
         ids = list(self.listed())
@@ -156,22 +191,32 @@ class WiringDrift(unittest.TestCase):
         self.assertIn("ci-local-first-install.sh", steps["first_install"])
         self.assertTrue(HELPER.exists())
 
-    def test_every_single_line_cargo_command_in_ci_and_the_trusted_principal_job_is_in_the_script(self):
+    def test_every_step_ci_yml_calls_exists_in_the_script(self):
+        known = set(self.listed())
+        called = self.ci_only_ids()
+        self.assertGreaterEqual(len(called), 8, called)
+        self.assertEqual([i for i in called if i not in known], [], "ci.yml calls a step the script does not have")
+
+    def test_ci_yml_calls_every_step_it_used_to_run_inline(self):
+        self.assertEqual(
+            sorted(set(self.ci_only_ids())),
+            sorted(["fmt", "clippy", "build", "test", "preserve_order", "first_install", "site", "release_status", "public_product"]),
+        )
+
+    def test_ci_yml_has_no_inline_cargo_command_left(self):
+        self.assertEqual(self.single_line_runs("ci.yml"), [], "a cargo command is back in ci.yml; add it to scripts/ci-local.sh and call it")
+
+    def test_the_trusted_principal_job_commands_are_in_the_script(self):
         commands = set(self.listed().values())
-        expected = self.single_line_runs("ci.yml") + [
-            c for c in self.single_line_runs("two-principal-harness.yml") if "trusted-principal" in c
-        ]
-        self.assertGreaterEqual(len(expected), 6, expected)
-        missing = [c for c in expected if c not in commands]
-        self.assertEqual(missing, [], f"CI cargo commands that scripts/ci-local.sh does not run: {missing}")
+        expected = [c for c in self.single_line_runs("two-principal-harness.yml") if "trusted-principal" in c]
+        self.assertGreaterEqual(len(expected), 2, expected)
+        self.assertEqual([c for c in expected if c not in commands], [])
 
     def test_the_script_runs_the_non_cargo_ci_steps_too(self):
         text = SCRIPT.read_text(encoding="utf-8") + HELPER.read_text(encoding="utf-8")
-        ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
         for token in ("scripts/install.sh", "tools/build_site.py", "tools/check_release_status.py",
                       "tools/check_public_product.py", "tools.test_release_status", "tools.test_check_public_product",
                       "hook user-prompt-submit", "doctor --json", "mdbook --version 0.5.2"):
-            self.assertIn(token, ci, f"ci.yml no longer contains {token!r}; update this test and the script together")
             self.assertIn(token, text, f"scripts/ci-local.sh no longer covers {token!r}")
 
     def test_the_first_install_helper_never_deletes_anything_and_isolates_home(self):
