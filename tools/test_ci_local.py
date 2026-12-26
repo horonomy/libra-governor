@@ -174,14 +174,15 @@ class WiringDrift(unittest.TestCase):
     @staticmethod
     def ci_only_ids() -> list[str]:
         text = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
-        return re.findall(r"^\s+(?:- )?(?:run: )?scripts/ci-local\.sh --only ([a-z_]+) --result ", text, re.M)
+        return [i for group in re.findall(r"^\s+(?:- )?(?:run: )?scripts/ci-local\.sh --only ([a-z_,]+) --result ", text, re.M) for i in group.split(",")]
 
     def test_the_required_steps_exist_in_the_documented_order(self):
         ids = list(self.listed())
         self.assertEqual(
             ids,
             ["fmt", "clippy", "build", "test", "doctest", "preserve_order", "trusted_clippy", "trusted_test",
-             "first_install", "site", "release_status", "public_product"],
+             "first_install", "site", "release_status", "public_product",
+             "web_install", "web_typecheck", "web_test", "web_openapi", "local_ui_assets"],
         )
 
     def test_the_acceptance_named_items_are_present(self):
@@ -200,7 +201,8 @@ class WiringDrift(unittest.TestCase):
     def test_ci_yml_calls_every_step_it_used_to_run_inline(self):
         self.assertEqual(
             sorted(set(self.ci_only_ids())),
-            sorted(["fmt", "clippy", "build", "test", "preserve_order", "first_install", "site", "release_status", "public_product"]),
+            sorted(["fmt", "clippy", "build", "test", "preserve_order", "first_install", "site", "release_status", "public_product"]
+                   + ["web_install", "web_typecheck", "web_test", "web_openapi", "local_ui_assets"]),
         )
 
     def test_ci_yml_has_no_inline_cargo_command_left(self):

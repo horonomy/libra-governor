@@ -6,21 +6,21 @@ use crate::assets::Asset;
 
 pub const ASSETS: &[Asset] = &[
     Asset {
-        path: "assets/index-CQK1X_AU.css",
-        content_type: "text/css; charset=utf-8",
-        sha256: "9313731a4e459d27297d26f22e531d86ecba08ebbba9c9f3d8860243a11b9429",
-        bytes: include_bytes!("../assets/assets/index-CQK1X_AU.css"),
+        path: "assets/index-CZ2ipfAy.js",
+        content_type: "text/javascript; charset=utf-8",
+        sha256: "cfb40bd684f5c0c511d894434473862f07dfc931c707c441b82f0003524e0419",
+        bytes: include_bytes!("../assets/assets/index-CZ2ipfAy.js"),
     },
     Asset {
-        path: "assets/index-D4WGTM8_.js",
-        content_type: "text/javascript; charset=utf-8",
-        sha256: "50eeee5a84733ba7d98f827a9a1c15640643a935e5ed708892cb5f913177daa1",
-        bytes: include_bytes!("../assets/assets/index-D4WGTM8_.js"),
+        path: "assets/index-cpwTfIqd.css",
+        content_type: "text/css; charset=utf-8",
+        sha256: "840d1f65ba9a3907ac7bfe34406575c949e0c02dc966767d8ad98069c193f964",
+        bytes: include_bytes!("../assets/assets/index-cpwTfIqd.css"),
     },
     Asset {
         path: "index.html",
         content_type: "text/html; charset=utf-8",
-        sha256: "2b24f511d2999fe0a2b410169753b9bd127045e1828cb9998386bf924bd162d6",
+        sha256: "5d37c07fc75ea77dc05bd37de255a42ec8c7b2f5c2dcb283adc391786618e3ef",
         bytes: include_bytes!("../assets/index.html"),
     },
 ];
