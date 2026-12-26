@@ -26,7 +26,7 @@
 //! that would let a slow-starting live daemon's socket be deleted out
 //! from under it.
 
-use std::io::BufReader;
+use std::io::{BufRead, BufReader, Read};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -477,6 +477,60 @@ pub fn serve_with_tick(
     config: &DaemonConfig,
     tick: crate::enterprise_tick::TickConfig,
 ) -> Result<(), DaemonError> {
+    serve_with_ticks(
+        listener,
+        config,
+        tick,
+        crate::sync_tick::SyncTickConfig::default(),
+    )
+}
+
+/// [`serve_with_tick`] with an explicit metadata-sync tick too. Exists so a test can drive the
+/// real accept loop with a short sync period (and loopback allowed) instead of the 30 s default.
+pub fn serve_with_ticks(
+    listener: UnixListener,
+    config: &DaemonConfig,
+    tick: crate::enterprise_tick::TickConfig,
+    sync_tick: crate::sync_tick::SyncTickConfig,
+) -> Result<(), DaemonError> {
+    serve_with_limits(
+        listener,
+        config,
+        tick,
+        sync_tick,
+        ConnectionLimits::default(),
+    )
+}
+
+/// Bounds on one client connection. The accept loop serves connections one at a time, so a peer
+/// that connects and stays silent, trickles bytes, or never reads its reply would otherwise stall
+/// every other session. The timeout is one TOTAL deadline per direction, kept below the CLI's 5 s
+/// request timeout; both defaults are far above any real hook round-trip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnectionLimits {
+    /// Total time allowed to read one request and, separately, to write its reply.
+    pub io_timeout: std::time::Duration,
+    /// The largest request line accepted; longer input is refused as malformed.
+    pub max_request_bytes: u64,
+}
+
+impl Default for ConnectionLimits {
+    fn default() -> Self {
+        Self {
+            io_timeout: std::time::Duration::from_secs(4),
+            max_request_bytes: 4 * 1024 * 1024,
+        }
+    }
+}
+
+/// [`serve_with_ticks`] with explicit [`ConnectionLimits`] (tests inject short values).
+pub fn serve_with_limits(
+    listener: UnixListener,
+    config: &DaemonConfig,
+    tick: crate::enterprise_tick::TickConfig,
+    sync_tick: crate::sync_tick::SyncTickConfig,
+    limits: ConnectionLimits,
+) -> Result<(), DaemonError> {
     let mut ledger = LedgerStore::open(&config.ledger_path)?;
     let mut current_task: Option<TaskSummary> = None;
 
@@ -508,7 +562,7 @@ pub fn serve_with_tick(
     let _enterprise_tick = crate::enterprise_tick::start(&listener, config, tick);
     // Opt-in metadata sync delivery (ADR-0028 D6): a no-op thread unless the
     // operator enrolled and approved. Same `let _x` discipline.
-    let _sync_tick = crate::sync_tick::start(config, crate::sync_tick::SyncTickConfig::default());
+    let _sync_tick = crate::sync_tick::start(config, sync_tick);
 
     for incoming in listener.incoming() {
         let stream = match incoming {
@@ -518,7 +572,8 @@ pub fn serve_with_tick(
                 continue;
             }
         };
-        match handle_connection(stream, &mut ledger, &mut current_task, config) {
+        match handle_connection_with_limits(stream, &mut ledger, &mut current_task, config, limits)
+        {
             Ok(should_shut_down) if should_shut_down => {
                 log::append_line(
                     &config.log_path,
@@ -566,8 +621,48 @@ pub fn handle_connection(
     current_task: &mut Option<TaskSummary>,
     config: &DaemonConfig,
 ) -> Result<bool, DaemonError> {
-    let reader = BufReader::new(stream.try_clone()?);
-    let envelope: Result<RequestEnvelope, _> = wire::read_message(reader);
+    handle_connection_with_limits(
+        stream,
+        ledger,
+        current_task,
+        config,
+        ConnectionLimits::default(),
+    )
+}
+
+/// [`handle_connection`] with explicit [`ConnectionLimits`]: a read or write that makes no progress
+/// within `io_timeout` fails that one connection, and a request line longer than
+/// `max_request_bytes` is read no further and answered as malformed.
+pub fn handle_connection_with_limits(
+    stream: UnixStream,
+    ledger: &mut LedgerStore,
+    current_task: &mut Option<TaskSummary>,
+    config: &DaemonConfig,
+    limits: ConnectionLimits,
+) -> Result<bool, DaemonError> {
+    // One TOTAL deadline for reading the request: a per-call `SO_RCVTIMEO` alone would let a peer
+    // that sends a byte just inside every timeout hold the serial accept loop for as long as it
+    // likes (up to the size cap).
+    let mut reader = BufReader::new(
+        DeadlineReader {
+            stream: stream.try_clone()?,
+            deadline: std::time::Instant::now() + limits.io_timeout,
+        }
+        .take(limits.max_request_bytes),
+    );
+    // Read the line by hand (not `wire::read_message`) so a line that hit the cap without its
+    // newline is REFUSED. Truncating at the cap and parsing what is left would accept an oversized
+    // request whose first bytes happen to be valid JSON (e.g. a request padded with whitespace).
+    let mut line = String::new();
+    let envelope: Result<RequestEnvelope, String> = match reader.read_line(&mut line) {
+        Err(e) => Err(e.to_string()),
+        Ok(0) => Err("connection closed before a request line".to_string()),
+        Ok(n) if n as u64 >= limits.max_request_bytes && !line.ends_with('\n') => Err(format!(
+            "request exceeds {} bytes",
+            limits.max_request_bytes
+        )),
+        Ok(_) => serde_json::from_str(line.trim_end()).map_err(|e| e.to_string()),
+    };
 
     let mut shut_down_after_reply = false;
     let response = match envelope {
@@ -593,8 +688,69 @@ pub fn handle_connection(
         protocol_version: PROTOCOL_VERSION,
         response,
     };
-    wire::write_message(&stream, &out)?;
+    wire::write_message(
+        DeadlineWriter {
+            stream: stream.try_clone()?,
+            deadline: std::time::Instant::now() + limits.io_timeout,
+        },
+        &out,
+    )?;
     Ok(shut_down_after_reply)
+}
+
+/// A peer that has already closed makes some platforms (macOS) refuse a later
+/// `set_read_timeout`/`set_write_timeout` with `EINVAL`. The buffered request is still readable
+/// (then EOF), so that refusal must not abort the connection: doing so would drop a
+/// fire-and-forget event such as `ToolInvoked` that the client wrote just before closing.
+fn tolerate_closed_peer(result: std::io::Result<()>) -> std::io::Result<()> {
+    match result {
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidInput => Ok(()),
+        other => other,
+    }
+}
+
+/// `Read` with one total deadline for the whole request (see [`handle_connection_with_limits`]).
+struct DeadlineReader {
+    stream: UnixStream,
+    deadline: std::time::Instant,
+}
+
+impl Read for DeadlineReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let remaining = self
+            .deadline
+            .saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            // `set_read_timeout(Some(ZERO))` is itself an error, so report the expiry directly.
+            return Err(std::io::Error::from(std::io::ErrorKind::TimedOut));
+        }
+        tolerate_closed_peer(self.stream.set_read_timeout(Some(remaining)))?;
+        self.stream.read(buf)
+    }
+}
+
+/// `Write` with one total deadline for the whole reply, so a client that never reads cannot hold
+/// the accept loop.
+struct DeadlineWriter {
+    stream: UnixStream,
+    deadline: std::time::Instant,
+}
+
+impl std::io::Write for DeadlineWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let remaining = self
+            .deadline
+            .saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(std::io::Error::from(std::io::ErrorKind::TimedOut));
+        }
+        tolerate_closed_peer(self.stream.set_write_timeout(Some(remaining)))?;
+        self.stream.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stream.flush()
+    }
 }
 
 // `pub(crate)`, not private: trusted-principal mode's own accept loop
