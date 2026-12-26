@@ -537,6 +537,108 @@ fn no_prompt_token_or_credential_reaches_the_ledger() {
     }
 }
 
+/// Every byte the run left on disk next to the ledger: the database, its write-ahead log and
+/// shared-memory file, and `daemon.log`. When the scenario must have written a log line
+/// (`log_required`), a missing `daemon.log` fails the test: an absent log is not "nothing leaked",
+/// it is a test that cannot see the file it claims to check. A clean request writes no log line
+/// (the recorder logs only failures), so that scenario reads the log when it exists.
+fn raw_bytes_on_disk(dir: &std::path::Path, log_required: bool) -> Vec<(&'static str, Vec<u8>)> {
+    let mut files = Vec::new();
+    for (label, name, required) in [
+        ("ledger", "ledger.sqlite3", true),
+        ("write-ahead log", "ledger.sqlite3-wal", false),
+        ("shared memory", "ledger.sqlite3-shm", false),
+        ("daemon.log", "daemon.log", log_required),
+    ] {
+        match std::fs::read(dir.join(name)) {
+            Ok(bytes) => files.push((label, bytes)),
+            Err(e) if !required && e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => panic!("cannot read {label} ({name}): {e}"),
+        }
+    }
+    files
+}
+
+fn contains(haystack: &[u8], needle: &str) -> bool {
+    !needle.is_empty()
+        && haystack
+            .windows(needle.len())
+            .any(|w| w == needle.as_bytes())
+}
+
+// ---- 9b (LG01-T04): the raw bytes on disk, not only the ledger's rows ----
+
+#[test]
+fn raw_ledger_wal_and_log_bytes_never_hold_the_prompt_the_token_or_a_key() {
+    let session = "sess-positive-control-3c9e41";
+    let fx = Fx::new(Some(file("gateway", 5_000)), &[session]);
+    let gw = fx.held_gateway("boot1");
+    let response = fx.post(&gw, Some(session), "sse");
+    assert_eq!(response.status, StatusCode::OK);
+    wait_until(
+        || fx.shared_rows().iter().all(|r| r.state == "settled") && !fx.shared_rows().is_empty(),
+        "the settlement",
+    );
+
+    let files = raw_bytes_on_disk(fx.dir.path(), false);
+    // Positive control: the search can find a value that is meant to be stored.
+    assert!(
+        files.iter().any(|(_, bytes)| contains(bytes, session)),
+        "the session id is not in any file: the byte search proves nothing"
+    );
+    // Failure messages name the kind of value and the file, never the value.
+    for (kind, secret) in [
+        ("prompt canary", CANARY),
+        ("gateway token", gw.token.as_str()),
+        ("upstream key", FAKE_UPSTREAM_KEY),
+    ] {
+        for (file, bytes) in &files {
+            assert!(!contains(bytes, secret), "{kind} is in the raw {file}");
+        }
+    }
+}
+
+#[test]
+fn a_failing_credential_command_leaves_no_credential_text_in_the_log_or_ledger() {
+    // The command prints a credential-shaped string to both streams and fails: neither may reach
+    // a file. (The credential type's Display names only the program and a category.)
+    const LEAKED: &str = "sk-ant-synthetic-leak-9d41c7";
+    let fx = Fx::new(Some(file("gateway", 5_000)), &["s1"]);
+    let failing = GatewayCredentialMode::GovernorHeld {
+        credential: libra_governor_gateway::credential::CredentialCommand::new(
+            "/bin/sh",
+            vec![
+                "-c".to_string(),
+                format!("echo {LEAKED}; echo {LEAKED} >&2; exit 1"),
+            ],
+        ),
+    };
+    let config = lifecycle_config(&fx, free_addr(), failing);
+    let mut ledger = LedgerStore::open(&config.ledger_path).unwrap();
+    let started = libra_governor_daemon::begin_gateway(&mut ledger, &config);
+    assert!(started.handle.is_none(), "the start failed");
+    drop(ledger);
+
+    let files = raw_bytes_on_disk(fx.dir.path(), true);
+    let log = &files
+        .iter()
+        .find(|(label, _)| *label == "daemon.log")
+        .unwrap()
+        .1;
+    // Positive control: the failure was logged (so an empty search result means something).
+    assert!(
+        contains(log, "credential command"),
+        "the failed start left no credential-command line in daemon.log: {}",
+        String::from_utf8_lossy(log)
+    );
+    for (file, bytes) in &files {
+        assert!(
+            !contains(bytes, LEAKED),
+            "command output is in the raw {file}"
+        );
+    }
+}
+
 // ---- dark: the mode is opt-in ----
 
 #[test]
