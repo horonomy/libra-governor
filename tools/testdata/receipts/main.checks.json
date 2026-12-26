@@ -1,0 +1,103 @@
+{
+ "total_count": 7,
+ "check_runs": [
+  {
+   "id": 160394802190,
+   "name": "cargo clippy",
+   "status": "completed",
+   "conclusion": "success",
+   "head_sha": "c6d26221897e7b56dcd033bbd8e5076f0b132adc",
+   "app": {
+    "id": 15368,
+    "slug": "github-actions"
+   },
+   "check_suite": {
+    "id": 140229419642
+   }
+  },
+  {
+   "id": 160394802462,
+   "name": "cargo fmt",
+   "status": "completed",
+   "conclusion": "success",
+   "head_sha": "c6d26221897e7b56dcd033bbd8e5076f0b132adc",
+   "app": {
+    "id": 15368,
+    "slug": "github-actions"
+   },
+   "check_suite": {
+    "id": 140229419642
+   }
+  },
+  {
+   "id": 160394802478,
+   "name": "cargo build & test (ubuntu-latest)",
+   "status": "completed",
+   "conclusion": "success",
+   "head_sha": "c6d26221897e7b56dcd033bbd8e5076f0b132adc",
+   "app": {
+    "id": 15368,
+    "slug": "github-actions"
+   },
+   "check_suite": {
+    "id": 140229419642
+   }
+  },
+  {
+   "id": 160394802540,
+   "name": "cargo build & test (macos-latest)",
+   "status": "completed",
+   "conclusion": "success",
+   "head_sha": "c6d26221897e7b56dcd033bbd8e5076f0b132adc",
+   "app": {
+    "id": 15368,
+    "slug": "github-actions"
+   },
+   "check_suite": {
+    "id": 140229419642
+   }
+  },
+  {
+   "id": 160394805631,
+   "name": "Analyze (rust)",
+   "status": "completed",
+   "conclusion": "success",
+   "head_sha": "c6d26221897e7b56dcd033bbd8e5076f0b132adc",
+   "app": {
+    "id": 15368,
+    "slug": "github-actions"
+   },
+   "check_suite": {
+    "id": 140229419402
+   }
+  },
+  {
+   "id": 160394805864,
+   "name": "Analyze (actions)",
+   "status": "completed",
+   "conclusion": "success",
+   "head_sha": "c6d26221897e7b56dcd033bbd8e5076f0b132adc",
+   "app": {
+    "id": 15368,
+    "slug": "github-actions"
+   },
+   "check_suite": {
+    "id": 140229419402
+   }
+  },
+  {
+   "id": 160394806972,
+   "name": "Analyze (python)",
+   "status": "completed",
+   "conclusion": "success",
+   "head_sha": "c6d26221897e7b56dcd033bbd8e5076f0b132adc",
+   "app": {
+    "id": 15368,
+    "slug": "github-actions"
+   },
+   "check_suite": {
+    "id": 140229419402
+   }
+  }
+ ]
+}

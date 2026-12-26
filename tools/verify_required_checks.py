@@ -57,8 +57,9 @@ Rules (all fail closed):
   input errors, exit 2;
 - checks that are not required are ignored.
 
-Transport limits: GitHub's check-suite assignment of re-runs was not observed, so the per-suite rule
-above is a fail-closed hedge, not a statement about GitHub internals. ``commits/{sha}/check-runs``
+Transport limits: a re-run of one job was observed (PR #403, 2026-12-26) to keep the SAME check suite
+with a new, higher check-run id; the per-suite rule above relies on that and stays fail-closed if a
+suite assignment ever differs. ``commits/{sha}/check-runs``
 defaults to ``filter=latest``; fetch with ``filter=all`` (every page) when all reruns must be visible.
 Any same-sha run from another event or branch makes a check NOT_VERIFIED (deliberate), so the wiring must
 pass the matching ``--expected-event`` and ``--expected-branch``.
