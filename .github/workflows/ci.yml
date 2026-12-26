@@ -82,7 +82,7 @@ jobs:
         run: scripts/ci-local.sh --only site --result "$RUNNER_TEMP/ci-local-site.txt"
       - name: required-check evaluator and local-CI script tests (Ubuntu)
         if: matrix.os == 'ubuntu-latest'
-        run: python3 -m unittest tools.test_verify_required_checks tools.test_ci_local
+        run: python3 -m unittest tools.test_verify_required_checks tools.test_ci_local tools.test_release_gate tools.test_real_receipts
       - name: release-status prose matches the newest tag (Ubuntu)
         if: matrix.os == 'ubuntu-latest'
         run: scripts/ci-local.sh --only release_status --result "$RUNNER_TEMP/ci-local-release_status.txt"
