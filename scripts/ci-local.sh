@@ -43,6 +43,11 @@ first_install|-|sh scripts/ci-local-first-install.sh
 site|-|sh -c 'cargo install mdbook --version 0.5.2 --locked && python3 tools/build_site.py'
 release_status|-|sh -c 'git fetch --tags --force --quiet origin && python3 -m unittest tools.test_release_status && python3 tools/check_release_status.py'
 public_product|-|sh -c 'python3 -m unittest tools.test_check_public_product && python3 tools/check_public_product.py'
+web_install|-|pnpm --dir web install --frozen-lockfile
+web_typecheck|-|pnpm --dir web run typecheck
+web_test|-|pnpm --dir web run test
+web_openapi|-|pnpm --dir web run openapi:check
+local_ui_assets|-|python3 scripts/local-ui-assets.py check
 STEPS
 }
 
