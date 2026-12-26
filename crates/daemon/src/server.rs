@@ -26,7 +26,7 @@
 //! that would let a slow-starting live daemon's socket be deleted out
 //! from under it.
 
-use std::io::{BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -643,14 +643,26 @@ pub fn handle_connection_with_limits(
     // One TOTAL deadline for reading the request: a per-call `SO_RCVTIMEO` alone would let a peer
     // that sends a byte just inside every timeout hold the serial accept loop for as long as it
     // likes (up to the size cap).
-    let reader = BufReader::new(
+    let mut reader = BufReader::new(
         DeadlineReader {
             stream: stream.try_clone()?,
             deadline: std::time::Instant::now() + limits.io_timeout,
         }
         .take(limits.max_request_bytes),
     );
-    let envelope: Result<RequestEnvelope, _> = wire::read_message(reader);
+    // Read the line by hand (not `wire::read_message`) so a line that hit the cap without its
+    // newline is REFUSED. Truncating at the cap and parsing what is left would accept an oversized
+    // request whose first bytes happen to be valid JSON (e.g. a request padded with whitespace).
+    let mut line = String::new();
+    let envelope: Result<RequestEnvelope, String> = match reader.read_line(&mut line) {
+        Err(e) => Err(e.to_string()),
+        Ok(0) => Err("connection closed before a request line".to_string()),
+        Ok(n) if n as u64 >= limits.max_request_bytes && !line.ends_with('\n') => Err(format!(
+            "request exceeds {} bytes",
+            limits.max_request_bytes
+        )),
+        Ok(_) => serde_json::from_str(line.trim_end()).map_err(|e| e.to_string()),
+    };
 
     let mut shut_down_after_reply = false;
     let response = match envelope {
