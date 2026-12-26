@@ -215,6 +215,48 @@ jobs:
         with:
           subject-path: "dist/${{ env.RELEASE_BIN }}-${{ matrix.target }}.tar.gz"
 
+  # HORO-3141 LG04-T01: a Release is created only for a commit whose seven required checks
+  # (tools/verify_required_checks.py: REQUIRED_SOURCES) all succeeded on that same commit.
+  #
+  # The evaluator and the fetch script come from a checkout of the DEFAULT BRANCH, not from the
+  # tagged commit, so a commit cannot rewrite the judge. (The tagged commit still controls this
+  # file; the tag ruleset / environment rule that stops that is a repository setting, not code.)
+  # The tagged commit is checked out only to give the evaluator its .github/workflows for the
+  # drift check. Read-only token: contents, checks, actions. Not run on pull_request.
+  #
+  # workflow_dispatch runs it too, so the gate can be exercised on a main commit without a tag.
+  # A tag whose commit has no CI record, or whose checks are missing, still running or failed,
+  # fails here and create-release never starts.
+  verify-tests:
+    name: verify required checks
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: trusted
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: subject
+          persist-credentials: false
+      - name: every required check succeeded on this exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          JOB_NAME: verify required checks
+          EVALUATOR: ${{ github.workspace }}/trusted/tools/verify_required_checks.py
+          WORKFLOWS_DIR: ${{ github.workspace }}/subject/.github/workflows
+        run: trusted/scripts/verify-release-checks.sh
+
   # Only reachable on an actual `v*` tag push. Not authorized to run yet
   # per HORO-1857 comment 27544 — implemented so the file is complete and
   # reviewable, never exercised without a separately authorized tag push.
@@ -227,7 +269,7 @@ jobs:
   # github.event_name == 'push' closes that.
   create-release:
     name: publish GitHub Release
-    needs: [build, attest]
+    needs: [build, attest, verify-tests]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
