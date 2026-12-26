@@ -8,7 +8,10 @@ set -eu
 real_home="$HOME"
 RUSTUP_HOME="${RUSTUP_HOME:-$real_home/.rustup}"
 export RUSTUP_HOME
-root=$(mktemp -d "${TMPDIR:-/tmp}/libra-ci-local-first-install.XXXXXX")
+# macOS TMPDIR ends in "/": joining it unchanged gives a "//" path, which the installer
+# refuses as a non-normalised configuration locator.
+tmp_base="${TMPDIR:-/tmp}"
+root=$(mktemp -d "${tmp_base%/}/libra-ci-local-first-install.XXXXXX")
 export HOME="$root/home"
 export CARGO_HOME="$root/cargo"
 export LIBRA_GOVERNOR_CLAUDE_DIR="$root/claude"
