@@ -171,6 +171,24 @@ describe("Tasks", () => {
   });
 });
 
+describe("Timing wording (founder decision D-1: a duration-vs-P90 observation is timing, never an outcome or an on-time success)", () => {
+  it("metrics labels the duration ratio as timing only and never says on time", async () => {
+    const { container } = renderApp("/metrics");
+    const card = await screen.findByRole("region", { name: "Duration within P90 (timing only)" });
+    expect(card).toBeInTheDocument();
+    expect(ownText(container)).not.toMatch(/\bon[- ]time\b/i);
+  });
+
+  it("task detail words the duration comparison as timing, not success", async () => {
+    const { container } = renderApp("/tasks/task-synthetic-0004");
+    await screen.findByText("Duration vs P90 (timing only)");
+    const text = ownText(container);
+    expect(text).not.toMatch(/\bon[- ]time\b/i);
+    expect(text).not.toMatch(/Yes: within the P90 duration/);
+    expect(text).toMatch(/Within the P90 duration/);
+  });
+});
+
 describe("Metrics", () => {
   it("shows numerators and denominators and always lists the unclassified bucket", async () => {
     renderApp("/metrics");

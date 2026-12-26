@@ -74,7 +74,7 @@ function TaskContent({ task }: { task: TaskT }): ReactNode {
         {gj3 ? (
           <FactList>
             <Fact label="On budget">{triState(gj3.on_budget, "Yes: settled within the admission P90", "No: settled above the admission P90")}</Fact>
-            <Fact label="On time">{triState(gj3.on_time, "Yes: within the P90 duration", "No: slower than the P90 duration")}</Fact>
+            <Fact label="Duration vs P90 (timing only)">{triState(gj3.on_time, "Within the P90 duration", "Slower than the P90 duration")}</Fact>
             <Fact label="Overrun class">
               <strong>{overrun?.name ?? "unknown"}</strong>
               <br />

@@ -32,7 +32,7 @@ function MetricsContent({ m }: { m: MetricsResponseT }): ReactNode {
         {m.tasks_counted === 1 ? "" : "s"} counted. An overrun is a task that settled above its admission P90 estimate; the overrun class says why.
       </p>
       <RatioCard title="On budget" id="on-budget" r={m.on_budget} />
-      <RatioCard title="On time" id="on-time" r={m.on_time} />
+      <RatioCard title="Duration within P90 (timing only)" id="on-time" r={m.on_time} />
       <Card title="Overruns" id="overruns">
         <p className="big">
           {o.total} overrun{o.total === 1 ? "" : "s"} in total
