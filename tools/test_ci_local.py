@@ -225,6 +225,10 @@ class WiringDrift(unittest.TestCase):
         for token in ('HOME="$root/home"', 'CARGO_HOME="$root/cargo"', "LIBRA_GOVERNOR_STATE_DIR", "LIBRA_GOVERNOR_CLAUDE_DIR"):
             self.assertIn(token, text)
 
+    def test_the_first_install_helper_strips_a_trailing_slash_from_tmpdir(self):
+        # macOS TMPDIR ends in "/"; a "//" root is refused by the installer as a non-normalised locator.
+        self.assertIn('${tmp_base%/}/libra-ci-local-first-install', HELPER.read_text(encoding="utf-8"))
+
     def test_the_script_itself_never_deletes_or_signals(self):
         text = SCRIPT.read_text(encoding="utf-8")
         self.assertNotRegex(text, r"\brm\b|\bkill\b|pkill|killall|\btruncate\b")
