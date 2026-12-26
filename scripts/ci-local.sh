@@ -2,13 +2,13 @@
 # Run the checks CI runs for one commit, in order, and write one result file.
 #
 # HORO-3141 LG04-T05. This is the single place that lists what "CI" means for
-# the Governor build-and-test job. It is NOT called by any workflow yet: wiring
-# `.github/workflows/ci.yml` to call it is a separate, reviewed change. Until
-# then `scripts/ci-local.sh --list` and the drift test in
-# `tools/test_ci_local.py` keep this list and ci.yml from silently diverging.
+# the Governor build-and-test job. `.github/workflows/ci.yml` runs its checks by
+# calling `scripts/ci-local.sh --only <step>`, so CI and a local run execute the
+# same commands; `tools/test_ci_local.py` fails if ci.yml names a step the script
+# does not have or runs a cargo command inline again.
 #
 # Usage:
-#   scripts/ci-local.sh [--result FILE] [--steps-file FILE]
+#   scripts/ci-local.sh [--result FILE] [--steps-file FILE] [--only ID[,ID...]]
 #   scripts/ci-local.sh --list           # id<TAB>flags<TAB>command, one step per line
 #
 # Each step ends as exactly one of PASS, FAIL or NOT_RUN. NOT_RUN means the step
@@ -16,7 +16,9 @@
 # both make the exit status non-zero, so a run that skipped a step can never
 # look green. The result file records the commit, tool versions and the number
 # of tests that passed and failed. It is never overwritten and nothing is
-# deleted: per-step logs are kept next to it.
+# deleted: per-step logs are kept next to it. A failed step also prints the tail of
+# its log, so a CI log shows why. `--only` runs just the named steps (the others are
+# left out, not NOT_RUN); an unknown id or an empty selection is a usage error.
 #
 # Run it from a clean checkout and give the build its own target directory, e.g.
 #   CARGO_TARGET_DIR=<fresh dir> scripts/ci-local.sh --result <fresh dir>/result.txt
@@ -46,12 +48,15 @@ STEPS
 
 result=""
 steps_file=""
+only=""
+only_set=""
 mode=run
 while [ $# -gt 0 ]; do
   case "$1" in
     --list) mode=list ;;
     --result) shift; result="${1:-}" ;;
     --steps-file) shift; steps_file="${1:-}" ;;
+    --only) shift; only="${1:-}"; only_set=1 ;;
     *) echo "ci-local: unknown argument: $1" >&2; exit 2 ;;
   esac
   shift || true
@@ -67,6 +72,17 @@ fi
 if [ "$mode" = list ]; then
   steps_cmd | awk -F'|' '{ printf "%s\t%s\t", $1, $2; sub(/^[^|]*\|[^|]*\|/, ""); print }'
   exit 0
+fi
+
+if [ -n "$only_set" ] && [ -z "$only" ]; then
+  echo "ci-local: --only needs a non-empty step list" >&2
+  exit 2
+fi
+if [ -n "$only" ]; then
+  known=$(steps_cmd | awk -F'|' '{print $1}')
+  for want in $(printf '%s' "$only" | tr ',' ' '); do
+    printf '%s\n' "$known" | grep -qx "$want" || { echo "ci-local: --only names an unknown step: $want" >&2; exit 2; }
+  done
 fi
 
 sha=$(git rev-parse HEAD 2>/dev/null || echo "unknown")
@@ -100,6 +116,9 @@ lines=$(mktemp "$result.steps.XXXXXX")
 steps_cmd > "$lines"
 while IFS='|' read -r id flags cmd || [ -n "$id" ]; do
   [ -n "$id" ] || continue
+  if [ -n "$only" ]; then
+    case ",$only," in *",$id,"*) ;; *) continue ;; esac
+  fi
   tool=$(printf '%s' "$cmd" | awk '{print $1}')
   if ! command -v "$tool" >/dev/null 2>&1; then
     echo "NOT_RUN $id reason=tool-missing:$tool" >> "$result"
@@ -115,9 +134,13 @@ while IFS='|' read -r id flags cmd || [ -n "$id" ]; do
   if [ "$code" -ne 0 ]; then
     echo "FAIL $id exit=$code tests_passed=$step_passed tests_failed=$step_failed" >> "$result"
     fail=$((fail + 1))
+    echo "ci-local: step $id failed (exit $code); last 200 lines of $log:" >&2
+    tail -n 200 "$log" >&2
   elif [ "$flags" = T ] && [ "$step_passed" -eq 0 ]; then
     echo "FAIL $id exit=0 reason=zero-tests-passed" >> "$result"
     fail=$((fail + 1))
+    echo "ci-local: step $id passed zero tests; last 200 lines of $log:" >&2
+    tail -n 200 "$log" >&2
   else
     echo "PASS $id exit=0 tests_passed=$step_passed tests_failed=$step_failed" >> "$result"
     pass=$((pass + 1))
