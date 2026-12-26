@@ -187,10 +187,14 @@ fn wait_for(what: &str, mut ok: impl FnMut() -> bool) {
 fn prepare(dir: &Path, ingest_port: u16) -> (PathBuf, PathBuf, PathBuf) {
     let ledger_path = dir.join("ledger.sqlite3");
     let mut store = LedgerStore::open(&ledger_path).unwrap();
+    // A fresh random salt, as an enrolment uses in production (not a hard-coded value).
+    let mut salt = [0u8; 32];
+    salt[..16].copy_from_slice(Uuid::new_v4().as_bytes());
+    salt[16..].copy_from_slice(Uuid::new_v4().as_bytes());
     store
         .sync_enroll(
             Uuid::new_v4(),
-            [3; 32],
+            salt,
             &format!("http://127.0.0.1:{ingest_port}"),
             false,
         )

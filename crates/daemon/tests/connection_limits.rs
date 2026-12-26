@@ -1,6 +1,6 @@
 //! HORO-3139 / LG01-T09: one stalled, silent or oversized client must not stop the real accept loop
 //! from serving the next session. Real `serve_with_limits` over a real Unix socket; the limits are
-//! injected short so the test is fast and deterministic (the production defaults are 10 s / 4 MiB).
+//! injected short so the test is fast and deterministic (the production defaults are 4 s / 4 MiB).
 //!
 //! Files live in a retained (never deleted) temporary directory.
 
