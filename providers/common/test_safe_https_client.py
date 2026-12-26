@@ -137,20 +137,23 @@ class _FakePinnedConnection:
 
     responses: dict[tuple[str, str], "_FakeHTTPResponse"] = {}
     calls: list[tuple[str, str, str]] = []
+    headers_by_host: dict[str, list[dict[str, str]]] = {}
 
     def __init__(self, hostname: str, pinned_ip: str, port: int, *, timeout: float):
         self._hostname = hostname
         self._pinned_ip = pinned_ip
         self._path = None
+        self._headers: dict[str, str] = {}
 
     def putrequest(self, _method, path):
         self._path = path
 
-    def putheader(self, _key, _value):
-        pass
+    def putheader(self, key, value):
+        self._headers[key] = value
 
     def endheaders(self, _body=None):
         _FakePinnedConnection.calls.append((self._hostname, self._pinned_ip, self._path))
+        _FakePinnedConnection.headers_by_host.setdefault(self._hostname, []).append(dict(self._headers))
 
     def getresponse(self):
         return _FakePinnedConnection.responses[(self._hostname, self._path)]
@@ -167,6 +170,7 @@ class _PinnedTransportTest(unittest.TestCase):
     def setUp(self):
         _FakePinnedConnection.responses = {}
         _FakePinnedConnection.calls = []
+        _FakePinnedConnection.headers_by_host = {}
         self._real_connection_cls = shc._PinnedHTTPSConnection
         self._real_resolve_all = shc._resolve_all
         shc._PinnedHTTPSConnection = _FakePinnedConnection
@@ -303,6 +307,38 @@ class RequestWithValidatedRedirectsTest(_PinnedTransportTest):
             allow_private_network=False,
         )
         self.assertEqual((status, raw), (200, b"created"))
+
+    def test_a_cross_host_redirect_does_not_carry_credential_headers(self):
+        _FakePinnedConnection.responses[("api.example.invalid", "/x")] = _FakeHTTPResponse(
+            302, {"Location": "https://redirect-target.example.invalid/y"}, b""
+        )
+        _FakePinnedConnection.responses[("redirect-target.example.invalid", "/y")] = _FakeHTTPResponse(200, {}, b"ok")
+        shc._request_with_validated_redirects(
+            "GET",
+            "https://api.example.invalid/x",
+            headers={"Authorization": "Bearer synthetic-credential", "X-Api-Key": "synthetic-key", "Cookie": "s=1", "Accept": "application/json"},
+            body=None,
+            timeout_secs=1.0,
+            allow_private_network=False,
+        )
+        first = _FakePinnedConnection.headers_by_host["api.example.invalid"][0]
+        second = _FakePinnedConnection.headers_by_host["redirect-target.example.invalid"][0]
+        self.assertEqual(first["Authorization"], "Bearer synthetic-credential")  # positive control: sent to the original host
+        self.assertEqual(second, {"Accept": "application/json"})
+
+    def test_a_same_origin_redirect_keeps_the_credential_headers(self):
+        _FakePinnedConnection.responses[("api.example.invalid", "/x")] = _FakeHTTPResponse(302, {"Location": "/y"}, b"")
+        _FakePinnedConnection.responses[("api.example.invalid", "/y")] = _FakeHTTPResponse(200, {}, b"ok")
+        shc._request_with_validated_redirects(
+            "GET",
+            "https://api.example.invalid/x",
+            headers={"Authorization": "Bearer synthetic-credential"},
+            body=None,
+            timeout_secs=1.0,
+            allow_private_network=False,
+        )
+        hops = _FakePinnedConnection.headers_by_host["api.example.invalid"]
+        self.assertEqual([h["Authorization"] for h in hops], ["Bearer synthetic-credential"] * 2)
 
     def test_too_many_redirects_raises_rather_than_looping_forever(self):
         _FakePinnedConnection.responses[("api.example.invalid", "/x")] = _FakeHTTPResponse(
