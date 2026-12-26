@@ -127,9 +127,20 @@ class Statuses(unittest.TestCase):
         self.assertNotIn(" b ", text)
 
     def test_only_with_an_unknown_or_empty_list_is_a_usage_error(self):
-        for bad in ("zz", ""):
+        for bad in ("zz", "", ",", " "):
             proc, _ = run_script("a|-|true\n", "--only", bad)
             self.assertEqual(proc.returncode, 2, (bad, proc.stderr))
+
+    def test_on_github_actions_the_step_output_goes_into_the_job_log(self):
+        import os
+        env = {**os.environ, "GITHUB_ACTIONS": "true"}
+        work = fresh_dir()
+        (work / "steps.txt").write_text("a|-|echo ok-marker\n", encoding="utf-8")
+        done = subprocess.run(["sh", str(SCRIPT), "--steps-file", str(work / "steps.txt"), "--result", str(work / "r.txt")],
+                              cwd=ROOT, capture_output=True, text=True, env=env, check=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("::group::ci-local step a", done.stdout)
+        self.assertIn("ok-marker", done.stdout)
 
     def test_a_failed_step_prints_its_log_tail_so_a_ci_log_shows_why(self):
         proc, _ = run_script("a|-|sh -c 'echo boom-marker; exit 3'\n")
@@ -163,7 +174,7 @@ class WiringDrift(unittest.TestCase):
     @staticmethod
     def ci_only_ids() -> list[str]:
         text = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
-        return re.findall(r"scripts/ci-local\.sh --only ([a-z_]+) --result ", text)
+        return re.findall(r"^\s+(?:- )?(?:run: )?scripts/ci-local\.sh --only ([a-z_]+) --result ", text, re.M)
 
     def test_the_required_steps_exist_in_the_documented_order(self):
         ids = list(self.listed())

@@ -79,10 +79,13 @@ if [ -n "$only_set" ] && [ -z "$only" ]; then
   exit 2
 fi
 if [ -n "$only" ]; then
+  selected=0
   known=$(steps_cmd | awk -F'|' '{print $1}')
   for want in $(printf '%s' "$only" | tr ',' ' '); do
     printf '%s\n' "$known" | grep -qx "$want" || { echo "ci-local: --only names an unknown step: $want" >&2; exit 2; }
+    selected=$((selected + 1))
   done
+  [ "$selected" -gt 0 ] || { echo "ci-local: --only selected no step" >&2; exit 2; }
 fi
 
 sha=$(git rev-parse HEAD 2>/dev/null || echo "unknown")
@@ -128,6 +131,12 @@ while IFS='|' read -r id flags cmd || [ -n "$id" ]; do
   log="$log_prefix.$id"
   sh -c "$cmd" > "$log" 2>&1 < /dev/null
   code=$?
+  if [ -n "${GITHUB_ACTIONS:-}" ]; then
+    # Hosted CI: put the step's whole output in the job log (a collapsed group), pass or fail.
+    echo "::group::ci-local step $id (exit $code)"
+    cat "$log"
+    echo "::endgroup::"
+  fi
   p=$(sed -n 's/^test result: [a-zA-Z]*\. \([0-9][0-9]*\) passed; \([0-9][0-9]*\) failed.*/\1 \2/p' "$log" | awk '{a+=$1; b+=$2} END {print a+0, b+0}')
   step_passed=${p% *}; step_failed=${p#* }
   tests_passed=$((tests_passed + step_passed)); tests_failed=$((tests_failed + step_failed))
