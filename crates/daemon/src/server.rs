@@ -26,7 +26,7 @@
 //! that would let a slow-starting live daemon's socket be deleted out
 //! from under it.
 
-use std::io::{BufReader, Read};
+use std::io::{BufReader, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -504,10 +504,11 @@ pub fn serve_with_ticks(
 
 /// Bounds on one client connection. The accept loop serves connections one at a time, so a peer
 /// that connects and stays silent, trickles bytes, or never reads its reply would otherwise stall
-/// every other session. Both defaults are far above any real hook round-trip.
+/// every other session. The timeout is one TOTAL deadline per direction, kept below the CLI's 5 s
+/// request timeout; both defaults are far above any real hook round-trip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConnectionLimits {
-    /// How long the daemon waits on one read or one write of a connection before giving up.
+    /// Total time allowed to read one request and, separately, to write its reply.
     pub io_timeout: std::time::Duration,
     /// The largest request line accepted; longer input is refused as malformed.
     pub max_request_bytes: u64,
@@ -516,7 +517,7 @@ pub struct ConnectionLimits {
 impl Default for ConnectionLimits {
     fn default() -> Self {
         Self {
-            io_timeout: std::time::Duration::from_secs(10),
+            io_timeout: std::time::Duration::from_secs(4),
             max_request_bytes: 4 * 1024 * 1024,
         }
     }
@@ -639,9 +640,16 @@ pub fn handle_connection_with_limits(
     config: &DaemonConfig,
     limits: ConnectionLimits,
 ) -> Result<bool, DaemonError> {
-    stream.set_read_timeout(Some(limits.io_timeout))?;
-    stream.set_write_timeout(Some(limits.io_timeout))?;
-    let reader = BufReader::new(stream.try_clone()?.take(limits.max_request_bytes));
+    // One TOTAL deadline for reading the request: a per-call `SO_RCVTIMEO` alone would let a peer
+    // that sends a byte just inside every timeout hold the serial accept loop for as long as it
+    // likes (up to the size cap).
+    let reader = BufReader::new(
+        DeadlineReader {
+            stream: stream.try_clone()?,
+            deadline: std::time::Instant::now() + limits.io_timeout,
+        }
+        .take(limits.max_request_bytes),
+    );
     let envelope: Result<RequestEnvelope, _> = wire::read_message(reader);
 
     let mut shut_down_after_reply = false;
@@ -668,8 +676,69 @@ pub fn handle_connection_with_limits(
         protocol_version: PROTOCOL_VERSION,
         response,
     };
-    wire::write_message(&stream, &out)?;
+    wire::write_message(
+        DeadlineWriter {
+            stream: stream.try_clone()?,
+            deadline: std::time::Instant::now() + limits.io_timeout,
+        },
+        &out,
+    )?;
     Ok(shut_down_after_reply)
+}
+
+/// A peer that has already closed makes some platforms (macOS) refuse a later
+/// `set_read_timeout`/`set_write_timeout` with `EINVAL`. The buffered request is still readable
+/// (then EOF), so that refusal must not abort the connection: doing so would drop a
+/// fire-and-forget event such as `ToolInvoked` that the client wrote just before closing.
+fn tolerate_closed_peer(result: std::io::Result<()>) -> std::io::Result<()> {
+    match result {
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidInput => Ok(()),
+        other => other,
+    }
+}
+
+/// `Read` with one total deadline for the whole request (see [`handle_connection_with_limits`]).
+struct DeadlineReader {
+    stream: UnixStream,
+    deadline: std::time::Instant,
+}
+
+impl Read for DeadlineReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let remaining = self
+            .deadline
+            .saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            // `set_read_timeout(Some(ZERO))` is itself an error, so report the expiry directly.
+            return Err(std::io::Error::from(std::io::ErrorKind::TimedOut));
+        }
+        tolerate_closed_peer(self.stream.set_read_timeout(Some(remaining)))?;
+        self.stream.read(buf)
+    }
+}
+
+/// `Write` with one total deadline for the whole reply, so a client that never reads cannot hold
+/// the accept loop.
+struct DeadlineWriter {
+    stream: UnixStream,
+    deadline: std::time::Instant,
+}
+
+impl std::io::Write for DeadlineWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let remaining = self
+            .deadline
+            .saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(std::io::Error::from(std::io::ErrorKind::TimedOut));
+        }
+        tolerate_closed_peer(self.stream.set_write_timeout(Some(remaining)))?;
+        self.stream.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stream.flush()
+    }
 }
 
 // `pub(crate)`, not private: trusted-principal mode's own accept loop
