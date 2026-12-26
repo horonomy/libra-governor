@@ -36,8 +36,8 @@ pub mod usage;
 
 pub use server::{
     begin_gateway, bind_or_detect_running, default_admission_policy, handle_connection,
-    legacy_bounded_policy, serve, serve_with_tick, serve_with_ticks, DaemonConfig, DaemonError,
-    GatewayStartup, DEFAULT_PROGRESSIVE_INTERVAL_SECS,
+    legacy_bounded_policy, serve, serve_with_limits, serve_with_tick, serve_with_ticks,
+    ConnectionLimits, DaemonConfig, DaemonError, GatewayStartup, DEFAULT_PROGRESSIVE_INTERVAL_SECS,
 };
 
 pub mod write_lock;

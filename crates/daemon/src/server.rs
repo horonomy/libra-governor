@@ -26,7 +26,7 @@
 //! that would let a slow-starting live daemon's socket be deleted out
 //! from under it.
 
-use std::io::BufReader;
+use std::io::{BufReader, Read};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -493,6 +493,43 @@ pub fn serve_with_ticks(
     tick: crate::enterprise_tick::TickConfig,
     sync_tick: crate::sync_tick::SyncTickConfig,
 ) -> Result<(), DaemonError> {
+    serve_with_limits(
+        listener,
+        config,
+        tick,
+        sync_tick,
+        ConnectionLimits::default(),
+    )
+}
+
+/// Bounds on one client connection. The accept loop serves connections one at a time, so a peer
+/// that connects and stays silent, trickles bytes, or never reads its reply would otherwise stall
+/// every other session. Both defaults are far above any real hook round-trip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnectionLimits {
+    /// How long the daemon waits on one read or one write of a connection before giving up.
+    pub io_timeout: std::time::Duration,
+    /// The largest request line accepted; longer input is refused as malformed.
+    pub max_request_bytes: u64,
+}
+
+impl Default for ConnectionLimits {
+    fn default() -> Self {
+        Self {
+            io_timeout: std::time::Duration::from_secs(10),
+            max_request_bytes: 4 * 1024 * 1024,
+        }
+    }
+}
+
+/// [`serve_with_ticks`] with explicit [`ConnectionLimits`] (tests inject short values).
+pub fn serve_with_limits(
+    listener: UnixListener,
+    config: &DaemonConfig,
+    tick: crate::enterprise_tick::TickConfig,
+    sync_tick: crate::sync_tick::SyncTickConfig,
+    limits: ConnectionLimits,
+) -> Result<(), DaemonError> {
     let mut ledger = LedgerStore::open(&config.ledger_path)?;
     let mut current_task: Option<TaskSummary> = None;
 
@@ -534,7 +571,8 @@ pub fn serve_with_ticks(
                 continue;
             }
         };
-        match handle_connection(stream, &mut ledger, &mut current_task, config) {
+        match handle_connection_with_limits(stream, &mut ledger, &mut current_task, config, limits)
+        {
             Ok(should_shut_down) if should_shut_down => {
                 log::append_line(
                     &config.log_path,
@@ -582,7 +620,28 @@ pub fn handle_connection(
     current_task: &mut Option<TaskSummary>,
     config: &DaemonConfig,
 ) -> Result<bool, DaemonError> {
-    let reader = BufReader::new(stream.try_clone()?);
+    handle_connection_with_limits(
+        stream,
+        ledger,
+        current_task,
+        config,
+        ConnectionLimits::default(),
+    )
+}
+
+/// [`handle_connection`] with explicit [`ConnectionLimits`]: a read or write that makes no progress
+/// within `io_timeout` fails that one connection, and a request line longer than
+/// `max_request_bytes` is read no further and answered as malformed.
+pub fn handle_connection_with_limits(
+    stream: UnixStream,
+    ledger: &mut LedgerStore,
+    current_task: &mut Option<TaskSummary>,
+    config: &DaemonConfig,
+    limits: ConnectionLimits,
+) -> Result<bool, DaemonError> {
+    stream.set_read_timeout(Some(limits.io_timeout))?;
+    stream.set_write_timeout(Some(limits.io_timeout))?;
+    let reader = BufReader::new(stream.try_clone()?.take(limits.max_request_bytes));
     let envelope: Result<RequestEnvelope, _> = wire::read_message(reader);
 
     let mut shut_down_after_reply = false;
