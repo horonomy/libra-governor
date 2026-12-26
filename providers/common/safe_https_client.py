@@ -52,6 +52,10 @@ DEFAULT_TIMEOUT_SECS = 10.0
 MAX_RESPONSE_BYTES = 256 * 1024
 MAX_REDIRECTS = 5
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+# Headers that may follow a redirect to a different origin. Everything else the caller set
+# (Authorization, Cookie, x-api-key and any other credential header a provider uses) is dropped:
+# a redirect target is chosen by the remote server, not by us.
+_CROSS_ORIGIN_SAFE_HEADERS = frozenset({"accept", "accept-language", "content-type", "user-agent"})
 
 
 class UnsafeBaseUrlError(ValueError):
@@ -194,6 +198,11 @@ def _request_once(
         conn.close()
 
 
+def _origin(url: str) -> tuple[str, str, int]:
+    parts = urllib.parse.urlsplit(url)
+    return (parts.scheme, (parts.hostname or "").lower(), parts.port or 443)
+
+
 def _request_with_validated_redirects(
     method: str,
     url: str,
@@ -209,20 +218,24 @@ def _request_with_validated_redirects(
     connecting to it — never the automatic, unvalidated redirect-following
     a stock `urlopen` call would perform."""
     current_url, current_method, current_body = url, method, body
+    current_headers = headers
     for _ in range(max_redirects + 1):
         status, location, raw = _request_once(
             current_method,
             current_url,
-            headers=headers,
+            headers=current_headers,
             body=current_body,
             timeout_secs=timeout_secs,
             allow_private_network=allow_private_network,
         )
         if status not in _REDIRECT_STATUSES or not location:
             return status, raw
-        current_url = urllib.parse.urljoin(current_url, location)
+        next_url = urllib.parse.urljoin(current_url, location)
         if status == 303 or (status in (301, 302) and current_method == "POST"):
             current_method, current_body = "GET", None
+        if _origin(next_url) != _origin(current_url):
+            current_headers = {k: v for k, v in current_headers.items() if k.lower() in _CROSS_ORIGIN_SAFE_HEADERS}
+        current_url = next_url
     raise UnsafeBaseUrlError(f"too many redirects fetching {url!r} (limit {max_redirects})")
 
 
