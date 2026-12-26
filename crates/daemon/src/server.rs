@@ -1560,6 +1560,10 @@ fn handle_preflight_prepared_for_lane(
     let now = time::OffsetDateTime::now_utc();
 
     let task_id = ledger.resolve_or_create_task_for_session(lane, now)?;
+    // A fresh Preflight starts a turn: its tool calls are counted from zero (and the replan
+    // baseline with them), so the turn's receipt is that turn's own count. A mid-turn replan
+    // does not come through here, so counts keep accumulating within a turn.
+    ledger.reset_turn_tool_calls(lane, task_id)?;
     let previous_contract = ledger.latest_contract(task_id)?;
     let had_existing_budget = ledger.task_budget(task_id)?.is_some();
     // Captured before `supersede_in_flight_preflights` below so the
@@ -2225,7 +2229,7 @@ fn handle_tool_invoked_for_provider_lane(
     // Hysteresis state is fetched up front (not just for the cooldown/
     // max-count check below) because `tool_call_count_at_last_replan` is
     // also the re-baseline for material-event detection: `total_tool_calls`
-    // is the session's raw *cumulative* count, which never goes back down,
+    // is the turn's raw *cumulative* count (reset at each fresh Preflight), which never goes back down within a turn,
     // so comparing it directly against `typical` would keep flagging every
     // tool call as "material" for the rest of the session once the first
     // deviation fires. `calls_since_last_replan` measures fresh evidence

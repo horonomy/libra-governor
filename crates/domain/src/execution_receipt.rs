@@ -47,9 +47,11 @@ pub struct ExecutionReceipt {
     pub actual_usage: Vec<ResourceAmount>,
     pub outcome: ExecutionOutcome,
     pub recorded_at: OffsetDateTime,
-    /// Number of tool invocations observed for the finalized session (see
-    /// `PostToolUse` hook counter, HORO-1126). `0` is a genuine count, not
-    /// a missing-data marker — the counter always starts at zero and is
+    /// Number of tool invocations observed in the finalized turn (see
+    /// `PostToolUse` hook counter, HORO-1126; counted from zero at each
+    /// fresh `Preflight`, HORO-3139). Receipts written before that change
+    /// hold the session's running total. `0` is a genuine count, not a
+    /// missing-data marker — the counter always starts at zero and is
     /// always available once a session exists.
     pub tool_call_count: u64,
     /// The model identifier reported by the harness's hook payload, if
