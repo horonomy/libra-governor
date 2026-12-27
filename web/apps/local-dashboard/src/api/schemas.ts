@@ -219,34 +219,37 @@ export const MetricsResponse = view({
 
 const Digest = z.string().regex(/^[0-9a-f]{64}$/);
 
+export const SyncState = z.enum([
+  "not_enrolled",
+  "enrolled_unapproved",
+  "active",
+  "paused_by_operator",
+  "paused_schema_change",
+  "paused_delivery",
+  "disabled",
+]);
+
+export const PauseReason = z.enum([
+  "operator",
+  "schema_changed",
+  "schema_version_unsupported",
+  "field_set_digest_rejected",
+  "credential_rejected",
+  "installation_mismatch",
+  "batch_conflict",
+  "destination_refused",
+  "redirect_refused",
+  "unexpected_response",
+]);
+
 export const SyncResponse = view({
-  sync_state: z.enum([
-    "not_enrolled",
-    "enrolled_unapproved",
-    "active",
-    "paused_by_operator",
-    "paused_schema_change",
-    "disabled",
-  ]),
+  sync_state: SyncState,
   schema_version: z.literal("libra.sync.task-record/0.2"),
   field_set_digest: Digest.nullish(),
   approved_field_set_digest: Digest.nullish(),
   outbox_pending: count,
   sync_gap_count: count,
-  pause_reason: z
-    .enum([
-      "operator",
-      "schema_changed",
-      "schema_version_unsupported",
-      "field_set_digest_rejected",
-      "credential_rejected",
-      "installation_mismatch",
-      "batch_conflict",
-      "destination_refused",
-      "redirect_refused",
-      "unexpected_response",
-    ])
-    .nullish(),
+  pause_reason: PauseReason.nullish(),
   record_conflict: count.optional(),
   dead_lettered: z.record(z.string(), count).optional(),
   batch_conflict: count.optional(),
