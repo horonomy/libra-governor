@@ -6,10 +6,10 @@ use crate::assets::Asset;
 
 pub const ASSETS: &[Asset] = &[
     Asset {
-        path: "assets/index-CZ2ipfAy.js",
+        path: "assets/index-I0Lf6QwH.js",
         content_type: "text/javascript; charset=utf-8",
-        sha256: "cfb40bd684f5c0c511d894434473862f07dfc931c707c441b82f0003524e0419",
-        bytes: include_bytes!("../assets/assets/index-CZ2ipfAy.js"),
+        sha256: "5bfd7c69e362a8f18b25c6fbd67bfd6e3dd9a827889df89e29c19dcd13f2bfc7",
+        bytes: include_bytes!("../assets/assets/index-I0Lf6QwH.js"),
     },
     Asset {
         path: "assets/index-cpwTfIqd.css",
@@ -20,7 +20,7 @@ pub const ASSETS: &[Asset] = &[
     Asset {
         path: "index.html",
         content_type: "text/html; charset=utf-8",
-        sha256: "5d37c07fc75ea77dc05bd37de255a42ec8c7b2f5c2dcb283adc391786618e3ef",
+        sha256: "6da98d2c91792f4279ca590c023a43157b3d8b069bd738a3ec1731869d091d1f",
         bytes: include_bytes!("../assets/index.html"),
     },
 ];
