@@ -12,7 +12,7 @@ const STATE_TEXT: Record<SyncResponseT["sync_state"], { label: string; tone: "ok
   active: { label: "Active", tone: "ok", explain: "Tasks closed after approval are queued and sent in batches." },
   paused_by_operator: { label: "Paused by operator", tone: "warn", explain: "No new records are queued. Tasks closed meanwhile are counted as gaps." },
   paused_schema_change: { label: "Paused: schema changed", tone: "warn", explain: "The field set changed since approval. Re-approval is needed before anything is sent." },
-  paused_delivery: { label: "Paused: delivery stopped", tone: "warn", explain: "Delivery stopped after a batch could not be delivered. Nothing is sent until an operator re-approves." },
+  paused_delivery: { label: "Paused: delivery stopped", tone: "warn", explain: "Delivery stopped; the reason is shown below. Nothing is sent until the operator fixes the cause and resumes sync." },
   disabled: { label: "Disabled", tone: "neutral", explain: "Sync is disabled and the outbox was cleared." },
 };
 
