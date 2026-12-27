@@ -987,14 +987,8 @@ mod tests {
     fn sync_fixtures_match_the_real_document_for_every_sync_state() {
         use libra_governor_ledger::SyncApproval;
         use std::path::Path;
-        let approval = || SyncApproval {
-            local_pool_id: "metered:local-budget/monthly".into(),
-            canonical_policy: b"{}".to_vec(),
-            member_alias: None,
-            pricing_version: "p".into(),
-        };
-        let digest = libra_governor_domain::sync_record::field_set_digest();
-        let enroll = |store: &mut LedgerStore| {
+
+        fn approve(store: &mut LedgerStore) {
             store
                 .sync_enroll(
                     uuid::Uuid::from_u128(7),
@@ -1003,55 +997,65 @@ mod tests {
                     false,
                 )
                 .unwrap();
-        };
-        let states: [(&str, Box<dyn Fn(&mut LedgerStore, &Path)>); 7] = [
-            ("not_enrolled", Box::new(|_, _| {})),
-            ("enrolled_unapproved", Box::new(|s, _| enroll(s))),
-            (
-                "active",
-                Box::new(|s, _| {
-                    enroll(s);
-                    s.sync_approve(&digest, &approval()).unwrap();
-                }),
-            ),
-            (
-                "paused_by_operator",
-                Box::new(|s, _| {
-                    enroll(s);
-                    s.sync_approve(&digest, &approval()).unwrap();
-                    s.sync_pause().unwrap();
-                }),
-            ),
-            (
-                "paused_schema_change",
-                Box::new(|s, path| {
-                    enroll(s);
-                    s.sync_approve(&digest, &approval()).unwrap();
+            let digest = libra_governor_domain::sync_record::field_set_digest();
+            let approval = SyncApproval {
+                local_pool_id: "metered:local-budget/monthly".into(),
+                canonical_policy: b"{}".to_vec(),
+                member_alias: None,
+                pricing_version: "p".into(),
+            };
+            store.sync_approve(&digest, &approval).unwrap();
+        }
+
+        /// Drives a real ledger into `state` through its public transitions.
+        fn drive_into(state: &str, store: &mut LedgerStore, path: &Path) {
+            match state {
+                "not_enrolled" => {}
+                "enrolled_unapproved" => store
+                    .sync_enroll(
+                        uuid::Uuid::from_u128(7),
+                        [9; 32],
+                        "https://sync.example.test/x",
+                        false,
+                    )
+                    .unwrap(),
+                "active" => approve(store),
+                "paused_by_operator" => {
+                    approve(store);
+                    store.sync_pause().unwrap();
+                }
+                "paused_schema_change" => {
+                    approve(store);
                     // Approved under another build's digest, as an older install would be.
-                    let old = "0".repeat(64);
                     rusqlite::Connection::open(path)
                         .unwrap()
-                        .execute("UPDATE sync_state SET approved_digest = ?1", [&old])
+                        .execute(
+                            "UPDATE sync_state SET approved_digest = ?1",
+                            ["0".repeat(64)],
+                        )
                         .unwrap();
-                    assert!(s.sync_pause_if_schema_changed().unwrap());
-                }),
-            ),
-            (
-                "paused_delivery",
-                Box::new(|s, _| {
-                    enroll(s);
-                    s.sync_approve(&digest, &approval()).unwrap();
-                    s.sync_pause_delivery("batch_conflict").unwrap();
-                }),
-            ),
-            (
-                "disabled",
-                Box::new(|s, _| {
-                    enroll(s);
-                    s.sync_approve(&digest, &approval()).unwrap();
-                    s.sync_disable().unwrap();
-                }),
-            ),
+                    assert!(store.sync_pause_if_schema_changed().unwrap());
+                }
+                "paused_delivery" => {
+                    approve(store);
+                    store.sync_pause_delivery("batch_conflict").unwrap();
+                }
+                "disabled" => {
+                    approve(store);
+                    store.sync_disable().unwrap();
+                }
+                other => panic!("no setup for sync state {other}"),
+            }
+        }
+
+        let states = [
+            "not_enrolled",
+            "enrolled_unapproved",
+            "active",
+            "paused_by_operator",
+            "paused_schema_change",
+            "paused_delivery",
+            "disabled",
         ];
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../web/apps/local-dashboard/src/api/fixtures/sync");
@@ -1059,14 +1063,14 @@ mod tests {
         if update {
             std::fs::create_dir_all(&dir).unwrap();
         }
-        for (name, setup) in &states {
+        for name in states {
             let tmp = tempfile::tempdir().unwrap();
             let path = tmp.path().join("ledger.sqlite3");
             let mut store = LedgerStore::open(&path).unwrap();
-            setup(&mut store, &path);
+            drive_into(name, &mut store, &path);
             drop(store);
             let mut doc = model_with(Some(path), json!({})).sync_status().unwrap();
-            assert_eq!(doc["sync_state"], *name, "setup produced the wrong state");
+            assert_eq!(doc["sync_state"], name, "setup produced the wrong state");
             // Only the clock differs between runs; everything else is the real document.
             doc["generated_at"] = json!("2026-01-01T00:00:00Z");
             let text = format!("{}\n", serde_json::to_string_pretty(&doc).unwrap());
