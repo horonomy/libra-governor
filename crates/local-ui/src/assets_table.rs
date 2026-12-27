@@ -6,21 +6,21 @@ use crate::assets::Asset;
 
 pub const ASSETS: &[Asset] = &[
     Asset {
-        path: "assets/index-I0Lf6QwH.js",
-        content_type: "text/javascript; charset=utf-8",
-        sha256: "5bfd7c69e362a8f18b25c6fbd67bfd6e3dd9a827889df89e29c19dcd13f2bfc7",
-        bytes: include_bytes!("../assets/assets/index-I0Lf6QwH.js"),
-    },
-    Asset {
         path: "assets/index-cpwTfIqd.css",
         content_type: "text/css; charset=utf-8",
         sha256: "840d1f65ba9a3907ac7bfe34406575c949e0c02dc966767d8ad98069c193f964",
         bytes: include_bytes!("../assets/assets/index-cpwTfIqd.css"),
     },
     Asset {
+        path: "assets/index-iIdySQ6j.js",
+        content_type: "text/javascript; charset=utf-8",
+        sha256: "22d14f3923f15d9a8b2a5b55a1881c5374d4bb189056178a8349a0872124e8ac",
+        bytes: include_bytes!("../assets/assets/index-iIdySQ6j.js"),
+    },
+    Asset {
         path: "index.html",
         content_type: "text/html; charset=utf-8",
-        sha256: "6da98d2c91792f4279ca590c023a43157b3d8b069bd738a3ec1731869d091d1f",
+        sha256: "8b104da45cff05943552327fcd250aa764bae9d2f5e0d9091c63839a1d9b7fba",
         bytes: include_bytes!("../assets/index.html"),
     },
 ];
