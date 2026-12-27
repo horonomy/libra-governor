@@ -5,7 +5,8 @@
 import type { components } from "./generated/schema";
 import { BASIS_LABELS, GUARANTEE_TABLE } from "@libra/ui";
 import { OUTCOME_LABEL, OVERRUN_LABEL } from "../lib/labels";
-import type { AmountT, BudgetResponseT, MetricsResponseT, SyncResponseT, TaskListResponseT, TaskT } from "./schemas";
+import type { z } from "zod";
+import type { AmountT, BudgetResponseT, MetricsResponseT, PauseReason, SyncResponseT, SyncState, TaskListResponseT, TaskT, ViewState } from "./schemas";
 
 type S = components["schemas"];
 type Assignable<From, To> = [From] extends [To] ? true : never;
@@ -27,3 +28,14 @@ export const labelTablesAreExhaustive: [
   Same<keyof typeof OUTCOME_LABEL, S["OutcomeClass"]>,
   Same<keyof typeof OVERRUN_LABEL, S["TaskGj3"]["overrun_class"]>,
 ] = [true, true, true, true];
+
+/**
+ * The enums the screens branch on must match the OpenAPI enums in BOTH directions: the one-way
+ * `Assignable` checks above accept a zod enum that is missing a server value (a real response
+ * with that value would then fail to parse), so a missing or an extra value fails typecheck here.
+ */
+export const enumsMatchBothWays: [
+  Same<z.infer<typeof SyncState>, S["SyncResponse"]["sync_state"]>,
+  Same<z.infer<typeof PauseReason>, NonNullable<S["SyncResponse"]["pause_reason"]>>,
+  Same<z.infer<typeof ViewState>, S["ViewState"]>,
+] = [true, true, true];
