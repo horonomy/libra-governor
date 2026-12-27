@@ -988,15 +988,24 @@ mod tests {
         use libra_governor_ledger::SyncApproval;
         use std::path::Path;
 
-        fn approve(store: &mut LedgerStore) {
+        fn enroll(store: &mut LedgerStore) {
+            // A fresh random salt, as a real enrolment has: the salt never reaches the document
+            // (the fixtures hold no salt), so nothing here needs a constant.
+            let mut salt = [0u8; 32];
+            salt[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+            salt[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
             store
                 .sync_enroll(
                     uuid::Uuid::from_u128(7),
-                    [9; 32],
+                    salt,
                     "https://sync.example.test/x",
                     false,
                 )
                 .unwrap();
+        }
+
+        fn approve(store: &mut LedgerStore) {
+            enroll(store);
             let digest = libra_governor_domain::sync_record::field_set_digest();
             let approval = SyncApproval {
                 local_pool_id: "metered:local-budget/monthly".into(),
@@ -1011,14 +1020,7 @@ mod tests {
         fn drive_into(state: &str, store: &mut LedgerStore, path: &Path) {
             match state {
                 "not_enrolled" => {}
-                "enrolled_unapproved" => store
-                    .sync_enroll(
-                        uuid::Uuid::from_u128(7),
-                        [9; 32],
-                        "https://sync.example.test/x",
-                        false,
-                    )
-                    .unwrap(),
+                "enrolled_unapproved" => enroll(store),
                 "active" => approve(store),
                 "paused_by_operator" => {
                     approve(store);
