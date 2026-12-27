@@ -336,6 +336,16 @@ describe("Errors and bounds", () => {
     expect(await screen.findByText("Unexpected response")).toBeInTheDocument();
   });
 
+  it("a paused_delivery sync response parses and shows its pause reason (HORO-3140 LG03-T01)", async () => {
+    const ok = responseFor("ok", "/api/v1/sync").body as Record<string, unknown>;
+    const paused = { ...ok, sync_state: "paused_delivery", pause_reason: "batch_conflict", pause_detail: null };
+    server.use(http.get("*/api/v1/sync", () => HttpResponse.json(paused)));
+    renderApp("/sync");
+    expect(await screen.findByText("Paused: delivery stopped")).toBeInTheDocument();
+    expect(screen.getByText("batch conflict")).toBeInTheDocument();
+    expect(screen.queryByText("Unexpected response")).not.toBeInTheDocument();
+  });
+
   it("budget shows a plain-language update age", async () => {
     renderApp("/budget");
     expect(await screen.findByText("Live posture updated 2 s ago.")).toBeInTheDocument();
