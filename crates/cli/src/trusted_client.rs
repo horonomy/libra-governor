@@ -208,13 +208,14 @@ mod tests {
             provider_uid: own_uid,
         };
 
-        let accept_thread = std::thread::spawn(move || {
-            let _ = listener.accept();
-        });
+        let accept_thread = std::thread::spawn(move || listener.accept().unwrap().0);
 
         let result = connect_verified(&ep, Duration::from_secs(1));
+        // Keep the server end open until the client is done: on macOS, setting a socket
+        // timeout on a connection whose peer has already closed fails with EINVAL, so
+        // dropping the accepted stream inside the thread made this test flaky (HORO-3165).
+        let _server_end = accept_thread.join().unwrap();
         assert!(result.is_ok(), "expected success, got {result:?}");
-        accept_thread.join().unwrap();
     }
 
     #[test]
