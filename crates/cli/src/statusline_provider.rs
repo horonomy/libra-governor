@@ -336,11 +336,11 @@ impl From<&ClientError> for NoReading {
             // about whether a daemon process exists, only that this
             // client could not (or chose not to) talk to it.
             //
-            // `TrustedConfig` means the client could not even determine
+            // `PinnedConfig` means the client could not even determine
             // where to connect — the direct analogue of
             // `SocketPathUnresolved`.
             #[cfg(feature = "trusted-principal")]
-            ClientError::TrustedConfig(_) => NoReading::SocketPathUnresolved,
+            ClientError::PinnedConfig(_) => NoReading::SocketPathUnresolved,
             // `ServerIdentityMismatch` means a process WAS listening and
             // answered the kernel-level peer-credential check — this
             // client simply refused to trust it. That is a real
