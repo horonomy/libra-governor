@@ -203,33 +203,18 @@ fn normalize_elapsed_seconds_rewrites_only_the_actual_line_token() {
 fn additional_context(stdout: &[u8]) -> String {
     let value: serde_json::Value = serde_json::from_slice(stdout)
         .unwrap_or_else(|e| panic!("hook stdout was not valid JSON: {e}\nstdout: {stdout:?}"));
-    value["hookSpecificOutput"]["additionalContext"]
+    let text = value["hookSpecificOutput"]["additionalContext"]
         .as_str()
         .expect("additionalContext must be a string")
-        .to_string()
-}
-
-/// The pre-existing (pre-HORO-1157) `hook user-prompt-submit` success
-/// path double-encodes its output: `format_additional_context` already
-/// returns a fully-formed `hookSpecificOutput` JSON string, and
-/// `print_context` wraps that string again inside a second
-/// `hookSpecificOutput.additionalContext` envelope before printing it.
-/// This golden records that real, verified-by-running-the-binary shape
-/// rather than the single-wrap shape a reading of the source alone would
-/// suggest — a golden's job is to freeze what actually happens, not what
-/// "should" happen; fixing this double-wrap is out of scope for
-/// HORO-1157 (see the ticket's regression-safety discipline: extraction
-/// only, no behavior change). Returns the innermost `additionalContext`
-/// text.
-fn innermost_additional_context(stdout: &[u8]) -> String {
-    let outer = additional_context(stdout);
-    let inner: serde_json::Value = serde_json::from_str(&outer).unwrap_or_else(|e| {
-        panic!("outer additionalContext was not itself valid JSON: {e}\nouter: {outer:?}")
-    });
-    inner["hookSpecificOutput"]["additionalContext"]
-        .as_str()
-        .expect("innermost additionalContext must be a string")
-        .to_string()
+        .to_string();
+    // One envelope, plain text inside: the success path used to wrap its own envelope a second
+    // time, so `additionalContext` was itself a JSON document (HORO-3166).
+    assert!(
+        serde_json::from_str::<serde_json::Value>(&text).is_err()
+            && !text.contains("hookSpecificOutput"),
+        "additionalContext must be plain text, not a nested JSON envelope: {text:?}"
+    );
+    text
 }
 
 /// Golden: `UserPromptSubmit`'s `additionalContext` for a known-shape
@@ -256,7 +241,7 @@ fn claude_user_prompt_submit_additional_context_golden() {
         String::from_utf8_lossy(&output.stderr)
     );
 
-    let ctx = innermost_additional_context(&output.stdout);
+    let ctx = additional_context(&output.stdout);
     let normalized = normalize_recon_time(&normalize_ids(&ctx));
 
     let expected = "[libra-governor] Preflight complete (task <ID>, confidence: high, \

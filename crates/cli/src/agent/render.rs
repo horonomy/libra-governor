@@ -11,8 +11,10 @@ use libra_governor_protocol::{Confidence, FinalizeResult, PreflightResult};
 
 use crate::bucket_prose::describe_bucket_tier;
 
-/// Renders the `hookSpecificOutput.additionalContext` JSON object for a
-/// successful [`PreflightResult`].
+/// Renders the plain-text `additionalContext` body for a successful
+/// [`PreflightResult`]. Callers wrap it once, with [`render_context_envelope`]; returning an
+/// already-wrapped envelope here made the printed `additionalContext` a JSON string
+/// (HORO-3166).
 pub fn format_additional_context(result: &PreflightResult) -> String {
     let confidence = match result.confidence {
         Confidence::Low => "low",
@@ -40,14 +42,7 @@ pub fn format_additional_context(result: &PreflightResult) -> String {
     }
     text.push_str(&format_estimate_summary(result.estimate.as_ref()));
     text.push_str(" This preflight is advisory only.");
-
-    let output = serde_json::json!({
-        "hookSpecificOutput": {
-            "hookEventName": "UserPromptSubmit",
-            "additionalContext": text,
-        }
-    });
-    serde_json::to_string(&output).unwrap_or_else(|_| "{}".to_string())
+    text
 }
 
 /// Renders one line summarizing the preflight [`Estimate`] (HORO-1126).
@@ -246,16 +241,12 @@ mod tests {
     #[test]
     fn format_additional_context_includes_confidence_and_criteria() {
         let result = sample_preflight_result();
-        let json = format_additional_context(&result);
-        assert!(json.contains("hookSpecificOutput"));
-        assert!(json.contains("UserPromptSubmit"));
-        assert!(json.contains("additionalContext"));
-        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
-        let ctx = parsed["hookSpecificOutput"]["additionalContext"]
-            .as_str()
-            .unwrap();
+        let ctx = format_additional_context(&result);
         assert!(ctx.contains("confidence"));
         assert!(ctx.contains("required"));
+        // Plain text, not an envelope: the caller wraps it exactly once (HORO-3166).
+        assert!(serde_json::from_str::<serde_json::Value>(&ctx).is_err());
+        assert!(!ctx.contains("hookSpecificOutput"));
     }
 
     #[test]
