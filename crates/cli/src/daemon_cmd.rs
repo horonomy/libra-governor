@@ -318,7 +318,7 @@ fn current_rfc3339() -> String {
 /// and is signalable by this user. No new dependency (`libc`/`nix`) is
 /// added for this; the codebase already shells out to `pgrep`/`pkill` for
 /// equivalent checks in its integration tests.
-fn process_is_alive(pid: u32) -> bool {
+pub(crate) fn process_is_alive(pid: u32) -> bool {
     Command::new("kill")
         .args(["-0", &pid.to_string()])
         .output()
