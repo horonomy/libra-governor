@@ -718,10 +718,21 @@ mod tests {
         s.insert_receipt(&r).unwrap();
     }
 
+    /// A fresh random enrolment salt, as a real enrolment draws one.
+    fn random_salt() -> [u8; 32] {
+        let (first, second) = (Uuid::new_v4().into_bytes(), Uuid::new_v4().into_bytes());
+        std::array::from_fn(|i| if i < 16 { first[i] } else { second[i - 16] })
+    }
+
     fn store(n: u64) -> LedgerStore {
         let mut s = LedgerStore::open_in_memory().unwrap();
-        s.sync_enroll(Uuid::new_v4(), [3; 32], "https://sync.example.test", false)
-            .unwrap();
+        s.sync_enroll(
+            Uuid::new_v4(),
+            random_salt(),
+            "https://sync.example.test",
+            false,
+        )
+        .unwrap();
         s.sync_approve(
             &libra_governor_domain::sync_record::field_set_digest(),
             &SyncApproval {
