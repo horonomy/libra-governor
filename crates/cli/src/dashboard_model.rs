@@ -991,9 +991,12 @@ mod tests {
         fn enroll(store: &mut LedgerStore) {
             // A fresh random salt, as a real enrolment has: the salt never reaches the document
             // (the fixtures hold no salt), so nothing here needs a constant.
-            let mut salt = [0u8; 32];
-            salt[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
-            salt[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+            let (first, second) = (
+                uuid::Uuid::new_v4().into_bytes(),
+                uuid::Uuid::new_v4().into_bytes(),
+            );
+            let salt: [u8; 32] =
+                std::array::from_fn(|i| if i < 16 { first[i] } else { second[i - 16] });
             store
                 .sync_enroll(
                     uuid::Uuid::from_u128(7),
