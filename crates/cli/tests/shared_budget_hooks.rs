@@ -1294,8 +1294,13 @@ impl OldDaemon {
                 );
                 served += 1;
             }
-            drop(listener);
-            let _ = std::fs::remove_file(&socket);
+            // Only the no-client path still holds the listener. On the served path the socket was
+            // removed before the reply, and by now the hook may have started a new daemon that
+            // owns the same path: removing it again here could unlink that daemon's socket.
+            if let Some(listener) = listener.take() {
+                drop(listener);
+                let _ = std::fs::remove_file(&socket);
+            }
             served
         });
         Self {
