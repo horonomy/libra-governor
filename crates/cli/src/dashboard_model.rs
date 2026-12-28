@@ -932,6 +932,15 @@ mod tests {
         }
     }
 
+    /// A fresh random 32-byte salt, as a real enrolment draws one.
+    fn random_salt() -> [u8; 32] {
+        let (first, second) = (
+            uuid::Uuid::new_v4().into_bytes(),
+            uuid::Uuid::new_v4().into_bytes(),
+        );
+        std::array::from_fn(|i| if i < 16 { first[i] } else { second[i - 16] })
+    }
+
     #[test]
     fn the_sync_page_shows_the_real_state_without_secrets() {
         use libra_governor_ledger::SyncApproval;
@@ -941,7 +950,7 @@ mod tests {
         store
             .sync_enroll(
                 uuid::Uuid::new_v4(),
-                [9; 32],
+                random_salt(),
                 "https://sync.example.test/private/path",
                 false,
             )
