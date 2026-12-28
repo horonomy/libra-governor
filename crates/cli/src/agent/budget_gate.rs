@@ -418,6 +418,20 @@ fn stale_daemon_error(message: &str) -> bool {
     message.starts_with("protocol version mismatch") || message == "malformed request"
 }
 
+/// A reply that means the daemon is another release's and did not handle the request. A daemon of
+/// another protocol version answers `protocol version mismatch` in an envelope stamped with its own
+/// version (`crates/daemon/src/server.rs`), and the client reports that stamp as
+/// [`ClientError::ProtocolMismatch`] before it ever reads the error text, so the `DaemonError`
+/// arm alone never fires against a real stale daemon (HORO-3167). Every daemon of this lineage
+/// rejects a foreign version before it dispatches the request, so a resend cannot reserve twice.
+fn stale_daemon_failure(error: &ClientError) -> bool {
+    match error {
+        ClientError::ProtocolMismatch(..) => true,
+        ClientError::DaemonError(message) => stale_daemon_error(message),
+        _ => false,
+    }
+}
+
 /// Asks the daemon to admit one prompt. Only called when the budget file
 /// exists. Connecting uses the same autospawn path as Preflight (so
 /// `LIBRA_GOVERNOR_NO_AUTOSPAWN` is honoured); a daemon that cannot be
@@ -464,12 +478,8 @@ pub fn admit(
                     reason: unusable_reason(),
                 };
             }
-            Err(ClientError::DaemonError(message))
-                if attempt == 0 && stale_daemon_error(&message) =>
-            {
-                log(&format!(
-                    "shared budget: daemon error, retrying once: {message}"
-                ));
+            Err(e) if attempt == 0 && stale_daemon_failure(&e) => {
+                log(&format!("shared budget: stale daemon, retrying once: {e}"));
             }
             Err(e) => {
                 log(&format!("shared budget: admit request failed: {e}"));
@@ -800,6 +810,20 @@ mod tests {
             assert!(session_id_unusable(bad), "{bad:?}");
         }
         assert!(!session_id_unusable("sess-1"));
+    }
+
+    #[test]
+    fn a_protocol_mismatch_reply_is_a_stale_daemon_but_other_failures_are_not() {
+        assert!(stale_daemon_failure(&ClientError::ProtocolMismatch(25, 24)));
+        assert!(stale_daemon_failure(&ClientError::DaemonError(
+            "protocol version mismatch: daemon speaks 24, client sent 25".into()
+        )));
+        assert!(!stale_daemon_failure(&ClientError::DaemonError(
+            "ledger busy".into()
+        )));
+        assert!(!stale_daemon_failure(&ClientError::Io(
+            std::io::ErrorKind::TimedOut.into()
+        )));
     }
 
     #[test]
