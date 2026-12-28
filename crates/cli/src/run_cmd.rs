@@ -65,10 +65,18 @@ pub const EXIT_NOT_ADMITTED: i32 = 75;
 const EXIT_USAGE: i32 = 2;
 const EXIT_SPAWN_FAILED: i32 = 126;
 
-/// Renew cadence (design: "every ~60s" — a fixed cadence, not derived
-/// from PR1's configured `hold_ttl_secs`, which defaults to 300s and
-/// exists only as the outer safety margin a missed renewal eats into).
+/// Longest renew cadence (design: "every ~60s"). The configured
+/// `hold_ttl_secs` defaults to 300s, so 60s leaves several missed renewals
+/// of margin; [`renew_interval`] shortens it when the daemon asks for less.
 const RENEW_INTERVAL: Duration = Duration::from_secs(60);
+
+/// The daemon's `renew_every_secs` is the whole hold TTL, so renewing at
+/// that interval would let the hold lapse (and the slot be re-admitted) with
+/// the job still running. Renew at a third of it, never slower than
+/// [`RENEW_INTERVAL`] and never faster than once a second.
+fn renew_interval(renew_every_secs: u64) -> Duration {
+    Duration::from_secs((renew_every_secs / 3).max(1)).min(RENEW_INTERVAL)
+}
 /// How often the main loop polls the child's exit state and signal
 /// flags while it runs.
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
@@ -299,7 +307,7 @@ pub fn run(args: &[String]) -> i32 {
     let admit_deadline = parsed.max_wait.map(|budget| Instant::now() + budget);
     let mut last_wait_print: Option<Instant> = None;
 
-    let (reservation_id, _renew_every_secs) = loop {
+    let (reservation_id, renew_every_secs) = loop {
         let outcome = match connect_and_roundtrip(
             &socket_path,
             Request::Launch {
@@ -413,13 +421,14 @@ pub fn run(args: &[String]) -> i32 {
         return EXIT_SPAWN_FAILED;
     };
 
+    let renew_every = renew_interval(renew_every_secs);
     let mut last_renew = Instant::now();
     let mut term_forwarded = false;
     let mut enforcement_lost = false;
 
     // Step 4/6: poll the pinned child's exit state without reaping it,
     // forward a single SIGTERM on cancel intent, and renew the hold
-    // roughly every 60s.
+    // at the daemon-requested cadence.
     loop {
         match process::waitid(
             WaitId::Pid(child_pid),
@@ -459,7 +468,7 @@ pub fn run(args: &[String]) -> i32 {
             );
         }
 
-        if last_renew.elapsed() >= RENEW_INTERVAL {
+        if last_renew.elapsed() >= renew_every {
             let renewed = matches!(
                 connect_and_roundtrip(
                     &socket_path,
