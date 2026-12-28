@@ -10,6 +10,12 @@
 //! Outcome Provider is expected to shell out to
 //! `libra-governor outcome record` rather than speak the wire protocol
 //! directly.
+//!
+//! Exit status is the provider's whole contract: `0` when the outcome was recorded or is an
+//! identical replay of one already recorded; `1`, with the reason on stderr and the daemon's
+//! state still printed on stdout, when the daemon refused it (no such task, no such plan for
+//! the task, or an idempotency key already used with different content) or could not be
+//! reached. A refusal writes nothing (HORO-3168).
 
 use libra_governor_domain::{ExecutionOutcome, PlanId, TaskId};
 use libra_governor_protocol::{OutcomeRecordedOutcome, Request, Response};
@@ -74,7 +80,8 @@ pub fn run() {
     match client::roundtrip(&stream, request) {
         Ok(Response::OutcomeRecorded(outcome)) => {
             print_result(&outcome);
-            if matches!(outcome, OutcomeRecordedOutcome::NoSuchTask) {
+            if let Some(reason) = refusal_reason(&outcome) {
+                eprintln!("libra-governor outcome record: {reason}");
                 std::process::exit(1);
             }
         }
@@ -89,6 +96,23 @@ pub fn run() {
     }
 }
 
+/// Why the daemon refused the outcome, or `None` when it was recorded or is a safe replay of
+/// what was already recorded. The caller is an external provider that reads the exit status, so
+/// every refusal (nothing written) must be a failure (HORO-3168): only `NoSuchTask` used to be.
+fn refusal_reason(outcome: &OutcomeRecordedOutcome) -> Option<&'static str> {
+    match outcome {
+        OutcomeRecordedOutcome::Recorded(_) | OutcomeRecordedOutcome::Duplicate => None,
+        OutcomeRecordedOutcome::NoSuchTask => Some("refused: no such task; nothing was recorded"),
+        OutcomeRecordedOutcome::NoSuchPlan => {
+            Some("refused: plan_id does not name a plan of this task; nothing was recorded")
+        }
+        OutcomeRecordedOutcome::IdempotencyKeyReused => Some(
+            "refused: this idempotency_key was already recorded with different content; \
+             a correction needs a new idempotency_key; nothing was recorded",
+        ),
+    }
+}
+
 fn print_result(outcome: &OutcomeRecordedOutcome) {
     match serde_json::to_string(outcome) {
         Ok(json) => println!("{json}"),
@@ -99,6 +123,19 @@ fn print_result(outcome: &OutcomeRecordedOutcome) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_recorded_outcome_or_an_identical_replay_is_not_a_refusal() {
+        assert!(refusal_reason(&OutcomeRecordedOutcome::Duplicate).is_none());
+        for refused in [
+            OutcomeRecordedOutcome::NoSuchTask,
+            OutcomeRecordedOutcome::NoSuchPlan,
+            OutcomeRecordedOutcome::IdempotencyKeyReused,
+        ] {
+            let reason = refusal_reason(&refused).expect("a refusal must have a reason");
+            assert!(reason.contains("nothing was recorded"), "{reason}");
+        }
+    }
 
     #[test]
     fn outcome_input_deserializes_a_real_provider_shape() {
