@@ -93,8 +93,7 @@ fn codex_gate_off_uses_the_legacy_session_only_path() {
     );
     assert!(output.status.success());
     let outer = additional_context(&output.stdout);
-    // The legacy path double-wraps (see agent_contract.rs's own note);
-    // this only needs to prove it's the legacy shape, not match it exactly.
+    // This only needs to prove it's the legacy Preflight path, not match its text exactly.
     assert!(
         outer.contains("Preflight complete"),
         "gate off must use the legacy Preflight path: {outer}"
