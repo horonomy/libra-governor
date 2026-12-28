@@ -116,7 +116,7 @@ impl Fixture {
 
     /// One request through the trusted-mode handler, classified by the
     /// kernel-reported peer uid against `trusted`.
-    fn send_trusted(&mut self, trusted: &TrustedPrincipalConfig, request: Request) -> Response {
+    fn send_pinned(&mut self, trusted: &TrustedPrincipalConfig, request: Request) -> Response {
         let client = self.client(request);
         let (stream, _) = self.listener.accept().unwrap();
         let class = classify(peer_uid(&stream).unwrap(), trusted)
@@ -201,7 +201,7 @@ fn a_provider_peer_attestation_is_stored_authoritative_under_the_pinned_provider
     let (task_id, plan_id) = fx.admit_task("attest-positive");
     fx.finalize("attest-positive");
 
-    let response = fx.send_trusted(&trusted, attest(task_id, plan_id, "attest-positive-key"));
+    let response = fx.send_pinned(&trusted, attest(task_id, plan_id, "attest-positive-key"));
 
     let Response::OutcomeRecorded(OutcomeRecordedOutcome::Recorded(result)) = response else {
         panic!("expected Recorded, got {response:?}");
@@ -233,12 +233,12 @@ fn replaying_the_same_attestation_is_a_duplicate_not_a_second_row() {
     let trusted = config_with_self_as_provider();
     let (task_id, plan_id) = fx.admit_task("attest-replay");
 
-    let first = fx.send_trusted(&trusted, attest(task_id, plan_id, "attest-replay-key"));
+    let first = fx.send_pinned(&trusted, attest(task_id, plan_id, "attest-replay-key"));
     assert!(matches!(
         first,
         Response::OutcomeRecorded(OutcomeRecordedOutcome::Recorded(_))
     ));
-    let second = fx.send_trusted(&trusted, attest(task_id, plan_id, "attest-replay-key"));
+    let second = fx.send_pinned(&trusted, attest(task_id, plan_id, "attest-replay-key"));
     assert_eq!(
         second,
         Response::OutcomeRecorded(OutcomeRecordedOutcome::Duplicate)
@@ -257,7 +257,7 @@ fn an_agent_peer_attest_outcome_is_an_error_and_writes_nothing() {
     let (task_id, plan_id) = fx.admit_task("attest-agent");
     let before = common::ledger_fingerprint(fx.ledger_path());
 
-    let response = fx.send_trusted(&trusted, attest(task_id, plan_id, "attest-agent-key"));
+    let response = fx.send_pinned(&trusted, attest(task_id, plan_id, "attest-agent-key"));
 
     assert!(
         matches!(response, Response::Error { .. }),
@@ -278,7 +278,7 @@ fn an_agent_record_outcome_with_a_self_made_signed_claim_is_stored_unverified() 
     let (task_id, plan_id) = fx.admit_task("attest-forged-claim");
     fx.finalize("attest-forged-claim");
 
-    let response = fx.send_trusted(
+    let response = fx.send_pinned(
         &trusted,
         Request::RecordOutcome {
             task_id,
@@ -331,7 +331,7 @@ fn a_provider_peer_record_outcome_is_still_unverified() {
     let trusted = config_with_self_as_provider();
     let (task_id, plan_id) = fx.admit_task("attest-record-from-provider");
 
-    let response = fx.send_trusted(
+    let response = fx.send_pinned(
         &trusted,
         Request::RecordOutcome {
             task_id,
@@ -364,7 +364,7 @@ fn a_preflight_after_attestation_unscopes_completion_today() {
     let trusted = config_with_self_as_provider();
     let (task_id, plan_id) = fx.admit_task("attest-r2");
 
-    let response = fx.send_trusted(&trusted, attest(task_id, plan_id, "attest-r2-key"));
+    let response = fx.send_pinned(&trusted, attest(task_id, plan_id, "attest-r2-key"));
     assert!(matches!(
         response,
         Response::OutcomeRecorded(OutcomeRecordedOutcome::Recorded(_))
