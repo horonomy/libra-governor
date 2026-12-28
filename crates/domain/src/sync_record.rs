@@ -1122,16 +1122,14 @@ mod tests {
 
     #[test]
     fn identifiers_are_deterministic_and_salted() {
-        assert_eq!(
-            opaque_id(b"salt-a", "task-1"),
-            opaque_id(b"salt-a", "task-1")
+        let (salt_a, salt_b) = (
+            uuid::Uuid::new_v4().into_bytes(),
+            uuid::Uuid::new_v4().into_bytes(),
         );
-        assert_ne!(
-            opaque_id(b"salt-a", "task-1"),
-            opaque_id(b"salt-b", "task-1")
-        );
-        assert!(is_hex(&opaque_id(b"s", "t"), 32));
-        assert!(is_hex(&policy_fingerprint(b"s", b"{}"), 64));
+        assert_eq!(opaque_id(&salt_a, "task-1"), opaque_id(&salt_a, "task-1"));
+        assert_ne!(opaque_id(&salt_a, "task-1"), opaque_id(&salt_b, "task-1"));
+        assert!(is_hex(&opaque_id(&salt_a, "t"), 32));
+        assert!(is_hex(&policy_fingerprint(&salt_a, b"{}"), 64));
         // Published example: record_id is the contract's UUIDv5.
         assert_eq!(
             record_id(
