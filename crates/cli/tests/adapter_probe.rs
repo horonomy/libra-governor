@@ -436,12 +436,18 @@ fn pid_marker_wait_gives_up_at_the_deadline_and_when_the_child_is_gone() {
     let dir = tempfile::tempdir().unwrap();
     let marker = dir.path().join("probe.pid");
     fs::File::create(&marker).unwrap();
-    let soon = Instant::now() + Duration::from_millis(60);
-    assert_eq!(wait_for_pid_marker(&marker, soon, || false), None);
-    let later = Instant::now() + Duration::from_secs(5);
-    assert_eq!(wait_for_pid_marker(&marker, later, || true), None);
+    let soon = || Instant::now() + Duration::from_millis(60);
+    assert_eq!(wait_for_pid_marker(&marker, soon(), || false), None);
+    // A gone child ends the wait at once, long before this deadline.
+    let started = Instant::now();
+    let far = Instant::now() + Duration::from_secs(30);
+    assert_eq!(wait_for_pid_marker(&marker, far, || true), None);
+    assert!(started.elapsed() < Duration::from_secs(5));
+    // Content that is not a PID is not an answer: it keeps waiting until the deadline.
     fs::write(&marker, "not a pid").unwrap();
-    assert_eq!(wait_for_pid_marker(&marker, soon, || false), None);
+    let started = Instant::now();
+    assert_eq!(wait_for_pid_marker(&marker, soon(), || false), None);
+    assert!(started.elapsed() >= Duration::from_millis(50));
 }
 
 #[cfg(unix)]
