@@ -1398,7 +1398,18 @@ mod tests {
     };
     use time::OffsetDateTime;
 
-    const SALT: [u8; 32] = [7; 32];
+    /// A fresh random 32-byte salt, as a real enrolment draws one: no test needs a constant.
+    fn random_salt() -> [u8; 32] {
+        let (first, second) = (Uuid::new_v4().into_bytes(), Uuid::new_v4().into_bytes());
+        std::array::from_fn(|i| if i < 16 { first[i] } else { second[i - 16] })
+    }
+
+    /// The enrolment salt every test store shares, drawn once per test process: a test that
+    /// derives an identifier itself and compares it with the store's needs the same value twice.
+    fn salt() -> [u8; 32] {
+        static SALT: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
+        *SALT.get_or_init(random_salt)
+    }
 
     fn now() -> OffsetDateTime {
         OffsetDateTime::UNIX_EPOCH
@@ -1415,7 +1426,7 @@ mod tests {
 
     fn active_store() -> LedgerStore {
         let mut s = LedgerStore::open_in_memory().unwrap();
-        s.sync_enroll(Uuid::new_v4(), SALT, "https://sync.example.test", false)
+        s.sync_enroll(Uuid::new_v4(), salt(), "https://sync.example.test", false)
             .unwrap();
         s.sync_approve(&sync_record::field_set_digest(), &approval())
             .unwrap();
@@ -1507,7 +1518,7 @@ mod tests {
     fn enrolled_but_unapproved_queues_nothing_and_approval_does_not_backfill() {
         let mut s = LedgerStore::open_in_memory().unwrap();
         let (id, plan, c) = seed_task(&mut s);
-        s.sync_enroll(Uuid::new_v4(), SALT, "https://sync.example.test", false)
+        s.sync_enroll(Uuid::new_v4(), salt(), "https://sync.example.test", false)
             .unwrap();
         s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
         s.sync_approve(&sync_record::field_set_digest(), &approval())
@@ -1741,7 +1752,7 @@ mod tests {
         let mut s = LedgerStore::open_in_memory().unwrap();
         let (id, plan, c) = seed_task(&mut s);
         s.insert_receipt(&receipt(&id, &plan, &c, 10)).unwrap();
-        s.sync_enroll(Uuid::new_v4(), SALT, "https://sync.example.test", false)
+        s.sync_enroll(Uuid::new_v4(), salt(), "https://sync.example.test", false)
             .unwrap();
         s.sync_approve(&sync_record::field_set_digest(), &approval())
             .unwrap();
@@ -1799,7 +1810,7 @@ mod tests {
     #[test]
     fn approval_must_name_this_builds_digest() {
         let mut s = LedgerStore::open_in_memory().unwrap();
-        s.sync_enroll(Uuid::new_v4(), SALT, "https://sync.example.test", false)
+        s.sync_enroll(Uuid::new_v4(), salt(), "https://sync.example.test", false)
             .unwrap();
         assert!(s.sync_approve(&"0".repeat(64), &approval()).is_err());
         assert_eq!(
@@ -1882,7 +1893,7 @@ mod tests {
 
     fn enrolled_store() -> LedgerStore {
         let mut s = LedgerStore::open_in_memory().unwrap();
-        s.sync_enroll(Uuid::new_v4(), SALT, "https://sync.example.test", false)
+        s.sync_enroll(Uuid::new_v4(), salt(), "https://sync.example.test", false)
             .unwrap();
         s
     }
@@ -1993,12 +2004,11 @@ mod tests {
         let first = queued(&s).remove(0);
         s.sync_disable().unwrap();
         // A second enrolment without disable is refused.
-        let mut other = [9u8; 32];
-        other[0] = 1;
+        let other = random_salt();
         s.sync_enroll(Uuid::new_v4(), other, "https://sync.example.test", false)
             .unwrap();
         assert!(s
-            .sync_enroll(Uuid::new_v4(), SALT, "https://sync.example.test", false)
+            .sync_enroll(Uuid::new_v4(), salt(), "https://sync.example.test", false)
             .is_err());
         s.sync_approve(&sync_record::field_set_digest(), &approval())
             .unwrap();
@@ -2066,16 +2076,21 @@ mod tests {
         let rec = queued(&s).remove(0);
         assert_eq!(
             rec["pool_id"],
-            sync_record::opaque_id(&SALT, "metered:local-budget/monthly")
+            sync_record::opaque_id(&salt(), "metered:local-budget/monthly")
         );
         assert_eq!(
             rec["policy_fingerprint"],
-            sync_record::policy_fingerprint(&SALT, b"{\"cap\":1}")
+            sync_record::policy_fingerprint(&salt(), b"{\"cap\":1}")
         );
         // A different salt gives different identifiers for the same inputs.
         let mut other = LedgerStore::open_in_memory().unwrap();
         other
-            .sync_enroll(Uuid::new_v4(), [8; 32], "https://sync.example.test", false)
+            .sync_enroll(
+                Uuid::new_v4(),
+                random_salt(),
+                "https://sync.example.test",
+                false,
+            )
             .unwrap();
         other
             .sync_approve(&sync_record::field_set_digest(), &approval())
@@ -2100,7 +2115,7 @@ mod tests {
         ];
         for e in ok {
             let mut s = LedgerStore::open_in_memory().unwrap();
-            s.sync_enroll(Uuid::new_v4(), SALT, e, false)
+            s.sync_enroll(Uuid::new_v4(), salt(), e, false)
                 .unwrap_or_else(|_| panic!("should accept {e}"));
         }
         let bad = [
@@ -2124,7 +2139,7 @@ mod tests {
         for e in bad {
             let mut s = LedgerStore::open_in_memory().unwrap();
             let err = s
-                .sync_enroll(Uuid::new_v4(), SALT, e, false)
+                .sync_enroll(Uuid::new_v4(), salt(), e, false)
                 .expect_err(e)
                 .to_string();
             assert!(e.is_empty() || !err.contains(e), "error echoed {e}");
@@ -2133,7 +2148,7 @@ mod tests {
         let long = format!("https://{}.test", "a".repeat(600));
         assert!(LedgerStore::open_in_memory()
             .unwrap()
-            .sync_enroll(Uuid::new_v4(), SALT, &long, false)
+            .sync_enroll(Uuid::new_v4(), salt(), &long, false)
             .is_err());
     }
 
@@ -2487,7 +2502,7 @@ mod tests {
         assert_eq!((st.last_ack_at, st.gap_count), (None, 0));
         assert!(s.sync_dead_letter_counts().unwrap().is_empty());
         // Re-enrol and approve: the old in-flight ack still finds no rows.
-        s.sync_enroll(Uuid::new_v4(), SALT, "https://sync.example.test", false)
+        s.sync_enroll(Uuid::new_v4(), salt(), "https://sync.example.test", false)
             .unwrap();
         s.sync_approve(&sync_record::field_set_digest(), &approval())
             .unwrap();
@@ -2516,7 +2531,7 @@ mod tests {
         s.sync_note_failure("2999-01-01T00:00:00Z").unwrap();
         assert_eq!(s.sync_state().unwrap().consecutive_failures, 1);
         s.sync_disable().unwrap();
-        s.sync_enroll(Uuid::new_v4(), SALT, "https://sync.example.test", false)
+        s.sync_enroll(Uuid::new_v4(), salt(), "https://sync.example.test", false)
             .unwrap();
         s.sync_approve(&sync_record::field_set_digest(), &approval())
             .unwrap();
