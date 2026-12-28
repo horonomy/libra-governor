@@ -1241,6 +1241,111 @@ fn a_stale_daemon_version_error_is_retried_once() {
     assert_eq!(fake.kinds().len(), 2, "{:?}", fake.kinds());
 }
 
+/// A daemon left over from the previous release. A daemon that sees a client of another
+/// protocol version answers with `protocol version mismatch` before it handles the request
+/// (`crates/daemon/src/server.rs`), but in an envelope stamped with ITS OWN version, then shuts
+/// down when the client is newer. This one answers its first request that way and goes away,
+/// removing its socket, so the next connection can start a current daemon.
+struct OldDaemon {
+    handle: Option<std::thread::JoinHandle<usize>>,
+}
+
+impl OldDaemon {
+    fn start(state: &Path) -> Self {
+        let socket = state.join("daemon.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let handle = std::thread::spawn(move || {
+            let mut listener = Some(listener);
+            let deadline = Instant::now() + Duration::from_secs(20);
+            let mut served = 0;
+            while served == 0 && Instant::now() < deadline {
+                let Ok((stream, _)) = listener.as_ref().unwrap().accept() else {
+                    std::thread::sleep(Duration::from_millis(5));
+                    continue;
+                };
+                stream.set_nonblocking(false).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let Ok(envelope) = wire::read_message::<_, RequestEnvelope>(BufReader::new(
+                    stream.try_clone().unwrap(),
+                )) else {
+                    continue;
+                };
+                // Go away BEFORE answering: the client only retries after it has read the reply,
+                // so by then nothing listens and no socket file is left for it to find. Answering
+                // first left a window where the retry reached the dying listener, or where a late
+                // `remove_file` unlinked the socket of the daemon the retry had just started.
+                drop(listener.take());
+                let _ = std::fs::remove_file(&socket);
+                let old = PROTOCOL_VERSION - 1;
+                let _ = wire::write_message(
+                    &stream,
+                    &ResponseEnvelope {
+                        protocol_version: old,
+                        response: Response::Error {
+                            message: format!(
+                                "protocol version mismatch: daemon speaks {old}, client sent {}",
+                                envelope.protocol_version
+                            ),
+                        },
+                    },
+                );
+                served += 1;
+            }
+            // Only the no-client path still holds the listener. On the served path the socket was
+            // removed before the reply, and by now the hook may have started a new daemon that
+            // owns the same path: removing it again here could unlink that daemon's socket.
+            if let Some(listener) = listener.take() {
+                drop(listener);
+                let _ = std::fs::remove_file(&socket);
+            }
+            served
+        });
+        Self {
+            handle: Some(handle),
+        }
+    }
+
+    /// How many requests the old daemon answered before it went away.
+    fn finish(mut self) -> usize {
+        self.handle.take().unwrap().join().unwrap()
+    }
+}
+
+/// HORO-3133 LG02-T02. After an upgrade the first prompt meets the previous release's daemon,
+/// which answers once with a protocol-version error and goes away. The prompt must not be
+/// blocked: the hook starts the current daemon, which admits it with exactly one hold.
+#[test]
+fn the_first_prompt_after_an_upgrade_is_admitted_by_the_new_daemon() {
+    let state = support::DaemonState::new();
+    // Room for one $10.00 hold of a $15.00 cap, so a second hold would show as less left.
+    write_budget(state.path(), &config(1_500, ""));
+    let old = OldDaemon::start(state.path());
+    let repo = repo();
+
+    let first = prompt(state.path(), "upgrade-A", repo.path(), &[]);
+    assert_eq!(old.finish(), 1, "the old daemon answered one request");
+
+    assert!(
+        first.json().get("decision").is_none(),
+        "the first prompt after the upgrade was blocked: {}",
+        first.stdout
+    );
+    let ctx = outer_context(&first);
+    assert!(ctx.contains("Preflight complete"), "{ctx}");
+    assert!(
+        status_ok(&state.path().join("daemon.sock")),
+        "a current daemon is serving after the upgrade"
+    );
+    // Exactly one hold was taken: another session sees $5.00 left, not an overdrawn cap.
+    let second = prompt(state.path(), "upgrade-B", repo.path(), &[]);
+    let reason = assert_block(&second);
+    assert!(reason.contains("$5.00 remaining"), "{reason}");
+    state.stop();
+}
+
 #[test]
 fn pre_tool_use_has_one_overall_deadline_even_against_a_trickling_daemon() {
     let state = tempfile::tempdir().unwrap();
