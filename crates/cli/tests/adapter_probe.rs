@@ -221,6 +221,29 @@ fn stop_direct_cli(child: &mut std::process::Child) {
     let _ = child.wait();
 }
 
+/// Waits until the fixture's PID marker holds a PID. The fixture creates the file and then
+/// writes it, so the file existing is not enough: an empty file means the write has not landed
+/// yet, and reading it then reported a healthy fixture as "malformed". `None` once the deadline
+/// passes or `child_exited` reports the probe CLI is gone.
+fn wait_for_pid_marker(
+    path: &Path,
+    deadline: Instant,
+    mut child_exited: impl FnMut() -> bool,
+) -> Option<i32> {
+    loop {
+        if let Some(pid) = fs::read_to_string(path)
+            .ok()
+            .and_then(|value| value.trim().parse().ok())
+        {
+            return Some(pid);
+        }
+        if child_exited() || Instant::now() >= deadline {
+            return None;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
 fn persisted_confirmation(fixture: &Fixture) -> Value {
     let registry: Value = serde_json::from_slice(&fs::read(&fixture.registry).unwrap()).unwrap();
     registry["adapters"][ADAPTER_ID]["trust"]["confirmation_digest"].clone()
@@ -392,6 +415,41 @@ fn trusted_text_probe_does_not_render_candidate_evidence_or_paths() {
     assert_eq!(fs::read(&fixture.registry).unwrap(), before);
 }
 
+#[test]
+fn pid_marker_wait_ignores_a_created_but_unwritten_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("probe.pid");
+    // The fixture's order: create the file (empty), then write the PID a little later.
+    fs::File::create(&marker).unwrap();
+    let writer_path = marker.clone();
+    let writer = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(150));
+        fs::write(writer_path, "4242").unwrap();
+    });
+    let pid = wait_for_pid_marker(&marker, Instant::now() + Duration::from_secs(5), || false);
+    writer.join().unwrap();
+    assert_eq!(pid, Some(4242));
+}
+
+#[test]
+fn pid_marker_wait_gives_up_at_the_deadline_and_when_the_child_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("probe.pid");
+    fs::File::create(&marker).unwrap();
+    let soon = || Instant::now() + Duration::from_millis(60);
+    assert_eq!(wait_for_pid_marker(&marker, soon(), || false), None);
+    // A gone child ends the wait at once, long before this deadline.
+    let started = Instant::now();
+    let far = Instant::now() + Duration::from_secs(30);
+    assert_eq!(wait_for_pid_marker(&marker, far, || true), None);
+    assert!(started.elapsed() < Duration::from_secs(5));
+    // Content that is not a PID is not an answer: it keeps waiting until the deadline.
+    fs::write(&marker, "not a pid").unwrap();
+    let started = Instant::now();
+    assert_eq!(wait_for_pid_marker(&marker, soon(), || false), None);
+    assert!(started.elapsed() >= Duration::from_millis(50));
+}
+
 #[cfg(unix)]
 #[test]
 fn cli_sigint_cancels_probe_and_waits_for_fixture_process_group_cleanup() {
@@ -417,13 +475,12 @@ fn cli_sigint_cancels_probe_and_waits_for_fixture_process_group_cleanup() {
     let cli_pid = Pid::from_raw(child.id() as i32).unwrap();
     let marker_path = PathBuf::from(format!("{}.pid", fixture.operation_log.display()));
     let marker_deadline = Instant::now() + Duration::from_secs(2);
-    while !marker_path.exists() && Instant::now() < marker_deadline {
+    let Some(fixture_pid_raw) = wait_for_pid_marker(&marker_path, marker_deadline, || {
+        child.try_wait().unwrap().is_some()
+    }) else {
         if child.try_wait().unwrap().is_some() {
             panic!("probe CLI exited before the fixture announced its PID");
         }
-        thread::sleep(Duration::from_millis(5));
-    }
-    if !marker_path.exists() {
         stop_direct_cli(&mut child);
         let stdout = fs::read(&stdout_path).unwrap_or_default();
         let stderr = fs::read(&stderr_path).unwrap_or_default();
@@ -447,16 +504,6 @@ fn cli_sigint_cancels_probe_and_waits_for_fixture_process_group_cleanup() {
                 stderr,
             })
         );
-    }
-    let fixture_pid_raw = match fs::read_to_string(&marker_path)
-        .ok()
-        .and_then(|value| value.parse::<i32>().ok())
-    {
-        Some(pid) => pid,
-        None => {
-            stop_direct_cli(&mut child);
-            panic!("fixture PID marker was malformed");
-        }
     };
     let fixture_pid = Pid::from_raw(fixture_pid_raw).expect("fixture PID is positive");
     if child.try_wait().unwrap().is_some() {
