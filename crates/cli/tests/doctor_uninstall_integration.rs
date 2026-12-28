@@ -944,3 +944,91 @@ fn install_refuses_a_renamed_binary_and_writes_nothing() {
     );
     assert!(!claude_parent.path().join("codex").exists());
 }
+
+fn pid_is_alive(pid: u32) -> bool {
+    Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+/// HORO-3133 LG02-T04. `uninstall --yes` deletes the state directory, which
+/// holds the live daemon's socket, pid record and SQLite ledger. Deleting it
+/// from under a running daemon strands that daemon with no state and no way
+/// to find it again. The command must either stop the daemon first or refuse
+/// and say to stop it; it must never leave the state directory gone and the
+/// daemon still running.
+#[test]
+fn uninstall_never_deletes_the_state_dir_out_from_under_a_running_daemon() {
+    let sandbox = Sandbox::new();
+    let (install_output, _) = sandbox.run(&["install"]);
+    assert!(install_output.status.success(), "install failed");
+
+    // A prompt makes the hook auto-start the daemon.
+    let payload = serde_json::json!({
+        "session_id": "uninstall-live-daemon",
+        "cwd": sandbox.state_dir.parent().unwrap(),
+        "prompt": "anything",
+    })
+    .to_string();
+    let mut hook = Command::new(&sandbox.bin_path);
+    hook.args(["hook", "user-prompt-submit"])
+        .env("LIBRA_GOVERNOR_STATE_DIR", &sandbox.state_dir)
+        .env("LIBRA_GOVERNOR_CLAUDE_DIR", &sandbox.claude_dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut child = spawn_binary(&mut hook);
+    std::io::Write::write_all(child.stdin.as_mut().unwrap(), payload.as_bytes()).unwrap();
+    child.wait().unwrap();
+
+    let pid_record: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(sandbox.state_dir.join("daemon.pid")).expect("daemon wrote its pid record"),
+    )
+    .expect("pid record is JSON");
+    let daemon_pid = pid_record["pid"].as_u64().expect("pid record has a pid") as u32;
+    assert!(
+        pid_is_alive(daemon_pid),
+        "the daemon must be running before uninstall"
+    );
+
+    let (uninstall_output, _) = sandbox.run(&["uninstall", "--yes"]);
+
+    // Give a SIGTERM'd daemon time to exit before judging.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while pid_is_alive(daemon_pid) && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let daemon_alive = pid_is_alive(daemon_pid);
+    let state_gone = !sandbox.state_dir.exists();
+    let stderr = String::from_utf8_lossy(&uninstall_output.stderr).to_lowercase();
+    let stdout = String::from_utf8_lossy(&uninstall_output.stdout).to_lowercase();
+
+    assert!(
+        !(state_gone && daemon_alive),
+        "uninstall deleted the state dir while the daemon (pid {daemon_pid}) is still running"
+    );
+    if daemon_alive {
+        // Refusal path: nothing deleted, non-zero exit, and it says to stop the daemon.
+        assert!(
+            !uninstall_output.status.success(),
+            "a refusal must exit non-zero"
+        );
+        assert!(
+            stderr.contains("daemon") && (stderr.contains("stop") || stdout.contains("stop")),
+            "the refusal must tell the user to stop the daemon: {stderr} {stdout}"
+        );
+    } else {
+        assert!(
+            uninstall_output.status.success(),
+            "uninstall that stopped the daemon must succeed: {stderr}"
+        );
+        assert!(
+            state_gone,
+            "after stopping the daemon uninstall must remove the state dir"
+        );
+    }
+}

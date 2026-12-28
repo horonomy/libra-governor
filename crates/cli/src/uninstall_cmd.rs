@@ -23,7 +23,9 @@
 //!    "yes" at the prompt), because it holds the only local record of
 //!    estimate-vs-actual calibration history and deleting it is
 //!    unrecoverable. Mirrors this repo's own global policy: never delete
-//!    without explicit confirmation.
+//!    without explicit confirmation. A daemon still serving that directory
+//!    is stopped first (identity-checked `daemon stop`); if it cannot be
+//!    stopped the directory is left in place and the command exits non-zero.
 
 use crate::{claude_settings, codex_hooks_file, install_cmd};
 
@@ -249,6 +251,10 @@ fn uninstall_state_dir(state_dir: Option<&std::path::Path>, assume_yes: bool) ->
         return true;
     }
 
+    if !stop_daemon_before_delete(state_dir) {
+        return false;
+    }
+
     match libra_governor_daemon::host_runtime::state::delete_legacy_state(state_dir) {
         Ok(()) => {
             println!("libra-governor uninstall: removed {}", state_dir.display());
@@ -259,6 +265,51 @@ fn uninstall_state_dir(state_dir: Option<&std::path::Path>, assume_yes: bool) ->
             false
         }
     }
+}
+
+/// How long to wait for a stopped daemon to exit before refusing to delete
+/// the state directory it is still serving.
+const DAEMON_EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Stops the daemon recorded in `state_dir`, if one is running, so the state
+/// directory (its socket, pid record and ledger) is never deleted out from
+/// under it. Uses the identity-checked `daemon stop`, never a signal by name.
+/// Returns `false`, having deleted nothing, when a live daemon cannot be
+/// stopped; a missing or dead pid record means there is nothing to stop.
+fn stop_daemon_before_delete(state_dir: &std::path::Path) -> bool {
+    let Some(record) = libra_governor_daemon::pidfile::read(state_dir) else {
+        return true;
+    };
+    if !crate::daemon_cmd::process_is_alive(record.pid) {
+        return true;
+    }
+
+    if crate::daemon_cmd::stop() != 0 {
+        eprintln!(
+            "libra-governor uninstall: the daemon (pid {}) is still running and could not be \
+             stopped safely; leaving {} in place. Run `libra-governor daemon stop` (or stop \
+             that process yourself), then re-run uninstall.",
+            record.pid,
+            state_dir.display()
+        );
+        return false;
+    }
+
+    let deadline = std::time::Instant::now() + DAEMON_EXIT_WAIT;
+    while crate::daemon_cmd::process_is_alive(record.pid) {
+        if std::time::Instant::now() >= deadline {
+            eprintln!(
+                "libra-governor uninstall: the daemon (pid {}) did not exit within {}s of \
+                 SIGTERM; leaving {} in place. Stop it, then re-run uninstall.",
+                record.pid,
+                DAEMON_EXIT_WAIT.as_secs(),
+                state_dir.display()
+            );
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    true
 }
 
 /// Interactive confirmation prompt. Defaults to "no" on an empty answer
