@@ -173,7 +173,8 @@ fn assert_allow(ran: &Ran) {
     assert_eq!(ran.stdout, "", "an allowed tool call must print nothing");
 }
 
-/// The outer `additionalContext` of a prompt hook's normal output.
+/// The `additionalContext` of a prompt hook's normal output: asserts it is one envelope with
+/// plain text inside, never a JSON document nested in it (HORO-3166, HORO-3133 LG02-T01).
 fn outer_context(ran: &Ran) -> String {
     assert_eq!(ran.code, Some(0), "stderr: {}", ran.stderr);
     let v = ran.json();
@@ -183,10 +184,16 @@ fn outer_context(ran: &Ran) -> String {
         set(&["hookEventName", "additionalContext"])
     );
     assert_eq!(v["hookSpecificOutput"]["hookEventName"], "UserPromptSubmit");
-    v["hookSpecificOutput"]["additionalContext"]
+    let text = v["hookSpecificOutput"]["additionalContext"]
         .as_str()
         .unwrap()
-        .to_string()
+        .to_string();
+    assert!(
+        serde_json::from_str::<serde_json::Value>(&text).is_err()
+            && !text.contains("hookSpecificOutput"),
+        "additionalContext must be plain text, not a nested JSON envelope: {text:?}"
+    );
+    text
 }
 
 // ---------------------------------------------------------------------
@@ -490,12 +497,8 @@ fn no_budget_file_prompt_output_matches_the_pre_s6_golden_exactly() {
     .to_string();
     let ran = run_hook(&["hook", "user-prompt-submit"], state.path(), &payload, &[]);
 
-    let outer = outer_context(&ran);
-    let inner: serde_json::Value = serde_json::from_str(&outer).expect("double-encoded envelope");
-    let text = inner["hookSpecificOutput"]["additionalContext"]
-        .as_str()
-        .unwrap();
-    assert_eq!(normalise(text), GOLDEN_PREFLIGHT);
+    let text = outer_context(&ran);
+    assert_eq!(normalise(&text), GOLDEN_PREFLIGHT);
     assert!(ran.stdout.ends_with('\n') && ran.stdout.matches('\n').count() == 1);
     assert!(
         !ran.stdout.contains("decision"),
@@ -907,12 +910,11 @@ fn real_daemon_without_a_file_matches_the_no_file_golden_shape() {
     let state = support::DaemonState::new();
     let _daemon = Daemon::start(state.path());
     let ran = prompt(state.path(), "real-nofile", repo().path(), &[]);
-    let outer = outer_context(&ran);
-    let inner: serde_json::Value = serde_json::from_str(&outer).unwrap();
-    assert!(inner["hookSpecificOutput"]["additionalContext"]
-        .as_str()
-        .unwrap()
-        .starts_with("[libra-governor] Preflight complete"));
+    let ctx = outer_context(&ran);
+    assert!(
+        ctx.starts_with("[libra-governor] Preflight complete"),
+        "{ctx}"
+    );
 }
 
 // =====================================================================

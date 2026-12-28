@@ -102,19 +102,17 @@ fn additional_context(stdout: &[u8]) -> String {
         .to_string()
 }
 
-/// See `crates/cli/tests/agent_contract.rs`'s `innermost_additional_context`
-/// docs: the pre-existing `UserPromptSubmit` success path double-encodes
-/// its output. This helper handles both the single- and double-wrapped
-/// shape so these tests assert on the real text either way.
-fn resilient_additional_context(stdout: &[u8]) -> String {
-    let outer = additional_context(stdout);
-    match serde_json::from_str::<serde_json::Value>(&outer) {
-        Ok(inner) => inner["hookSpecificOutput"]["additionalContext"]
-            .as_str()
-            .map(str::to_string)
-            .unwrap_or(outer),
-        Err(_) => outer,
-    }
+/// The prompt hook's `additionalContext`, which must be plain text: one `hookSpecificOutput`
+/// envelope, not a JSON document nested inside it (HORO-3166; this helper used to accept both
+/// shapes, which hid the double encoding).
+fn plain_additional_context(stdout: &[u8]) -> String {
+    let text = additional_context(stdout);
+    assert!(
+        serde_json::from_str::<serde_json::Value>(&text).is_err()
+            && !text.contains("hookSpecificOutput"),
+        "additionalContext must be plain text, not a nested JSON envelope: {text:?}"
+    );
+    text
 }
 
 // ---------------------------------------------------------------------
@@ -129,7 +127,7 @@ fn claude_code_user_prompt_submit_happy_path() {
 
     let output = run_subcommand(&["hook", "user-prompt-submit"], state_dir.path(), &payload);
     assert!(output.status.success());
-    let ctx = resilient_additional_context(&output.stdout);
+    let ctx = plain_additional_context(&output.stdout);
     assert!(ctx.contains("Preflight complete"), "{ctx}");
 }
 
@@ -179,7 +177,7 @@ fn codex_user_prompt_submit_happy_path() {
         "stderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let ctx = resilient_additional_context(&output.stdout);
+    let ctx = plain_additional_context(&output.stdout);
     assert!(ctx.contains("Preflight complete"), "{ctx}");
 }
 
@@ -307,7 +305,7 @@ fn cross_agent_equivalence_same_session_cwd_prompt_yields_identical_additional_c
         &claude_payload,
     );
     assert!(claude_output.status.success());
-    let claude_ctx = normalize_recon(&normalize_ids(&resilient_additional_context(
+    let claude_ctx = normalize_recon(&normalize_ids(&plain_additional_context(
         &claude_output.stdout,
     )));
 
@@ -319,7 +317,7 @@ fn cross_agent_equivalence_same_session_cwd_prompt_yields_identical_additional_c
         &codex_payload,
     );
     assert!(codex_output.status.success());
-    let codex_ctx = normalize_recon(&normalize_ids(&resilient_additional_context(
+    let codex_ctx = normalize_recon(&normalize_ids(&plain_additional_context(
         &codex_output.stdout,
     )));
 
@@ -355,7 +353,7 @@ fn malformed_json_is_handled_gracefully_by_every_entry_point() {
             String::from_utf8_lossy(&output.stderr)
         );
         if subcommand[1] == "user-prompt-submit" {
-            let ctx = resilient_additional_context(&output.stdout);
+            let ctx = plain_additional_context(&output.stdout);
             assert!(
                 ctx.to_lowercase().contains("malformed"),
                 "{subcommand:?}: {ctx}"
@@ -424,7 +422,7 @@ fn an_unrecognized_hook_event_name_is_handled_gracefully() {
         "stderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let ctx = resilient_additional_context(&output.stdout);
+    let ctx = plain_additional_context(&output.stdout);
     assert!(ctx.to_lowercase().contains("unrecognized"), "{ctx}");
 }
 
@@ -440,7 +438,7 @@ fn a_recognized_but_unwired_lifecycle_event_is_handled_gracefully() {
         "stderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let ctx = resilient_additional_context(&output.stdout);
+    let ctx = plain_additional_context(&output.stdout);
     assert!(ctx.to_lowercase().contains("unwired"), "{ctx}");
 }
 
