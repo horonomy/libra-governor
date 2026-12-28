@@ -1256,10 +1256,11 @@ impl OldDaemon {
         let listener = UnixListener::bind(&socket).unwrap();
         listener.set_nonblocking(true).unwrap();
         let handle = std::thread::spawn(move || {
+            let mut listener = Some(listener);
             let deadline = Instant::now() + Duration::from_secs(20);
             let mut served = 0;
             while served == 0 && Instant::now() < deadline {
-                let Ok((stream, _)) = listener.accept() else {
+                let Ok((stream, _)) = listener.as_ref().unwrap().accept() else {
                     std::thread::sleep(Duration::from_millis(5));
                     continue;
                 };
@@ -1272,6 +1273,12 @@ impl OldDaemon {
                 )) else {
                     continue;
                 };
+                // Go away BEFORE answering: the client only retries after it has read the reply,
+                // so by then nothing listens and no socket file is left for it to find. Answering
+                // first left a window where the retry reached the dying listener, or where a late
+                // `remove_file` unlinked the socket of the daemon the retry had just started.
+                drop(listener.take());
+                let _ = std::fs::remove_file(&socket);
                 let old = PROTOCOL_VERSION - 1;
                 let _ = wire::write_message(
                     &stream,

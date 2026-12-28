@@ -422,8 +422,10 @@ fn stale_daemon_error(message: &str) -> bool {
 /// another protocol version answers `protocol version mismatch` in an envelope stamped with its own
 /// version (`crates/daemon/src/server.rs`), and the client reports that stamp as
 /// [`ClientError::ProtocolMismatch`] before it ever reads the error text, so the `DaemonError`
-/// arm alone never fires against a real stale daemon (HORO-3167). Every daemon of this lineage
-/// rejects a foreign version before it dispatches the request, so a resend cannot reserve twice.
+/// arm alone never fires against a real stale daemon (HORO-3167). Both daemon serve paths in this
+/// tree (`server.rs`, `trusted_principal/serve.rs`) reject a foreign protocol version before they
+/// dispatch the request, so a mismatch reply never follows a committed hold and a resend cannot
+/// reserve twice. A future daemon that tolerates other versions must revisit this arm.
 fn stale_daemon_failure(error: &ClientError) -> bool {
     match error {
         ClientError::ProtocolMismatch(..) => true,
