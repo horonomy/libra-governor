@@ -106,14 +106,14 @@ fn pinned_endpoint_at(path: &Path) -> Result<Option<PinnedEndpoint>, ClientError
             return Ok(None);
         }
         Err(e) => {
-            return Err(ClientError::TrustedConfig(format!(
+            return Err(ClientError::PinnedConfig(format!(
                 "invalid pinned trusted-principal config: {e}"
             )));
         }
     };
 
     check_path_chain(path, &[0]).map_err(|e| {
-        ClientError::TrustedConfig(format!(
+        ClientError::PinnedConfig(format!(
             "pinned trusted-principal config path rejected: {e}"
         ))
     })?;
@@ -193,7 +193,7 @@ mod tests {
         // `pinned_endpoint` (the production entry point) calls — not a
         // copy of it.
         let result = pinned_endpoint_at(&path);
-        assert!(matches!(result, Err(ClientError::TrustedConfig(_))));
+        assert!(matches!(result, Err(ClientError::PinnedConfig(_))));
     }
 
     #[test]
