@@ -978,4 +978,119 @@ mod tests {
             assert!(!text.contains(forbidden), "{forbidden}");
         }
     }
+    /// HORO-3140 LG03-T01: the real `/api/v1/sync` document for each of the seven sync states,
+    /// built from a real ledger, is pinned in `web/apps/local-dashboard/src/api/fixtures/sync/`.
+    /// The web tests parse the very same files with the real zod schema, so a Rust change to a
+    /// state or a field name that the front end does not follow fails one side or the other.
+    /// `LIBRA_UPDATE_FIXTURES=1 cargo test -p libra-governor-cli sync_fixtures` rewrites them.
+    #[test]
+    fn sync_fixtures_match_the_real_document_for_every_sync_state() {
+        use libra_governor_ledger::SyncApproval;
+        use std::path::Path;
+
+        fn enroll(store: &mut LedgerStore) {
+            // A fresh random salt, as a real enrolment has: the salt never reaches the document
+            // (the fixtures hold no salt), so nothing here needs a constant.
+            let (first, second) = (
+                uuid::Uuid::new_v4().into_bytes(),
+                uuid::Uuid::new_v4().into_bytes(),
+            );
+            let salt: [u8; 32] =
+                std::array::from_fn(|i| if i < 16 { first[i] } else { second[i - 16] });
+            store
+                .sync_enroll(
+                    uuid::Uuid::from_u128(7),
+                    salt,
+                    "https://sync.example.test/x",
+                    false,
+                )
+                .unwrap();
+        }
+
+        fn approve(store: &mut LedgerStore) {
+            enroll(store);
+            let digest = libra_governor_domain::sync_record::field_set_digest();
+            let approval = SyncApproval {
+                local_pool_id: "metered:local-budget/monthly".into(),
+                canonical_policy: b"{}".to_vec(),
+                member_alias: None,
+                pricing_version: "p".into(),
+            };
+            store.sync_approve(&digest, &approval).unwrap();
+        }
+
+        /// Drives a real ledger into `state` through its public transitions.
+        fn drive_into(state: &str, store: &mut LedgerStore, path: &Path) {
+            match state {
+                "not_enrolled" => {}
+                "enrolled_unapproved" => enroll(store),
+                "active" => approve(store),
+                "paused_by_operator" => {
+                    approve(store);
+                    store.sync_pause().unwrap();
+                }
+                "paused_schema_change" => {
+                    approve(store);
+                    // Approved under another build's digest, as an older install would be.
+                    rusqlite::Connection::open(path)
+                        .unwrap()
+                        .execute(
+                            "UPDATE sync_state SET approved_digest = ?1",
+                            ["0".repeat(64)],
+                        )
+                        .unwrap();
+                    assert!(store.sync_pause_if_schema_changed().unwrap());
+                }
+                "paused_delivery" => {
+                    approve(store);
+                    store.sync_pause_delivery("batch_conflict").unwrap();
+                }
+                "disabled" => {
+                    approve(store);
+                    store.sync_disable().unwrap();
+                }
+                other => panic!("no setup for sync state {other}"),
+            }
+        }
+
+        let states = [
+            "not_enrolled",
+            "enrolled_unapproved",
+            "active",
+            "paused_by_operator",
+            "paused_schema_change",
+            "paused_delivery",
+            "disabled",
+        ];
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../web/apps/local-dashboard/src/api/fixtures/sync");
+        let update = std::env::var_os("LIBRA_UPDATE_FIXTURES").is_some();
+        if update {
+            std::fs::create_dir_all(&dir).unwrap();
+        }
+        for name in states {
+            let tmp = tempfile::tempdir().unwrap();
+            let path = tmp.path().join("ledger.sqlite3");
+            let mut store = LedgerStore::open(&path).unwrap();
+            drive_into(name, &mut store, &path);
+            drop(store);
+            let mut doc = model_with(Some(path), json!({})).sync_status().unwrap();
+            assert_eq!(doc["sync_state"], name, "setup produced the wrong state");
+            // Only the clock differs between runs; everything else is the real document.
+            doc["generated_at"] = json!("2026-01-01T00:00:00Z");
+            let text = format!("{}\n", serde_json::to_string_pretty(&doc).unwrap());
+            let file = dir.join(format!("{name}.json"));
+            if update {
+                std::fs::write(&file, &text).unwrap();
+            }
+            let committed = std::fs::read_to_string(&file).unwrap_or_else(|e| {
+                panic!("{}: {e}; run with LIBRA_UPDATE_FIXTURES=1", file.display())
+            });
+            assert_eq!(
+                committed, text,
+                "{name}.json differs from the real document; rerun with LIBRA_UPDATE_FIXTURES=1 and \
+                 check the web tests"
+            );
+        }
+    }
 }

@@ -1,0 +1,21 @@
+{
+  "approved_field_set_digest": "c2a27d8e3086a006e7f4c91cc61ff13ced20750a0ceeb350e81a024280af314d",
+  "batch_conflict": 0,
+  "ca_fingerprints": [],
+  "ca_pinned": false,
+  "consecutive_failures": 0,
+  "dead_lettered": {},
+  "field_set_digest": "c2a27d8e3086a006e7f4c91cc61ff13ced20750a0ceeb350e81a024280af314d",
+  "generated_at": "2026-01-01T00:00:00Z",
+  "last_ack_at": null,
+  "next_retry_at": null,
+  "outbox_pending": 0,
+  "pause_detail": null,
+  "pause_reason": "operator",
+  "reason": null,
+  "record_conflict": 0,
+  "schema_version": "libra.sync.task-record/0.2",
+  "sync_gap_count": 0,
+  "sync_state": "paused_by_operator",
+  "view_state": "ok"
+}
