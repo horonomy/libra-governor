@@ -235,10 +235,8 @@ fn open_read_only() -> Outcome<Option<LedgerStore>> {
 /// (so 244 random bits, not 256: the UUID version and variant bits are fixed).
 /// Fresh on every enrolment.
 fn fresh_salt() -> [u8; 32] {
-    let mut salt = [0u8; 32];
-    salt[..16].copy_from_slice(Uuid::new_v4().as_bytes());
-    salt[16..].copy_from_slice(Uuid::new_v4().as_bytes());
-    salt
+    let (first, second) = (Uuid::new_v4().into_bytes(), Uuid::new_v4().into_bytes());
+    std::array::from_fn(|i| if i < 16 { first[i] } else { second[i - 16] })
 }
 
 /// The installation id must be the canonical lower-case hyphenated UUID text
