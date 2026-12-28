@@ -811,3 +811,64 @@ fn ac5_a_process_started_outside_the_wrapper_is_never_governed() {
     unblock_fifo(&f1);
     let _ = wait_for_exit(&mut w1, BOUNDED_WAIT);
 }
+
+// ---------------------------------------------------------------------
+// HORO-3133 LG02-T03: a job that outlives twice the hold TTL keeps its slot.
+// ---------------------------------------------------------------------
+
+/// `hold_ttl_secs` is deliberately a few seconds: the wrapper must renew on
+/// the cadence the daemon asks for, not on a fixed clock longer than the
+/// hold, or the daemon reclaims the slot of a job that is still running and
+/// admits a second job past the pool's capacity.
+#[test]
+fn a_job_running_past_twice_the_hold_ttl_keeps_its_slot() {
+    const TTL_SECS: u64 = 3;
+    let sandbox = Sandbox::new();
+    sandbox.write_config(&serde_json::json!({
+        "launcher": {
+            "pools": [{"alias": "agents", "capacity": 1}],
+            "hold_ttl_secs": TTL_SECS,
+        }
+    }));
+
+    let m1 = sandbox.state.path().join("m1");
+    let m2 = sandbox.state.path().join("m2");
+    let f1 = sandbox.state.path().join("f1");
+    mkfifo(&f1);
+
+    let script1 = format!("touch '{}'; cat '{}'", m1.display(), f1.display());
+    let script2 = format!("touch '{}'", m2.display());
+
+    let mut w1 = sandbox.spawn_run(&["run", "--pool", "agents", "--", "sh", "-c", &script1]);
+    assert!(
+        wait_for_marker(&m1, BOUNDED_WAIT),
+        "first wrapper's child never started"
+    );
+    let mut w2 = sandbox.spawn_run(&["run", "--pool", "agents", "--", "sh", "-c", &script2]);
+
+    // Hold the first job for more than twice the TTL, checking all the while.
+    let hold_until = Instant::now() + Duration::from_secs(2 * TTL_SECS + 2);
+    while Instant::now() < hold_until {
+        assert!(
+            !m2.exists(),
+            "second wrapper's child started while the first job was still running"
+        );
+        let status_output = sandbox.run_output(&["launch", "status"]);
+        let rendered = String::from_utf8_lossy(&status_output.stdout);
+        assert!(
+            rendered.contains("active=1/1"),
+            "the running job must keep showing 1/1: {rendered}"
+        );
+        std::thread::sleep(Duration::from_millis(500));
+    }
+
+    unblock_fifo(&f1);
+    let status1 = wait_for_exit(&mut w1, BOUNDED_WAIT).expect("first wrapper never exited");
+    assert!(status1.success(), "first wrapper's job must exit 0");
+    assert!(
+        wait_for_marker(&m2, BOUNDED_WAIT),
+        "second wrapper's child never started after the first released its slot"
+    );
+    let status2 = wait_for_exit(&mut w2, BOUNDED_WAIT).expect("second wrapper never exited");
+    assert!(status2.success(), "second wrapper's job must exit 0");
+}
