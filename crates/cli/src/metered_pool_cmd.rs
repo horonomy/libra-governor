@@ -17,9 +17,18 @@
 //! a human terminal, unlike `launch status`'s plain-text precedent.
 
 use libra_governor_domain::{QuotaUnit, SharedPoolReservationId};
-use libra_governor_protocol::{MeteredPoolOutcome, MeteredPoolRequest, Request, Response};
+use libra_governor_protocol::{
+    MeteredPoolOutcome, MeteredPoolRequest, MeteredRefusal, Request, Response,
+};
 
 use crate::client;
+
+/// Printed on stderr beside a refusal that means "no such pool", and in both
+/// help texts. No
+/// production feed creates a metered pool (ADR-0023), so on a real install
+/// every request is refused; without this a refusal reads as user error.
+const NOT_OPEN_NOTICE: &str = "metered pools are not open yet: no production feed creates a \
+    metered pool, so requests are refused until one is configured (ADR-0023).";
 
 const HELP: &str = "Usage:\n  \
     libra-governor metered-pool reserve --owner <owner> --pool <alias> --unit usd_cents|tokens|requests \
@@ -28,7 +37,9 @@ const HELP: &str = "Usage:\n  \
     libra-governor metered-pool release --reservation <uuid> --owner <owner> --session <session-id>\n  \
     libra-governor metered-pool status --owner <owner> --pool <alias>\n\n\
     Every subcommand prints one JSON line (a MeteredPoolOutcome). Exit codes: 0 success/status, \
-    3 refused, 1 daemon/transport error, 2 usage.";
+    3 refused, 1 daemon/transport error, 2 usage.\n\n\
+    Note: metered pools are not open yet: no production feed creates a metered pool, so requests \
+    are refused until one is configured (ADR-0023).";
 
 fn usage_error(message: &str) -> i32 {
     eprintln!("libra-governor metered-pool: {message}\n\n{HELP}");
@@ -92,7 +103,17 @@ fn print_outcome(outcome: &MeteredPoolOutcome) -> i32 {
         serde_json::to_string(outcome).expect("MeteredPoolOutcome always serializes")
     );
     match outcome {
-        MeteredPoolOutcome::Refused { .. } => 3,
+        MeteredPoolOutcome::Refused { reason, .. } => {
+            // Only the refusals a request against a pool that cannot exist
+            // produces: a real over-cap or mismatch refusal needs no notice.
+            if matches!(
+                reason,
+                MeteredRefusal::NoPool | MeteredRefusal::UnknownSession
+            ) {
+                eprintln!("libra-governor metered-pool: {NOT_OPEN_NOTICE}");
+            }
+            3
+        }
         _ => 0,
     }
 }
