@@ -651,7 +651,7 @@ fn a_second_turn_does_not_inherit_the_first_turns_tool_call_count() {
     // The estimator's "typical count" sample is built from receipts: it must hold 5 and 2 for this
     // task and never the cumulative 7.
     let mine: Vec<u64> = ledger
-        .receipts_for_estimation()
+        .receipts_for_estimation_scoped(usize::MAX, None)
         .unwrap()
         .into_iter()
         .filter(|(_, r)| r.task_id == first.task_id)

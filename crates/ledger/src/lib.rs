@@ -83,6 +83,16 @@ pub const USAGE_BASIS_FRESH_DEDUP_V1: &str = "fresh_dedup_v1";
 /// rewritten; they stay available to the calibration report, the sync outbox and
 /// audit.
 pub const ESTIMATION_HISTORY_WINDOW: usize = 2_000;
+
+/// On top of [`ESTIMATION_HISTORY_WINDOW`], how many of the newest receipts of the
+/// task's own repository calibrate its estimate (HORO-3169). The estimator's three
+/// narrowest ladder tiers match only within a repository, so without this a repository
+/// not used recently loses its narrow bucket to a global window: replaying the last 300
+/// real plans, a global window of 4,000 alone changed the confidence of 7 (High to
+/// Medium), while 2,000 global plus 2,000 per repository left 99.0% of answers identical
+/// and changed no tier or confidence. At most
+/// `ESTIMATION_HISTORY_WINDOW + ESTIMATION_REPO_HISTORY_WINDOW` receipts are read.
+pub const ESTIMATION_REPO_HISTORY_WINDOW: usize = 2_000;
 pub use query::{
     CalibrationPair, DogfoodPlanRecord, DogfoodReceiptRecord, EvidenceAggregates, TaskTrajectory,
 };

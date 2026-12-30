@@ -1583,7 +1583,7 @@ fn handle_preflight_prepared_for_lane(
     // matches on it until a future preflight payload exposes the model
     // up front.
     let task_features = features::derive_task_features(&recon, task_hint, cwd, None);
-    let history = ledger.receipts_for_estimation()?;
+    let history = ledger.receipts_for_estimation(&task_features.repo_key)?;
     let regime = current_regime(config, &task_features.feature_schema_version);
     let estimate = libra_governor_estimator::estimate_bucketed(&history, &task_features, &regime);
 
@@ -2225,7 +2225,7 @@ fn handle_tool_invoked_for_provider_lane(
     let total_tool_calls = ledger.tool_call_count_for_session(lane)?;
     // Two columns of the bounded window, not whole receipts: this runs on every
     // tool call and needs only each receipt's features and tool-call count.
-    let tool_call_history = ledger.tool_call_history_for_estimation()?;
+    let tool_call_history = ledger.tool_call_history_for_estimation(&task_features.repo_key)?;
     let typical_tool_calls =
         typical_tool_call_count_from_counts(&tool_call_history, &task_features);
 
@@ -2263,7 +2263,7 @@ fn handle_tool_invoked_for_provider_lane(
     // shadow decision (a gate hit or the cadence) and the replan estimate (which
     // requires `loop_signal || count_signal`). Every other tool call stops here.
     let history = if loop_signal || count_signal || cadence_due {
-        ledger.receipts_for_estimation()?
+        ledger.receipts_for_estimation(&task_features.repo_key)?
     } else {
         Vec::new()
     };
