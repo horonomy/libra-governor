@@ -71,6 +71,18 @@ pub use task_facts::{task_facts_view, ClosedTaskFacts, TaskFactsView};
 /// cache_read) -- see migration `0019`. Receipts without it are not
 /// comparable and are withheld from resource calibration.
 pub const USAGE_BASIS_FRESH_DEDUP_V1: &str = "fresh_dedup_v1";
+
+/// How many of the newest receipts calibrate a live estimate (HORO-3169).
+///
+/// Every `Preflight` and every `ToolInvoked` used to read and parse every
+/// receipt ever recorded, so the cost of one tool call grew with the age of the
+/// ledger (about 190 ms of daemon CPU at 30,699 receipts, release build). The
+/// estimator now sees the newest `ESTIMATION_HISTORY_WINDOW` receipts, ordered
+/// by `recorded_at` then insertion order, so the sample set is deterministic and
+/// the per-call cost is constant. Older receipts are neither deleted nor
+/// rewritten; they stay available to the calibration report, the sync outbox and
+/// audit.
+pub const ESTIMATION_HISTORY_WINDOW: usize = 2_000;
 pub use query::{
     CalibrationPair, DogfoodPlanRecord, DogfoodReceiptRecord, EvidenceAggregates, TaskTrajectory,
 };

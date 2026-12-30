@@ -29,6 +29,24 @@ fn parse_time(s: &str) -> Result<time::OffsetDateTime, LedgerError> {
         .map_err(|_| LedgerError::Sqlite(rusqlite::Error::InvalidQuery))
 }
 
+/// Newest-first bounded read of the receipts that calibrate an estimate. The
+/// `recorded_at DESC, rowid DESC` order is served by `idx_receipts_recorded_at`
+/// (migration 29), so SQLite reads only `?1` index entries, never the table.
+pub(crate) const RECEIPTS_FOR_ESTIMATION_SQL: &str = "SELECT task_id, plan_id, contract_revision,
+            actual_duration_secs, actual_usage_json, outcome_json, recorded_at, tool_call_count,
+            model, provider, task_features_json, reservation_evidence_json, regime_json,
+            usage_basis
+     FROM receipts ORDER BY recorded_at DESC, rowid DESC LIMIT ?1";
+
+/// The same window as [`RECEIPTS_FOR_ESTIMATION_SQL`], two columns only.
+pub(crate) const TOOL_CALL_HISTORY_SQL: &str = "SELECT task_features_json, tool_call_count
+     FROM receipts ORDER BY recorded_at DESC, rowid DESC LIMIT ?1";
+
+/// SQLite's `LIMIT` is a signed 64-bit integer.
+fn window_to_sql_limit(window: usize) -> i64 {
+    i64::try_from(window).unwrap_or(i64::MAX)
+}
+
 /// Deserializes a nullable `task_features_json` column value into an
 /// `Option<TaskFeatures>`. `None` means "genuinely no features recorded"
 /// (a pre-HORO-1130 row), not a deserialize failure. A real production
@@ -624,13 +642,24 @@ impl LedgerStore {
     pub fn receipts_for_estimation(
         &self,
     ) -> Result<Vec<(Option<TaskFeatures>, ExecutionReceipt)>, LedgerError> {
-        let mut stmt = self.conn.prepare(
-            "SELECT task_id, plan_id, contract_revision, actual_duration_secs,
-                    actual_usage_json, outcome_json, recorded_at, tool_call_count, model, provider,
-                    task_features_json, reservation_evidence_json, regime_json, usage_basis
-             FROM receipts ORDER BY recorded_at ASC",
-        )?;
-        let rows = stmt.query_map([], |row| {
+        self.receipts_for_estimation_window(crate::ESTIMATION_HISTORY_WINDOW)
+    }
+
+    /// [`Self::receipts_for_estimation`] over the newest `window` receipts.
+    ///
+    /// The window is the `window` receipts with the latest `recorded_at`, ties
+    /// broken by insertion order (`rowid`), so the same ledger always yields the
+    /// same set. They are returned oldest first. Nothing is deleted or
+    /// rewritten: older receipts stay in the ledger for audit, calibration
+    /// reports and sync; they just no longer calibrate a live estimate.
+    ///
+    /// `usize::MAX` reads the whole history (the replay tooling uses it).
+    pub fn receipts_for_estimation_window(
+        &self,
+        window: usize,
+    ) -> Result<Vec<(Option<TaskFeatures>, ExecutionReceipt)>, LedgerError> {
+        let mut stmt = self.conn.prepare(RECEIPTS_FOR_ESTIMATION_SQL)?;
+        let rows = stmt.query_map([window_to_sql_limit(window)], |row| {
             let task_id: String = row.get(0)?;
             let plan_id: String = row.get(1)?;
             let contract_revision: i64 = row.get(2)?;
@@ -721,7 +750,41 @@ impl LedgerStore {
                 },
             ));
         }
+        // The query reads newest first so it can stop after `window` rows;
+        // the estimator and its tests expect oldest first.
+        receipts.reverse();
         Ok(receipts)
+    }
+
+    /// The `(task features, tool-call count)` of the same newest
+    /// [`crate::ESTIMATION_HISTORY_WINDOW`] receipts [`Self::receipts_for_estimation`]
+    /// reads, without parsing any usage, outcome, regime or reservation JSON.
+    ///
+    /// `Request::ToolInvoked` needs only these two columns to decide whether a
+    /// tool-call count is unusual, and it runs on every tool call, so reading and
+    /// parsing the full receipt there was the dominant cost (HORO-3169).
+    pub fn tool_call_history_for_estimation(
+        &self,
+    ) -> Result<Vec<(Option<TaskFeatures>, u64)>, LedgerError> {
+        let mut stmt = self.conn.prepare(TOOL_CALL_HISTORY_SQL)?;
+        let rows = stmt.query_map(
+            [window_to_sql_limit(crate::ESTIMATION_HISTORY_WINDOW)],
+            |row| {
+                let task_features_json: Option<String> = row.get(0)?;
+                let tool_call_count: i64 = row.get(1)?;
+                Ok((task_features_json, tool_call_count))
+            },
+        )?;
+        let mut history = Vec::new();
+        for row in rows {
+            let (task_features_json, tool_call_count) = row?;
+            history.push((
+                parse_task_features(task_features_json)?,
+                tool_call_count as u64,
+            ));
+        }
+        history.reverse();
+        Ok(history)
     }
 
     /// Joins every locally recorded [`ExecutionReceipt`] back to the
@@ -1688,5 +1751,224 @@ mod usage_basis_tests {
         assert_eq!(history.len(), 1);
         assert!(history[0].1.actual_usage.is_empty());
         assert_eq!(history[0].1.actual_duration_secs, 45);
+    }
+}
+
+#[cfg(test)]
+mod estimation_window_tests {
+    use super::*;
+    use libra_governor_domain::{BuildTopology, ExecutionOutcome};
+    use time::format_description::well_known::Rfc3339;
+    use time::Duration;
+
+    fn minute(m: i64) -> String {
+        (OffsetDateTime::UNIX_EPOCH + Duration::minutes(m))
+            .format(&Rfc3339)
+            .unwrap()
+    }
+
+    fn features_json(repo_key: &str) -> String {
+        serde_json::to_string(&TaskFeatures {
+            repo_key: repo_key.to_string(),
+            topology: BuildTopology::Cargo,
+            model: None,
+            prompt_char_len: 10,
+            prompt_line_count: 1,
+            prompt_code_block_count: 0,
+            prompt_has_traceback: false,
+            prompt_filepath_token_count: 0,
+            prompt_numeric_token_count: 0,
+            likely_affected_path_count: 0,
+            detected_test_command_count: 0,
+            feature_schema_version: "test".to_string(),
+        })
+        .unwrap()
+    }
+
+    /// Inserts one minimal receipt straight into the table (foreign keys off:
+    /// these tests exercise the read, not the plan bookkeeping). `calls` is the
+    /// receipt's identity in every assertion below.
+    fn raw_receipt(store: &LedgerStore, recorded_at: &str, calls: i64, features: Option<&str>) {
+        store.conn.execute("PRAGMA foreign_keys = OFF", []).unwrap();
+        store
+            .conn
+            .execute(
+                "INSERT INTO receipts (task_id, plan_id, contract_revision, actual_duration_secs,
+                                        actual_usage_json, outcome_json, recorded_at,
+                                        tool_call_count, task_features_json)
+                 VALUES (?1, ?2, 1, 5, '[]', ?3, ?4, ?5, ?6)",
+                rusqlite::params![
+                    Uuid::new_v4().to_string(),
+                    Uuid::new_v4().to_string(),
+                    serde_json::to_string(&ExecutionOutcome::Unknown).unwrap(),
+                    recorded_at,
+                    calls,
+                    features,
+                ],
+            )
+            .unwrap();
+    }
+
+    fn calls(history: &[(Option<TaskFeatures>, ExecutionReceipt)]) -> Vec<u64> {
+        history.iter().map(|(_, r)| r.tool_call_count).collect()
+    }
+
+    #[test]
+    fn the_window_is_the_newest_receipts_by_recorded_at_oldest_first() {
+        let store = LedgerStore::open_in_memory().unwrap();
+        // Inserted out of time order: the newest is not the last row inserted.
+        for m in [5, 2, 9, 0, 7, 11, 3, 10, 1, 8, 6, 4] {
+            raw_receipt(&store, &minute(m), m, None);
+        }
+
+        let history = store.receipts_for_estimation_window(5).unwrap();
+
+        assert_eq!(calls(&history), vec![7, 8, 9, 10, 11]);
+    }
+
+    #[test]
+    fn receipts_recorded_at_the_same_instant_are_cut_by_insertion_order() {
+        let store = LedgerStore::open_in_memory().unwrap();
+        for i in 0..8 {
+            raw_receipt(&store, &minute(1), i, None);
+        }
+
+        let first = store.receipts_for_estimation_window(3).unwrap();
+        let second = store.receipts_for_estimation_window(3).unwrap();
+
+        assert_eq!(calls(&first), vec![5, 6, 7], "the last three inserted");
+        assert_eq!(
+            calls(&first),
+            calls(&second),
+            "the same ledger, the same set"
+        );
+    }
+
+    #[test]
+    fn a_window_larger_than_the_history_returns_everything() {
+        let store = LedgerStore::open_in_memory().unwrap();
+        for m in 0..4 {
+            raw_receipt(&store, &minute(m), m, None);
+        }
+
+        assert_eq!(
+            calls(&store.receipts_for_estimation_window(usize::MAX).unwrap()),
+            vec![0, 1, 2, 3]
+        );
+        assert!(LedgerStore::open_in_memory()
+            .unwrap()
+            .receipts_for_estimation_window(5)
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn the_default_window_bounds_the_history_and_drops_only_the_oldest() {
+        let store = LedgerStore::open_in_memory().unwrap();
+        let extra = 7;
+        for i in 0..(crate::ESTIMATION_HISTORY_WINDOW + extra) as i64 {
+            raw_receipt(&store, &minute(i), i, Some(&features_json("repo-a")));
+        }
+
+        let history = store.receipts_for_estimation().unwrap();
+
+        assert_eq!(history.len(), crate::ESTIMATION_HISTORY_WINDOW);
+        assert_eq!(
+            history[0].1.tool_call_count, extra as u64,
+            "oldest 7 dropped"
+        );
+        assert_eq!(
+            history.last().unwrap().1.tool_call_count,
+            (crate::ESTIMATION_HISTORY_WINDOW + extra - 1) as u64
+        );
+
+        // The narrow read sees exactly the same window.
+        let narrow = store.tool_call_history_for_estimation().unwrap();
+        assert_eq!(narrow.len(), crate::ESTIMATION_HISTORY_WINDOW);
+        assert_eq!(
+            narrow,
+            history
+                .iter()
+                .map(|(f, r)| (f.clone(), r.tool_call_count))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn the_narrow_read_matches_the_full_read_including_receipts_without_features() {
+        let store = LedgerStore::open_in_memory().unwrap();
+        for m in 0..30 {
+            let features = (m % 3 != 0).then(|| features_json(&format!("repo-{}", m % 2)));
+            raw_receipt(&store, &minute(m), m * 2, features.as_deref());
+        }
+
+        let full = store.receipts_for_estimation().unwrap();
+        let narrow = store.tool_call_history_for_estimation().unwrap();
+
+        assert_eq!(
+            narrow,
+            full.iter()
+                .map(|(f, r)| (f.clone(), r.tool_call_count))
+                .collect::<Vec<_>>()
+        );
+        assert!(narrow.iter().any(|(f, _)| f.is_none()));
+    }
+
+    #[test]
+    fn reading_the_window_never_deletes_or_rewrites_a_receipt() {
+        let store = LedgerStore::open_in_memory().unwrap();
+        for m in 0..40 {
+            raw_receipt(&store, &minute(m), m, Some(&features_json("repo-a")));
+        }
+        let snapshot = |store: &LedgerStore| -> Vec<String> {
+            let mut stmt = store
+                .conn
+                .prepare("SELECT * FROM receipts ORDER BY rowid")
+                .unwrap();
+            let columns = stmt.column_count();
+            stmt.query_map([], |row| {
+                let mut line = String::new();
+                for c in 0..columns {
+                    line.push_str(&format!("{:?}|", row.get::<_, rusqlite::types::Value>(c)?));
+                }
+                Ok(line)
+            })
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+        };
+        let before = snapshot(&store);
+
+        store.receipts_for_estimation_window(5).unwrap();
+        store.receipts_for_estimation().unwrap();
+        store.tool_call_history_for_estimation().unwrap();
+
+        assert_eq!(before.len(), 40);
+        assert_eq!(snapshot(&store), before);
+    }
+
+    #[test]
+    fn the_bounded_reads_use_the_recorded_at_index_and_no_temp_sort() {
+        let store = LedgerStore::open_in_memory().unwrap();
+        for sql in [RECEIPTS_FOR_ESTIMATION_SQL, TOOL_CALL_HISTORY_SQL] {
+            let mut stmt = store
+                .conn
+                .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+                .unwrap();
+            let plan: Vec<String> = stmt
+                .query_map([10_i64], |row| row.get::<_, String>(3))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            let plan = plan.join(" / ");
+            assert!(
+                plan.contains("idx_receipts_recorded_at"),
+                "expected the recorded_at index, got: {plan}"
+            );
+            assert!(
+                !plan.contains("TEMP B-TREE"),
+                "a full sort would be back: {plan}"
+            );
+        }
     }
 }
