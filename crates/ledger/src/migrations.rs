@@ -131,6 +131,10 @@ const MIGRATIONS: &[Migration] = &[
         version: 28,
         sql: include_str!("../migrations/0028_sync_revision_context.sql"),
     },
+    Migration {
+        version: 29,
+        sql: include_str!("../migrations/0029_receipts_recorded_at_index.sql"),
+    },
 ];
 
 /// The highest migration version this build of the crate knows about
@@ -876,7 +880,7 @@ mod tests {
             assert!(after_schema.contains(object), "changed: {object:?}");
         }
         assert!(applied_versions(&conn).contains(&28));
-        assert_eq!(latest_known_version(), 28);
+        assert!(latest_known_version() >= 28);
         let (revision, digest, guarantee, max, recorded, outcome): (
             i64,
             String,
@@ -907,5 +911,50 @@ mod tests {
             .execute("UPDATE sync_task_revisions SET max_auto_replans = -1", [])
             .is_err());
         apply_all(&mut conn).unwrap();
+    }
+    #[test]
+    fn migration_29_indexes_receipts_by_recorded_at_without_touching_rows() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        apply_all(&mut conn).unwrap();
+        let has_index = |conn: &Connection| -> bool {
+            conn.query_row(
+                "SELECT COUNT(*) FROM sqlite_master
+                 WHERE type = 'index' AND name = 'idx_receipts_recorded_at'
+                   AND tbl_name = 'receipts'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+                == 1
+        };
+        assert!(has_index(&conn));
+        assert!(applied_versions(&conn).contains(&29));
+
+        // Re-applying is a no-op, and the index never rewrites a receipt.
+        conn.execute("PRAGMA foreign_keys = OFF", []).unwrap();
+        conn.execute(
+            "INSERT INTO receipts (task_id, plan_id, contract_revision, actual_duration_secs,
+                                    actual_usage_json, outcome_json, recorded_at)
+             VALUES ('t', 'p', 1, 7, '[]', '\"Unknown\"', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        let before: (i64, String) = conn
+            .query_row(
+                "SELECT actual_duration_secs, recorded_at FROM receipts",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        apply_all(&mut conn).unwrap();
+        assert!(has_index(&conn));
+        let after: (i64, String) = conn
+            .query_row(
+                "SELECT actual_duration_secs, recorded_at FROM receipts",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(before, after);
     }
 }
