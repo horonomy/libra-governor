@@ -135,6 +135,10 @@ const MIGRATIONS: &[Migration] = &[
         version: 29,
         sql: include_str!("../migrations/0029_receipts_recorded_at_index.sql"),
     },
+    Migration {
+        version: 30,
+        sql: include_str!("../migrations/0030_receipts_repo_recorded_at_index.sql"),
+    },
 ];
 
 /// The highest migration version this build of the crate knows about
@@ -178,6 +182,11 @@ pub fn apply_all(conn: &mut Connection) -> Result<(), LedgerError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Must stay textually identical to the expression in migration 30 and in the ledger's
+    /// per-repository estimation queries, or SQLite will not select the index.
+    const REPO_KEY_EXPR: &str =
+        "CASE WHEN json_valid(task_features_json) THEN json_extract(task_features_json, '$.repo_key') END";
 
     fn apply_known_through(conn: &mut Connection, max_known_version: i64) {
         conn.execute_batch(
@@ -956,5 +965,129 @@ mod tests {
             )
             .unwrap();
         assert_eq!(before, after);
+    }
+
+    #[test]
+    fn migration_30_indexes_receipts_by_repo_key_and_leaves_rows_unchanged() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        apply_all(&mut conn).unwrap();
+        assert!(applied_versions(&conn).contains(&30));
+
+        conn.execute("PRAGMA foreign_keys = OFF", []).unwrap();
+        for (i, repo) in ["repo-a", "repo-b", "repo-a"].iter().enumerate() {
+            conn.execute(
+                "INSERT INTO receipts (task_id, plan_id, contract_revision, actual_duration_secs,
+                                        actual_usage_json, outcome_json, recorded_at,
+                                        task_features_json)
+                 VALUES (?1, ?2, 1, 7, '[]', '\"Unknown\"', ?3, ?4)",
+                rusqlite::params![
+                    format!("t{i}"),
+                    format!("p{i}"),
+                    format!("2026-01-01T00:0{i}:00Z"),
+                    format!("{{\"repo_key\":\"{repo}\"}}"),
+                ],
+            )
+            .unwrap();
+        }
+        // A receipt with no features indexes as NULL and matches no repository.
+        conn.execute(
+            "INSERT INTO receipts (task_id, plan_id, contract_revision, actual_duration_secs,
+                                    actual_usage_json, outcome_json, recorded_at)
+             VALUES ('t9', 'p9', 1, 7, '[]', '\"Unknown\"', '2026-01-01T00:09:00Z')",
+            [],
+        )
+        .unwrap();
+
+        let plan: String = conn
+            .prepare(
+                "EXPLAIN QUERY PLAN SELECT rowid FROM receipts
+                 WHERE CASE WHEN json_valid(task_features_json) THEN json_extract(task_features_json, '$.repo_key') END = ?1
+                 ORDER BY recorded_at DESC, rowid DESC LIMIT ?2",
+            )
+            .unwrap()
+            .query_map(rusqlite::params!["repo-a", 10], |row| {
+                row.get::<_, String>(3)
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+            .join(" / ");
+        assert!(
+            plan.contains("idx_receipts_repo_recorded_at"),
+            "plan: {plan}"
+        );
+        assert!(!plan.contains("TEMP B-TREE"), "plan: {plan}");
+
+        let repo_a: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM receipts
+                 WHERE CASE WHEN json_valid(task_features_json) THEN json_extract(task_features_json, '$.repo_key') END = 'repo-a'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(repo_a, 2);
+        let total: i64 = conn
+            .query_row("SELECT COUNT(*) FROM receipts", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(total, 4, "no row added or removed");
+        apply_all(&mut conn).unwrap();
+    }
+
+    #[test]
+    fn migration_30_survives_receipts_with_empty_or_malformed_features_json() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        apply_known_through(&mut conn, 29);
+        conn.execute("PRAGMA foreign_keys = OFF", []).unwrap();
+        // Before the index exists: an empty string (a real ledger once held one), garbage,
+        // truncated JSON and a JSON scalar, none of which `json_extract` accepts or reads a key from.
+        for (i, features) in ["", "not json", "{\"repo_key\":", "7"].iter().enumerate() {
+            conn.execute(
+                "INSERT INTO receipts (task_id, plan_id, contract_revision, actual_duration_secs,
+                                        actual_usage_json, outcome_json, recorded_at,
+                                        task_features_json)
+                 VALUES (?1, ?2, 1, 7, '[]', '\"Unknown\"', '2026-01-01T00:00:00Z', ?3)",
+                rusqlite::params![format!("t{i}"), format!("p{i}"), features],
+            )
+            .unwrap();
+        }
+
+        // Applying 30 must succeed, not abort the migration (and with it the daemon's startup).
+        apply_all(&mut conn).unwrap();
+        assert!(applied_versions(&conn).contains(&30));
+
+        // A later write of a malformed value must still succeed: the index expression runs on INSERT.
+        conn.execute(
+            "INSERT INTO receipts (task_id, plan_id, contract_revision, actual_duration_secs,
+                                    actual_usage_json, outcome_json, recorded_at, task_features_json)
+             VALUES ('t9', 'p9', 1, 7, '[]', '\"Unknown\"', '2026-01-01T00:00:01Z', '')",
+            [],
+        )
+        .unwrap();
+
+        // None of them matches any repository, and a valid row still does.
+        conn.execute(
+            "INSERT INTO receipts (task_id, plan_id, contract_revision, actual_duration_secs,
+                                    actual_usage_json, outcome_json, recorded_at, task_features_json)
+             VALUES ('ta', 'pa', 1, 7, '[]', '\"Unknown\"', '2026-01-01T00:00:02Z',
+                     '{\"repo_key\":\"repo-a\"}')",
+            [],
+        )
+        .unwrap();
+        let matches: i64 = conn
+            .query_row(
+                &format!(
+                    "SELECT COUNT(*) FROM receipts WHERE {} = 'repo-a'",
+                    REPO_KEY_EXPR
+                ),
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(matches, 1);
+        let total: i64 = conn
+            .query_row("SELECT COUNT(*) FROM receipts", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(total, 6, "no row added or removed by the migration");
     }
 }
