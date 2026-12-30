@@ -336,11 +336,27 @@ pub fn typical_tool_call_count_bucketed(
     history: &[(Option<TaskFeatures>, ExecutionReceipt)],
     current: &TaskFeatures,
 ) -> Option<u64> {
+    let counts: Vec<(Option<TaskFeatures>, u64)> = history
+        .iter()
+        .map(|(features, receipt)| (features.clone(), receipt.tool_call_count))
+        .collect();
+    typical_tool_call_count_from_counts(&counts, current)
+}
+
+/// [`typical_tool_call_count_bucketed`] over just the `(features, tool-call
+/// count)` of each receipt, for callers that need nothing else from the history
+/// (the per-tool-call path reads two columns instead of whole receipts,
+/// HORO-3169). The single implementation: the receipt-shaped function above
+/// delegates here, so the two can never pick different tiers.
+pub fn typical_tool_call_count_from_counts(
+    history: &[(Option<TaskFeatures>, u64)],
+    current: &TaskFeatures,
+) -> Option<u64> {
     for tier in bucket_ladder(current) {
         let mut counts: Vec<u64> = history
             .iter()
             .filter(|(features, _)| features.as_ref().is_some_and(|f| matches(tier, f, current)))
-            .map(|(_, receipt)| receipt.tool_call_count)
+            .map(|(_, count)| *count)
             .collect();
         if counts.len() >= MIN_CLASS_SAMPLES {
             counts.sort_unstable();
@@ -861,6 +877,46 @@ mod tests {
             Some(3),
             "must use the exact-match tier's median, not the broader Repo tier's"
         );
+    }
+
+    #[test]
+    fn the_counts_only_helper_picks_the_same_tier_and_median_as_the_receipt_helper() {
+        let current = features("repo-a", BuildTopology::Cargo, Some("claude-sonnet-5"));
+        // Exact tier (small counts), Repo tier (large counts), another repo, and
+        // receipts with no features: every ladder branch is exercised.
+        let mut history: Vec<_> = [1u64, 2, 3, 4, 5]
+            .into_iter()
+            .map(|n| dated_receipt_with_tool_calls(n, n, Some(current.clone())))
+            .collect();
+        history.extend([50u64, 60, 70, 80, 90].into_iter().map(|n| {
+            dated_receipt_with_tool_calls(
+                n,
+                n,
+                Some(features("repo-a", BuildTopology::Npm, Some("other-model"))),
+            )
+        }));
+        history.extend((100u64..106).map(|n| {
+            dated_receipt_with_tool_calls(n, n, Some(features("repo-b", BuildTopology::Go, None)))
+        }));
+        history.extend((200u64..204).map(|n| dated_receipt_with_tool_calls(n, n, None)));
+
+        for current in [
+            current.clone(),
+            features("repo-a", BuildTopology::Npm, Some("other-model")),
+            features("repo-b", BuildTopology::Go, None),
+            features("repo-unseen", BuildTopology::Ruby, None),
+        ] {
+            let counts: Vec<_> = history
+                .iter()
+                .map(|(f, r)| (f.clone(), r.tool_call_count))
+                .collect();
+            assert_eq!(
+                typical_tool_call_count_from_counts(&counts, &current),
+                typical_tool_call_count_bucketed(&history, &current),
+                "diverged for {current:?}"
+            );
+        }
+        assert_eq!(typical_tool_call_count_from_counts(&[], &current), None);
     }
 
     #[test]

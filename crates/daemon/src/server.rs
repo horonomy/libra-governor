@@ -44,7 +44,7 @@ use libra_governor_domain::{
 };
 use libra_governor_estimator::{
     admission_replay, build_report, duration_coverage, estimate_bucketed, remaining_bucketed,
-    typical_tool_call_count_bucketed, AdmissionPolicy,
+    typical_tool_call_count_from_counts, AdmissionPolicy,
 };
 use libra_governor_extension::{
     AdmissionEventData, ApprovalEventData, BusinessContextEventRef, BusinessContextRequest,
@@ -1583,7 +1583,7 @@ fn handle_preflight_prepared_for_lane(
     // matches on it until a future preflight payload exposes the model
     // up front.
     let task_features = features::derive_task_features(&recon, task_hint, cwd, None);
-    let history = ledger.receipts_for_estimation()?;
+    let history = ledger.receipts_for_estimation(&task_features.repo_key)?;
     let regime = current_regime(config, &task_features.feature_schema_version);
     let estimate = libra_governor_estimator::estimate_bucketed(&history, &task_features, &regime);
 
@@ -2223,8 +2223,11 @@ fn handle_tool_invoked_for_provider_lane(
     };
 
     let total_tool_calls = ledger.tool_call_count_for_session(lane)?;
-    let history = ledger.receipts_for_estimation()?;
-    let typical_tool_calls = typical_tool_call_count_bucketed(&history, &task_features);
+    // Two columns of the bounded window, not whole receipts: this runs on every
+    // tool call and needs only each receipt's features and tool-call count.
+    let tool_call_history = ledger.tool_call_history_for_estimation(&task_features.repo_key)?;
+    let typical_tool_calls =
+        typical_tool_call_count_from_counts(&tool_call_history, &task_features);
 
     // Hysteresis state is fetched up front (not just for the cooldown/
     // max-count check below) because `tool_call_count_at_last_replan` is
@@ -2255,6 +2258,14 @@ fn handle_tool_invoked_for_provider_lane(
         Some(last) => {
             (now - last).whole_seconds().max(0) as u64 >= config.progressive_interval_secs
         }
+    };
+    // The full bounded history is read only when something below uses it: the
+    // shadow decision (a gate hit or the cadence) and the replan estimate (which
+    // requires `loop_signal || count_signal`). Every other tool call stops here.
+    let history = if loop_signal || count_signal || cadence_due {
+        ledger.receipts_for_estimation(&task_features.repo_key)?
+    } else {
+        Vec::new()
     };
     if loop_signal || count_signal || cadence_due {
         let regime = current_regime(config, &task_features.feature_schema_version);
