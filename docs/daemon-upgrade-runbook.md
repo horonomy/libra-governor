@@ -40,6 +40,7 @@ build overwrites it. Keep the previous known-good binary in a sibling
 UP=~/.local/share/libra-governor-upgrade/<date>; mkdir -p $UP/rs
 sqlite3 -readonly $ST/ledger.sqlite3 ".timeout 60000" "VACUUM INTO '$UP/rehearsal.sqlite3'"
 cp $UP/rehearsal.sqlite3 $UP/rs/ledger.sqlite3
+# run this block in a subshell or a separate terminal: it changes $HOME
 export LIBRA_GOVERNOR_STATE_DIR=$UP/rs HOME=$(mktemp -d)   # isolate state and hook install paths
 ```
 
@@ -48,9 +49,12 @@ refuses the live state directory):
 
 1. Start the daemon on the copy, run a few hooks: expect schema at the new
    version, `PRAGMA integrity_check` = `ok`, receipt count unchanged.
-2. Run the old binary and `doctor` against the migrated copy: they ran and
-   served normally against a v30 ledger (the migration runner only applies
-   versions above the current one; old binaries do not refuse a newer schema).
+2. Run the old binary against the migrated copy: the old daemon opened and
+   served a v30 ledger (the migration runner only applies versions above the
+   current one; old binaries do not refuse a newer schema). An old `doctor`
+   reports the `schema_version` finding as an error ("ledger schema is ahead
+   of this daemon build") and exits non-zero: expected and harmless after a
+   binary-only rollback.
 3. Restore: replace the copy with the pre-migration snapshot and re-check the
    schema version and receipt count.
 
@@ -97,7 +101,8 @@ nohup $PREVIOUS/libra-governor daemon run >> $UP/old-daemon.out 2>&1 < /dev/null
 
 Receipts written after the snapshot stay in `ledger.failed.sqlite3`. For a
 rollback that only needs the previous binary, restoring the ledger is not
-required: the previous binary runs against the newer schema.
+required: the previous binary runs against the newer schema (its `doctor`
+flags the schema as ahead, see step 2 of the rehearsal).
 
 ## Known limits
 
