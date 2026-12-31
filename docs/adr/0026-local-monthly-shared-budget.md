@@ -939,6 +939,9 @@ export in this section remains local-only and unchanged.)*
   ids are **pseudonymised** by default (32-bit unsalted digest; guessable
   for low-entropy ids; linkable across exports); this is not anonymisation
   and a redacted export is not safe to publish. `--raw-ids` opts out.
+  The export's `guarantee` text (human prose, schema shape unchanged) reads
+  "cooperative local accounting estimate; not provider billing and not a hard
+  spending cap" (founder decision 2026-12-25; it previously said "provider bill").
 
 Upload is **not built by this ADR**: no transport, retry, resume or
 de-duplicated delivery exists in the export path; the separate, versioned
