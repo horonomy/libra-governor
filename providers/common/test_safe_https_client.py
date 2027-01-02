@@ -138,20 +138,24 @@ class _FakePinnedConnection:
     responses: dict[tuple[str, str], "_FakeHTTPResponse"] = {}
     calls: list[tuple[str, str, str]] = []
     headers_by_host: dict[str, list[dict[str, str]]] = {}
+    sent: list[tuple[str, str, str, bytes | None]] = []  # (hostname, method, path, body)
 
     def __init__(self, hostname: str, pinned_ip: str, port: int, *, timeout: float):
         self._hostname = hostname
         self._pinned_ip = pinned_ip
         self._path = None
+        self._method = None
         self._headers: dict[str, str] = {}
 
-    def putrequest(self, _method, path):
+    def putrequest(self, method, path):
+        self._method = method
         self._path = path
 
     def putheader(self, key, value):
         self._headers[key] = value
 
-    def endheaders(self, _body=None):
+    def endheaders(self, body=None):
+        _FakePinnedConnection.sent.append((self._hostname, self._method, self._path, body))
         _FakePinnedConnection.calls.append((self._hostname, self._pinned_ip, self._path))
         _FakePinnedConnection.headers_by_host.setdefault(self._hostname, []).append(dict(self._headers))
 
@@ -171,6 +175,7 @@ class _PinnedTransportTest(unittest.TestCase):
         _FakePinnedConnection.responses = {}
         _FakePinnedConnection.calls = []
         _FakePinnedConnection.headers_by_host = {}
+        _FakePinnedConnection.sent = []
         self._real_connection_cls = shc._PinnedHTTPSConnection
         self._real_resolve_all = shc._resolve_all
         shc._PinnedHTTPSConnection = _FakePinnedConnection
@@ -290,6 +295,13 @@ class RequestWithValidatedRedirectsTest(_PinnedTransportTest):
             allow_private_network=False,
         )
         self.assertEqual((status, raw), (200, b"ok"))
+        self.assertEqual(
+            _FakePinnedConnection.sent,
+            [
+                ("api.example.invalid", "POST", "/x", b'{"a":1}'),
+                ("redirect-target.example.invalid", "GET", "/y", None),
+            ],
+        )
 
     def test_a_same_origin_307_redirect_preserves_the_method_and_body(self):
         _FakePinnedConnection.responses[("api.example.invalid", "/x")] = _FakeHTTPResponse(
@@ -305,6 +317,13 @@ class RequestWithValidatedRedirectsTest(_PinnedTransportTest):
             allow_private_network=False,
         )
         self.assertEqual((status, raw), (200, b"created"))
+        self.assertEqual(
+            _FakePinnedConnection.sent,
+            [
+                ("api.example.invalid", "POST", "/x", b'{"a":1}'),
+                ("api.example.invalid", "POST", "/y", b'{"a":1}'),
+            ],
+        )
 
     def test_a_cross_origin_307_or_308_post_redirect_is_refused_and_the_body_is_not_sent(self):
         for status in (307, 308):
