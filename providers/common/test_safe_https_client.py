@@ -291,13 +291,11 @@ class RequestWithValidatedRedirectsTest(_PinnedTransportTest):
         )
         self.assertEqual((status, raw), (200, b"ok"))
 
-    def test_a_307_redirect_preserves_the_original_method(self):
+    def test_a_same_origin_307_redirect_preserves_the_method_and_body(self):
         _FakePinnedConnection.responses[("api.example.invalid", "/x")] = _FakeHTTPResponse(
-            307, {"Location": "https://redirect-target.example.invalid/y"}, b""
+            307, {"Location": "/y"}, b""
         )
-        _FakePinnedConnection.responses[("redirect-target.example.invalid", "/y")] = _FakeHTTPResponse(
-            200, {}, b"created"
-        )
+        _FakePinnedConnection.responses[("api.example.invalid", "/y")] = _FakeHTTPResponse(200, {}, b"created")
         status, raw = shc._request_with_validated_redirects(
             "POST",
             "https://api.example.invalid/x",
@@ -307,6 +305,26 @@ class RequestWithValidatedRedirectsTest(_PinnedTransportTest):
             allow_private_network=False,
         )
         self.assertEqual((status, raw), (200, b"created"))
+
+    def test_a_cross_origin_307_or_308_post_redirect_is_refused_and_the_body_is_not_sent(self):
+        for status in (307, 308):
+            with self.subTest(status=status):
+                _FakePinnedConnection.responses[("api.example.invalid", "/x")] = _FakeHTTPResponse(
+                    status, {"Location": "https://redirect-target.example.invalid/y"}, b""
+                )
+                _FakePinnedConnection.responses[("redirect-target.example.invalid", "/y")] = _FakeHTTPResponse(
+                    200, {}, b"must-not-be-reached"
+                )
+                with self.assertRaises(shc.UnsafeBaseUrlError):
+                    shc._request_with_validated_redirects(
+                        "POST",
+                        "https://api.example.invalid/x",
+                        headers={},
+                        body=b'{"a":1}',
+                        timeout_secs=1.0,
+                        allow_private_network=False,
+                    )
+                self.assertNotIn("redirect-target.example.invalid", _FakePinnedConnection.headers_by_host)
 
     def test_a_cross_host_redirect_does_not_carry_credential_headers(self):
         _FakePinnedConnection.responses[("api.example.invalid", "/x")] = _FakeHTTPResponse(
