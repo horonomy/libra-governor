@@ -15,6 +15,8 @@ from unittest.mock import MagicMock, patch
 
 import safe_https_client as shc
 
+_PUBLIC_ADDRINFO = [(shc.socket.AF_INET, shc.socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+
 
 class _FakeResponse(io.BytesIO):
     def __init__(self, body: bytes, status: int = 200):
@@ -54,11 +56,11 @@ class ValidateHttpsBaseUrlTest(unittest.TestCase):
         self.assertEqual(validated, "https://10.0.0.5")
 
     def test_allows_a_real_public_looking_host(self):
-        # api.github.com resolves publicly in any real environment; this
-        # exercises the real resolution path end to end without faking
-        # DNS, matching this repo's convention of preferring real
-        # behavior over a mock where one is cheaply available.
-        validated = shc.validate_https_base_url("https://api.github.com")
+        # Resolution is pinned to a public address: a CI runner's own DNS
+        # can answer loopback for a public name (seen as 127.0.0.2), which
+        # made this test environment-dependent.
+        with patch("safe_https_client.socket.getaddrinfo", return_value=_PUBLIC_ADDRINFO):
+            validated = shc.validate_https_base_url("https://api.github.com")
         self.assertEqual(validated, "https://api.github.com")
 
     def test_returns_the_url_unchanged(self):
@@ -110,7 +112,7 @@ class ResolveValidatedIpTest(unittest.TestCase):
         # resolution the connection is pinned to — a caller that resolved
         # again later would reopen the exact gap this function exists to
         # close.
-        with patch("safe_https_client.socket.getaddrinfo", wraps=shc.socket.getaddrinfo) as spy:
+        with patch("safe_https_client.socket.getaddrinfo", return_value=_PUBLIC_ADDRINFO) as spy:
             shc._resolve_validated_ip("api.github.com", allow_private_network=False)
             spy.assert_called_once()
 
