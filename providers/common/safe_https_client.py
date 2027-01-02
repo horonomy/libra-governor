@@ -234,6 +234,12 @@ def _request_with_validated_redirects(
         if status == 303 or (status in (301, 302) and current_method == "POST"):
             current_method, current_body = "GET", None
         if _origin(next_url) != _origin(current_url):
+            if status in (307, 308) and current_body is not None:
+                # 307/308 must replay the same method and body; sending a body to a different origin
+                # would hand the payload to a host the caller never named, so refuse instead.
+                raise UnsafeBaseUrlError(
+                    f"refusing a cross-origin {status} redirect that would re-send the request body (from {current_url!r})"
+                )
             current_headers = {k: v for k, v in current_headers.items() if k.lower() in _CROSS_ORIGIN_SAFE_HEADERS}
         current_url = next_url
     raise UnsafeBaseUrlError(f"too many redirects fetching {url!r} (limit {max_redirects})")
